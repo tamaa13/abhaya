@@ -80,6 +80,26 @@ flowchart LR
 
 All math is integer fixed-point: Q32.32 for ln/sqrt, plus a 513-entry normal-CDF table. Rounding always goes against the account.
 
+## Verify the deployment yourself (read-only, no keys)
+
+```sh
+cd program && pnpm install   # or npm install
+npm run verify               # public devnet RPC; set ABHAYA_RPC=<url> to use another
+```
+
+`scripts/verify.ts` needs Node ≥ 22.6. It reads devnet and prints:
+- **the program:** id, upgrade authority, and the sha256 of the on-chain code, compared with the recorded build (commit + hash in `deployments/devnet.json` → `current`);
+- **solvency, exactly:** the vault's USDC against everything the program owes (Σ collateral + Σ perp cost basis − unsettled funding − unsettled socialized loss + outcome escrow + fees), and whether perps net to zero;
+- **insurance:** balance, total paid out, socialized loss, bad debt;
+- **counts:** markets and accounts, and open interest;
+- **settlements:** the most recent outcome settlements from the keeper's transactions, with Pyth publish time, outcome and lag from expiry. The lag is exact for events from v0.3.1 on, which carry `expiry_ts`; for older ones it is bounded by the on-chain `late` flag (lag > 120 s).
+
+It exits 0 only if every check passes. Example run, 2 Dec 2026 ~23:35 WIB:
+- code sha256 `8443bdc9…` matches commit `d9fa6e2`;
+- vault 397,997.19 = owed (surplus 0); perps net 0;
+- insurance 50,000; 97 accounts, 55 markets;
+- latest settlement published 2 s after the 16:00 UTC expiry.
+
 ## Toolchain (exact versions)
 
 | Tool | Version | Installed with |

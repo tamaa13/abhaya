@@ -77,6 +77,8 @@ pub struct Settled {
     pub publish_time: i64,
     pub outcome: u8,
     pub late: bool,
+    /// The market's expiry T, so lag = publish_time - expiry_ts is auditable after close.
+    pub expiry_ts: i64,
 }
 
 #[event]

@@ -1,6 +1,12 @@
 {
   "program": "VfmiYzf4agsZeQeSLtCNpjyubV7Qbe6fxaiiMkdLxRK",
   "cluster": "devnet",
+  "current": {
+    "commit": "d9fa6e2",
+    "sha256": "8443bdc91442e75348bdc4d617e076bc25cc3160334e33aa371c8fe807941fe7",
+    "so_bytes": 532496,
+    "upgrade_tx": "wwGxcfVSwp8CPXkeqRdBCd3wiFRavsdHjVXC3LpAufHwGygTgNjzmVgjYfvvs17D6RaAvtNwRaqp6EJdSFePukv"
+  },
   "steps": [
     {
       "step": "init_config",

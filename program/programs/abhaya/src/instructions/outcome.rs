@@ -79,7 +79,7 @@ pub fn handle_settle_outcome(ctx: Context<SettleOutcome>) -> Result<()> {
     m.outcome = outcome;
     m.settled_late = late as u8;
     m.status = STATUS_SETTLED;
-    emit!(Settled { market: ctx.accounts.market.key(), price_e6: m.settle_price_e6, publish_time: msg.publish_time, outcome, late });
+    emit!(Settled { market: ctx.accounts.market.key(), price_e6: m.settle_price_e6, publish_time: msg.publish_time, outcome, late, expiry_ts: m.expiry_ts });
     Ok(())
 }
 
