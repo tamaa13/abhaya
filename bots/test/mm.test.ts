@@ -69,3 +69,39 @@ test('sameQuotes ignores order and clientId', () => {
   assert.ok(sameQuotes(a, [a[1]!, { ...a[0]!, clientId: 9 }]));
   assert.ok(!sameQuotes(a, [a[0]!]));
 });
+
+test('mm tick on SimEngine: quotes perps + outcomes, skips unchanged, pulls on stale price and near expiry', async () => {
+  const { simEngine } = await import('../src/chain/sim.ts');
+  const { mmTick, newMmState } = await import('../src/mm/tick.ts');
+  const quiet = { debug() {}, info() {}, warn() {}, error() {} };
+  let now = Date.UTC(2026, 11, 2, 14, 10) / 1000;
+  const engine = simEngine({ now: () => now });
+  const T = Date.UTC(2026, 11, 2, 15) / 1000;
+  await engine.createOutcomeMarkets([
+    { asset: 'SOL', side: 'above', strike: 72, expiry: T, series: 'predict-hourly' },
+    { asset: 'SOL', side: 'below', strike: 60, expiry: T, series: 'predict-hourly' },
+  ]);
+  let publish = now;
+  const prices = { get: async (a: 'SOL' | 'BTC') => ({ price: a === 'SOL' ? 72.31 : 59750, conf: 0.02, publishTime: publish, source: 'sponsored' as const }) };
+  const deps = { engine, prices, log: quiet, assets: ['SOL', 'BTC'] as const, replay: false, clock: () => now };
+  const state = newMmState();
+  const markets = await engine.listMarkets();
+  const r1 = await mmTick(deps, state, now, markets);
+  assert.equal(r1.errors.length, 0, r1.errors.join());
+  assert.equal(r1.requoted, 4, '2 live perps + 2 outcomes (replay perps ignored)');
+  const book = await engine.getBook('SOL-above-72-' + T);
+  assert.ok(book.bids[0]!.price < book.asks[0]!.price);
+  const r2 = await mmTick(deps, state, now + 1, markets);
+  assert.equal(r2.requoted, 0);
+  assert.equal(r2.skipped, 4);
+  // stale SOL price → SOL perp + SOL outcomes pulled, BTC stays
+  publish = now - 1000;
+  const r3 = await mmTick({ ...deps, prices: { get: async (a) => ({ ...(await prices.get(a)), publishTime: a === 'SOL' ? now - 1000 : now }) } }, state, now + 20, markets);
+  assert.equal(r3.pulled, 3);
+  // fresh again, 20 s before expiry → outcomes stay pulled, SOL perp requoted
+  publish = T - 20;
+  now = T - 20;
+  const r4 = await mmTick(deps, state, now, markets);
+  assert.equal((await engine.getBook('SOL-above-72-' + T)).bids.length, 0);
+  assert.equal(r4.requoted, 1);
+});
