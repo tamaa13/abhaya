@@ -5,7 +5,7 @@ import { Wordmark } from "@/components/shell/Wordmark";
 import { price } from "@/lib/format";
 import type { LandingTape } from "./tape";
 
-/** The landing's first screen: the claim, one sentence, two ways on, and the photograph of the wick. */
+/** The landing's first screen: the claim, one sentence, one way on, and the photograph of the wick. */
 export function Hero({ tape }: { tape: LandingTape }) {
   return (
     <section data-ground="night" className="grain relative isolate flex min-h-[100svh] flex-col overflow-clip">
@@ -28,11 +28,6 @@ export function Hero({ tape }: { tape: LandingTape }) {
         </Link>
         <nav aria-label="Main">
           <ul className="flex items-center gap-5 text-[14px] sm:gap-8">
-            <li className="max-sm:hidden">
-              <Link href="/replay" className="nlink text-fg-2 hover:text-fg">
-                Replay
-              </Link>
-            </li>
             <li className="max-sm:hidden">
               <Link href="/predict" className="nlink text-fg-2 hover:text-fg">
                 Predict
@@ -60,9 +55,6 @@ export function Hero({ tape }: { tape: LandingTape }) {
         <div className="enter mt-8 flex flex-wrap items-center gap-x-8 gap-y-4" style={{ ["--d" as string]: "820ms" }}>
           <Link href="/trade/sol" className="group inline-flex h-13 items-center gap-10 bg-fg px-5 text-[15px] font-medium tracking-[-0.01em] text-bg transition-colors duration-200 ease-out hover:bg-fg/85">
             Open the app <Arrow className="nudge inline-block size-[11px]" />
-          </Link>
-          <Link href="/replay" className="group ulink inline-flex items-center gap-2 text-[15px] text-fg">
-            Watch the replay <Arrow className="nudge inline-block size-[10px]" />
           </Link>
         </div>
 

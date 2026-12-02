@@ -49,8 +49,8 @@ export function AccountCluster() {
 
   return (
     <div ref={box} className="relative flex shrink-0 items-center gap-4 sm:gap-6">
-      <Status tone={prices.mode === "replay" ? "idle" : prices.stale ? "bad" : "ok"} className="max-md:hidden">
-        {prices.mode === "replay" ? "Replay" : "Devnet"}
+      <Status tone={prices.stale ? "bad" : "ok"} className="max-md:hidden">
+        Devnet
       </Status>
       {session.status === "in" && (
         <>

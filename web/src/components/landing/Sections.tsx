@@ -1,19 +1,17 @@
 import Link from "next/link";
 import { Arrow, Label, Rule } from "@/components/ui";
 import { pct, price, usd } from "@/lib/format";
-import { NOTIONAL, run } from "@/lib/replay/sim";
+import { NOTIONAL, run } from "@/lib/evidence/oct10";
 import type { LandingTape } from "./tape";
 
 const utc = (ms: number) => new Date(ms).toISOString().slice(11, 16);
 
-/** Everything under the hero: the problem in numbers, the product in two ideas, the same order priced twice, the replay. */
+/** Everything under the hero: the problem in numbers, the product in two ideas, the same order priced twice, the close. */
 export function Sections({ tape }: { tape: LandingTape }) {
   const sim = run("SOL");
   const liqAt = sim.bare.liquidated ? utc(sim.bars[sim.bare.liquidated.i].t) : "—";
   const lowAt = utc(sim.bars[sim.low.i].t);
   const drop = (sim.low.price - sim.entry) / sim.entry;
-  const y = (p: number) => 100 - ((p - tape.lo) / (tape.hi - tape.lo)) * 100;
-  const d = tape.points.map(([x, p], i) => `${i ? "L" : "M"}${(x * 100).toFixed(2)},${y(p).toFixed(2)}`).join("");
 
   return (
     <div data-ground="paper">
@@ -73,38 +71,17 @@ export function Sections({ tape }: { tape: LandingTape }) {
         </p>
       </section>
 
-      {/* the replay */}
+      {/* the close: the one action again, and what this is */}
       <section data-ground="night" className="grain relative">
         <div className="wrap section-y">
-          <Label>Replay · not live</Label>
-          <div className="mt-6 grid items-end gap-x-[clamp(32px,6vw,96px)] gap-y-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)]">
-            <div>
-              <h2 className="max-w-[11ch] text-head font-bold leading-[0.95] tracking-[-0.045em] text-fg">Watch that night again.</h2>
-              <p className="mt-6 max-w-[40ch] text-[15px] leading-snug text-fg-2">Real one-minute prices from 10 October 2025. The same position, run twice, side by side.</p>
-              <Link href="/replay" className="group mt-8 inline-flex h-13 items-center gap-10 bg-fg px-5 text-[15px] font-medium text-bg transition-colors duration-200 ease-out hover:bg-fg/85">
-                Watch the replay <Arrow className="nudge inline-block size-[11px]" />
-              </Link>
-            </div>
-            <div className="relative h-[clamp(220px,30vw,380px)]">
-              <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="absolute inset-0 size-full overflow-visible" role="img" aria-label="SOL price on 10 Oct 2025 with both liquidation levels">
-                <line x1="0" x2="100" y1={y(tape.bare)} y2={y(tape.bare)} stroke="var(--fg)" strokeOpacity="0.5" strokeDasharray="3 4" vectorEffect="non-scaling-stroke" />
-                <line x1="0" x2="100" y1={y(tape.covered)} y2={y(tape.covered)} stroke="var(--fg)" vectorEffect="non-scaling-stroke" />
-                <path d={d} fill="none" stroke="var(--fg)" strokeWidth="1.5" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
-              </svg>
-              <span className="label absolute left-0 -translate-y-[calc(100%+6px)] text-fg-2" style={{ top: `${y(tape.bare)}%` }}>
-                Liq. without · {price("SOL", tape.bare)}
-              </span>
-              <span className="label absolute left-0 translate-y-[6px] text-fg" style={{ top: `${y(tape.covered)}%` }}>
-                Liq. with protection · {price("SOL", tape.covered)}
-              </span>
-            </div>
-          </div>
-        </div>
-        <footer className="wrap flex flex-wrap items-baseline justify-between gap-x-10 gap-y-3 border-t border-rule py-6">
-          <span className="text-[14px] text-fg-2">Abhaya runs on Solana devnet with test USDC. Nothing here is real money.</span>
-          <Link href="/trade/sol" className="group ulink inline-flex items-center gap-2 text-[14px] text-fg">
-            Open the app <Arrow className="nudge inline-block size-[10px]" />
+          <h2 className="max-w-[12ch] text-head font-bold leading-[0.95] tracking-[-0.045em] text-fg">Try it with test money.</h2>
+          <p className="mt-6 max-w-[44ch] text-[15px] leading-snug text-fg-2">Sign in with an email, take test USDC from the faucet, and open a protected position. It runs on Solana devnet.</p>
+          <Link href="/trade/sol" className="group mt-8 inline-flex h-13 items-center gap-10 bg-fg px-5 text-[15px] font-medium text-bg transition-colors duration-200 ease-out hover:bg-fg/85">
+            Open the app <Arrow className="nudge inline-block size-[11px]" />
           </Link>
+        </div>
+        <footer className="wrap border-t border-rule py-6">
+          <span className="text-[14px] text-fg-2">Abhaya runs on Solana devnet with test USDC. Nothing here is real money.</span>
         </footer>
       </section>
     </div>

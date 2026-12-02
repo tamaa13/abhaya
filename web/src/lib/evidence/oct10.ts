@@ -1,7 +1,7 @@
-// The replay: the same 10x long, opened at 20:00 UTC on 10 Oct 2025, run twice through the real one-minute tape with
-// the engine mirror: once bare, once with one day of protection bought in the same order. Nothing here is live.
+// The evidence the landing quotes: the same 10x long, opened at 20:00 UTC on 10 Oct 2025, run twice through that
+// night's real one-minute prices with the engine: once bare, once with protection bought in the same order.
 
-import tape from "@/content/replay-2025-10-10.json";
+import tape from "@/content/oct10-2025.json";
 import { DAY_MS, MARKETS, type Asset } from "@/lib/engine/params";
 import { equity, health, type Book } from "@/lib/engine/margin";
 import { defaultStrike, quote, strikeLadder } from "@/lib/engine/quote";

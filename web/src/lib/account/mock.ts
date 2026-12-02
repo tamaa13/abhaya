@@ -92,11 +92,7 @@ const livePrices = (): Partial<Record<Asset, number>> => {
   const p = getPrices();
   return { SOL: p.SOL?.price, BTC: p.BTC?.price };
 };
-/** the clock the account runs on: wall time, or the tape's time during a replay */
-const nowOf = () => {
-  const p = getPrices();
-  return p.mode === "replay" ? p.at : Date.now();
-};
+const nowOf = () => Date.now();
 
 // ── actions ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 

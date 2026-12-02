@@ -1,8 +1,8 @@
 // The 10 Oct 2025 SOL tape as the landing draws it (loader and figures): one-minute closes plus the night's low, and
 // the two liquidation levels of a 10x long opened at 20:00 UTC, from the engine mirror. Computed once, on the server.
 
-import tape from "@/content/replay-2025-10-10.json";
-import { run } from "@/lib/replay/sim";
+import tape from "@/content/oct10-2025.json";
+import { run } from "@/lib/evidence/oct10";
 
 export type LandingTape = {
   /** [x 0..1, price] */
