@@ -98,8 +98,11 @@ node --import tsx scripts/devnet-smoke.ts http://localhost:3201   # a 0-SOL owne
     (sent during the program agent's end-to-end run through this app). **Not yet run:** a real person's email inbox,
     and Phantom or Solflare. A **test wallet** (a devnet keypair made in the browser and kept in its localStorage,
     `src/lib/session.ts`) is offered beside Privy. The relay does not verify a Privy token.
-  - The chart's candles follow the on-chain oracle from the moment the page opens; its earlier history and the 24h
-    figures come from Coinbase when it can be reached, and are blank when it cannot. The price the ticket trades on is the oracle's.
+  - The chart: 25 hours of five-minute candles from the first keyless source that answers (`/api/prices/history`:
+    Coinbase Exchange, Binance, Binance's public market-data mirror, then CoinGecko and DefiLlama price lines turned
+    into candles), with live candles from the on-chain oracle on top. The 24-hour figures are computed from those
+    same candles. If no source answers, the page says so and draws from the live price. Exchange prices (some quoted
+    in USDT) and the oracle's differ by a few basis points; the price the ticket trades on is the oracle's.
   - History is this browser's own log of what it sent, plus what it sees change (a settlement, a liquidation). The
     program keeps events in transaction logs, not in an account.
   - Closing is two transactions: the close, then a withdraw of what is free (the amount is only known after the close).
@@ -135,7 +138,7 @@ In the default (mock) client nothing talks to Solana. Every item below is a stan
 | wallet and margin account, orders, settlement, liquidation, auto-renew | kept in the browser's localStorage behind the `AbhayaClient` interface; orders fill level by level against the mock books and fail whole if the book or the margin check cannot take them; "signatures" start with `mock:`; funding is not simulated | `src/lib/client/mock.ts` | `src/lib/client/chain.ts` against the program (`NEXT_PUBLIC_ABHAYA_CLIENT=devnet`) |
 | which outcome markets exist | the keeper's listing rules run in the browser (Predict strikes near the money; Protect strikes at fixed distances on both sides of the price); ladders are centred on the current price (on-chain a strike never moves once listed) | `src/lib/venue/sim.ts` | the program's Market accounts |
 | order books | the market maker's quote function at zero inventory and zero oracle confidence | `src/lib/venue/sim.ts` | the books inside the Market accounts |
-| σ per asset | 30-day realized vol of Coinbase hourly closes, computed like the bots' vol service (`/api/sigma`); 0.737 / 0.582 if that route is down | `src/app/api/sigma/route.ts`, `src/lib/engine/params.ts` | the program's Config (`sigma_bps`) |
+| σ per asset | 30-day realized vol of hourly closes (Coinbase, else Binance, else Binance's public data mirror), computed like the bots' vol service (`/api/sigma`); 0.737 / 0.582 if no source answers | `src/app/api/sigma/route.ts`, `src/lib/engine/params.ts` | the program's Config (`sigma_bps`) |
 | live prices | Coinbase public market data through `/api/prices`; when Coinbase does not answer (it is blocked on some networks) the route reads the Pyth price accounts the devnet program reads instead, which have no 24-hour figures, and says so in its answer (`source`) | `src/app/api/prices/*` | the program's oracle (Pyth) |
 | sign-in and wallet | a demo session with a placeholder address; no wallet, no signing (Privy is only loaded in the devnet build) | `src/lib/session.ts` | the devnet build |
 | faucet | adds $1,000 to the mock wallet | `src/lib/client/mock.ts` | the program's `faucet` instruction through a server relay |

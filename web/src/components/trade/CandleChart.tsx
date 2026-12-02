@@ -6,12 +6,15 @@ import type { Candle } from "@/lib/prices/store";
 
 export type Level = { price: number; label: string; strong?: boolean };
 
-const STEPS = [1, 2, 3, 5, 10, 15, 30, 60];
+/** candle lengths the chart may draw, in minutes: the finest that still gives every candle a slot of 8px is used */
+const STEPS = [1, 2, 3, 5, 10, 15, 30, 60, 120, 240];
 const MINUTE = 60_000;
+/** "30-minute", "1-hour", "2-hour" */
+const lengthWord = (n: number) => (n < 60 ? `${n}-minute` : `${n / 60}-hour`);
 
-/** one-minute candles grouped into `n`-minute ones */
-function group(candles: readonly Candle[], n: number): Candle[] {
-  if (n === 1) return candles as Candle[];
+/** candles of `base` minutes grouped into `n`-minute ones, on the clock (a 30-minute candle starts on the half hour) */
+function group(candles: readonly Candle[], n: number, base: number): Candle[] {
+  if (n === base) return candles as Candle[];
   const out: Candle[] = [];
   for (const c of candles) {
     const t = Math.floor(c[0] / (n * MINUTE)) * n * MINUTE;
@@ -34,7 +37,7 @@ function group(candles: readonly Candle[], n: number): Candle[] {
  * Hover or focus the chart (arrow keys move) for a candle's open, high, low and close; the same figures are in the
  * table under it.
  */
-export function CandleChart({ asset, candles, levels = [], band, height = 380, utc = false, live = true }: { asset: Asset; candles: readonly Candle[]; levels?: Level[]; band?: [number, number] | null; height?: number; utc?: boolean; live?: boolean }) {
+export function CandleChart({ asset, candles, minutes = 1, levels = [], band, height = 380, utc = false, live = true, empty }: { asset: Asset; candles: readonly Candle[]; /** minutes per candle in `candles` */ minutes?: number; levels?: Level[]; band?: [number, number] | null; height?: number; utc?: boolean; live?: boolean; /** what to say while there is nothing to draw */ empty?: string }) {
   const box = useRef<HTMLDivElement>(null);
   const [w, setW] = useState(0);
   const [at, setAt] = useState<number | null>(null);
@@ -57,29 +60,40 @@ export function CandleChart({ asset, candles, levels = [], band, height = 380, u
     const padB = 28;
     const plotW = w - padR;
     // as fine as fits: every candle keeps a slot of at least 8px, so hollow and filled stay tellable
-    const n = STEPS.find((s) => plotW / Math.ceil(candles.length / s) >= 8) ?? 60;
-    const cs = group(candles, n);
+    const n = STEPS.filter((s) => s % minutes === 0).find((s) => plotW / Math.ceil(candles.length / (s / minutes)) >= 8) ?? 240;
+    const cs = group(candles, n, minutes);
     let lo = Infinity;
     let hi = -Infinity;
     for (const c of cs) {
       if (c[3] < lo) lo = c[3];
       if (c[2] > hi) hi = c[2];
     }
-    // the scale always holds the candles and the nearest level. A level much further off (over 1.6 times as far)
-    // would squeeze the candles flat, so it is pinned to the edge it lies beyond, with its price and an arrow.
+    // The candles come first: they keep at least a third of the scale. A level is drawn in scale when it lies within
+    // twice the candles' own range of them (and is not much further off than the nearest such level). Any other level would squeeze the candles flat, so it is pinned to the edge it lies beyond, with its
+    // price and an arrow.
     const ref = cs[cs.length - 1][4];
-    const nearest = levels.length ? Math.min(...levels.map((l) => Math.abs(l.price - ref))) : 0;
-    const inScale = levels.filter((l) => Math.abs(l.price - ref) <= nearest * 1.6 + 1e-9);
+    const range = Math.max(hi - lo, ref * 0.004);
+    const cLo = lo;
+    const cHi = hi;
+    const near = levels.filter((l) => Math.max(0, cLo - l.price, l.price - cHi) <= range * 2);
+    const nearest = near.length ? Math.min(...near.map((l) => Math.abs(l.price - ref))) : 0;
+    const inScale = near.filter((l) => Math.abs(l.price - ref) <= nearest * 1.6 + 1e-9);
     for (const l of inScale) {
       if (l.price < lo) lo = l.price;
       if (l.price > hi) hi = l.price;
     }
     const span = hi - lo || hi * 0.01;
     const off = levels.filter((l) => !inScale.includes(l));
-    // (a pinned level gets a strip of the scale to itself, so its label clears the last line that is drawn)
-    lo -= span * (off.some((l) => l.price < lo) ? 0.24 : 0.08);
-    hi += span * (off.some((l) => l.price > hi) ? 0.24 : 0.08);
-    const pinned = off.map((l) => ({ ...l, below: l.price < lo }));
+    const nBelow = off.filter((l) => l.price < lo).length;
+    const nAbove = off.filter((l) => l.price > hi).length;
+    // (pinned levels get a strip of the scale to themselves, so their labels clear the candles and the lines drawn)
+    lo -= span * (nBelow ? 0.1 + 0.16 * nBelow : 0.08);
+    hi += span * (nAbove ? 0.1 + 0.16 * nAbove : 0.08);
+    // stacked at their edge in order of distance: the nearer one nearer the plot
+    const byNear = [...off].sort((p, q) => Math.abs(p.price - ref) - Math.abs(q.price - ref));
+    let kb = 0;
+    let ka = 0;
+    const pinned = byNear.map((l) => (l.price < lo ? { ...l, below: true, row: nBelow - 1 - kb++ } : { ...l, below: false, row: nAbove - 1 - ka++ }));
     const slot = plotW / cs.length;
     const body = Math.max(1, Math.min(14, slot - 2));
     const x = (i: number) => (i + 0.5) * slot;
@@ -89,7 +103,7 @@ export function CandleChart({ asset, candles, levels = [], band, height = 380, u
     // (prices beyond the scale clamp to the plot's edge: the band runs off the chart there)
     const yc = (p: number) => Math.max(padT, Math.min(H - padB, y(p)));
     return { cs, n, slot, body, x, y, yc, plotW, ticks, inScale, pinned, bottom: H - padB, top: padT };
-  }, [w, candles, levels, H]);
+  }, [w, candles, levels, H, minutes]);
 
   const hovered = g && at !== null ? Math.max(0, Math.min(g.cs.length - 1, at)) : null;
   const last = g ? g.cs[g.cs.length - 1] : null;
@@ -123,11 +137,11 @@ export function CandleChart({ asset, candles, levels = [], band, height = 380, u
       >
         {!g ? (
           <div className="flex h-full items-end border-b border-rule pb-3">
-            <span className="label text-fg-3">Reading the price…</span>
+            <span className="label text-fg-3">{empty ?? "Reading the price…"}</span>
           </div>
         ) : (
           <>
-            <svg width={w} height={H} className="block overflow-visible" role="img" aria-label={`${asset} price, ${g.n}-minute candles${levels.length ? ", with liquidation levels" : ""}`}>
+            <svg width={w} height={H} className="block overflow-visible" role="img" aria-label={`${asset} price, ${lengthWord(g.n)} candles${levels.length ? ", with liquidation levels" : ""}`}>
               <defs>
                 <pattern id="hatch" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
                   <line x1="0" y1="0" x2="0" y2="7" stroke="var(--fg)" strokeOpacity="0.16" strokeWidth="1" />
@@ -166,7 +180,7 @@ export function CandleChart({ asset, candles, levels = [], band, height = 380, u
               ))}
               {g.pinned.map((l) => (
                 // off the scale: no line, its label at the edge it lies beyond, an arrow saying which way
-                <g key={l.label} transform={`translate(0, ${l.below ? g.bottom - 16 : g.top + 14})`}>
+                <g key={l.label} transform={`translate(0, ${l.below ? g.bottom - 16 - 30 * l.row : g.top + 14 + 30 * l.row})`}>
                   <path d={l.below ? "M0,-5V5M-3.5,1.5 0,5 3.5,1.5" : "M0,5V-5M-3.5,-1.5 0,-5 3.5,-1.5"} transform={`translate(${g.plotW + 14}, 2)`} fill="none" stroke="var(--fg-2)" strokeWidth="1.2" />
                   <text x={g.plotW + 24} y="-3" className="fill-[var(--fg-2)] font-mono text-[10px] uppercase tracking-[0.07em]">
                     {l.label}
@@ -200,7 +214,7 @@ export function CandleChart({ asset, candles, levels = [], band, height = 380, u
           </svg>
           Down (filled)
         </span>
-        {g && <span className="font-mono text-[11px] text-fg-3">{g.n}-minute candles</span>}
+        {g && <span className="font-mono text-[11px] text-fg-3">{lengthWord(g.n)} candles</span>}
       </div>
       {g && (
         <details className="mt-2">
@@ -247,7 +261,7 @@ function Readout({ asset, c, minutes, clock, left, flip }: { asset: Asset; c: Ca
         </svg>
         <span className="font-mono text-[11px] text-fg-2">
           {clock(c[0])}
-          {minutes > 1 ? `, ${minutes} min` : ""} · {up ? "up" : "down"}
+          {minutes > 1 ? `, ${minutes < 60 ? `${minutes} min` : `${minutes / 60} h`}` : ""} · {up ? "up" : "down"}
         </span>
       </div>
       <dl className="mt-1.5 grid grid-cols-[auto_auto] gap-x-4 gap-y-0.5">

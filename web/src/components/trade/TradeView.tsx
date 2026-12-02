@@ -8,7 +8,7 @@ import { cx } from "@/lib/cx";
 import { ASSETS, ASSET_INFO, plainCap, protectedCap, type Asset } from "@/lib/engine/params";
 import { payoff, quote, type Side } from "@/lib/engine/quote";
 import { cents, left, lev, pct, pctSigned, price as fmtPrice, size as fmtSize, usd, when } from "@/lib/format";
-import { usePrices } from "@/lib/prices/store";
+import { CANDLE_MINUTES, usePrices } from "@/lib/prices/store";
 import { requestSignIn, useSession } from "@/lib/session";
 import { CandleChart, type Level } from "./CandleChart";
 import { PayoffChart } from "./PayoffChart";
@@ -100,7 +100,9 @@ export function TradeView({ asset }: { asset: Asset }) {
     }
   };
 
-  const change = tick?.open24h ? ((px || tick.price) - tick.open24h) / tick.open24h : null;
+  // the 24-hour figures come from the same candles the chart draws, so the two always agree
+  const day = prices.day[asset];
+  const change = day && px ? (px - day.open) / day.open : null;
   const hurt = side === "long" ? "below" : "above";
 
   // the one primary action, and what stands in its way (said plainly)
@@ -149,15 +151,16 @@ export function TradeView({ asset }: { asset: Asset }) {
             </h1>
             <dl className="grid grid-cols-3 gap-x-8 pb-1.5">
               <Meta k="24h">{change !== null ? pctSigned(change) : "—"}</Meta>
-              <Meta k="24h high">{tick?.high24h ? fmtPrice(asset, tick.high24h) : "—"}</Meta>
-              <Meta k="24h low">{tick?.low24h ? fmtPrice(asset, tick.low24h) : "—"}</Meta>
+              <Meta k="24h high">{day ? fmtPrice(asset, day.high) : "—"}</Meta>
+              <Meta k="24h low">{day ? fmtPrice(asset, day.low) : "—"}</Meta>
             </dl>
           </div>
         </div>
         <div className="max-lg:order-3">
           <Rule strong className="lg:mt-6" />
           <div className="mt-6">
-            <CandleChart asset={asset} candles={prices.candles[asset]} levels={levels} band={band} />
+            <CandleChart asset={asset} candles={prices.candles[asset]} minutes={CANDLE_MINUTES} levels={levels} band={band} />
+            {prices.history[asset] === "none" && <p className="mt-3 text-[13px] leading-snug text-fg-2">Price history is unavailable right now, so the chart starts from when you opened this page. The price itself is live.</p>}
           </div>
           <p className="mt-4 max-w-[58ch] text-[14px] leading-snug text-fg-2">
             The two lines are where this order would be liquidated: without protection, and with it. The hatched band between them is the room protection buys. An arrow marks a line that lies beyond the chart.

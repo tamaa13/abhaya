@@ -43,7 +43,9 @@ export async function POST(req: Request) {
   const hit = recent.get(key);
   if (hit) {
     const a = await hit.answer;
-    if (now - hit.at < (a.status === 200 ? 20_000 : 4_000)) return NextResponse.json(a.body, { status: a.status });
+    // ("not yet" is only remembered for two seconds: the market's time may be about to pass)
+    const keep = a.status !== 200 ? 4_000 : a.body.why === "not yet" ? 2_000 : 20_000;
+    if (now - hit.at < keep) return NextResponse.json(a.body, { status: a.status });
   }
   const answer = attempt(market, user).catch((): Answer => ({ status: 502, body: { error: "The network did not answer. It will be tried again." } }));
   recent.set(key, { at: now, answer });
