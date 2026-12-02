@@ -1789,6 +1789,19 @@
       ]
     },
     {
+      "name": "MarketClosed",
+      "discriminator": [
+        86,
+        91,
+        119,
+        43,
+        94,
+        0,
+        217,
+        113
+      ]
+    },
+    {
       "name": "OracleRead",
       "discriminator": [
         234,
@@ -2869,6 +2882,33 @@
       }
     },
     {
+      "name": "MarketClosed",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "market",
+            "type": "pubkey"
+          },
+          {
+            "name": "keeper",
+            "type": "pubkey"
+          },
+          {
+            "name": "settled",
+            "docs": [
+              "false = closed empty before expiry (ladder re-centring)."
+            ],
+            "type": "bool"
+          },
+          {
+            "name": "rent_lamports",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
       "name": "OracleRead",
       "type": {
         "kind": "struct",
@@ -3637,6 +3677,14 @@
         ]
       },
       "value": "[230, 45, 246, 200, 180, 168, 95, 225, 166, 125, 180, 77, 193, 45, 229, 219, 51, 15, 122, 198, 107, 114, 220, 101, 138, 254, 223, 15, 74, 65, 91, 67]"
+    },
+    {
+      "name": "CLOSE_UNSETTLED_BEFORE_EXPIRY_SEC",
+      "docs": [
+        "An unsettled (empty) outcome market cannot be closed in the last 5 minutes before expiry."
+      ],
+      "type": "i64",
+      "value": "300"
     },
     {
       "name": "CONFIG_SEED",

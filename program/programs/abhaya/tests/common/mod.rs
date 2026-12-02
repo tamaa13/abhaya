@@ -420,6 +420,14 @@ impl Env {
         Instruction::new_with_bytes(abhaya::ID, &abhaya::instruction::Liquidate { max_lots }.data(), metas)
     }
 
+    pub fn close_market_ix(&self, keeper: &Keypair, market: Pubkey, rent_receiver: Pubkey) -> Instruction {
+        Instruction::new_with_bytes(
+            abhaya::ID,
+            &abhaya::instruction::CloseMarket {}.data(),
+            abhaya::accounts::CloseMarket { keeper: keeper.pubkey(), config: config_pda(), market, rent_receiver }.to_account_metas(None),
+        )
+    }
+
     pub fn auto_roll_ix(&self, owner: &Keypair, market: Pubkey, max_premium_e6: u64) -> Instruction {
         Instruction::new_with_bytes(
             abhaya::ID,

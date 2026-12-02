@@ -1,5 +1,7 @@
 # Abhaya program interface (v0.2, 2 Dec 2026)
 
+**v0.2.1 (additive):** `close_market` can also close an EMPTY unsettled outcome market before T − 300 s (`CLOSE_UNSETTLED_BEFORE_EXPIRY_SEC`), so the keeper can re-centre ladders without rent float. Rent now must go to the keeper. New event `MarketClosed`. No layout change.
+
 **What changed in v0.2 (vs v0.1): auto-roll.**
 - `OutcomePosition.locked_qty` is renamed `roll_max_premium_e6`, at the same offset. It is the per-leg opt-in: max net premium per roll in micro-USDC, 0 = off.
 - `UserAccount.roll_max_premium_e6` (offset 80) is now `_reserved1`.
@@ -218,7 +220,7 @@ Per asset, for one sub-account:
 | `set_keeper` | keeper | admin | rotate the keeper (market lifecycle + vol authority) |
 | `set_sigma` | asset_id, sigma_bps | keeper | the vol authority; stamps `sigma_updated_ts` |
 | `init_market` | `{asset, side, strike_e6, expiry_ts, series, sigma_override_bps}` | keeper, payer | perp: side 0 / strike 0 / expiry 0 / series 0 (one per asset); outcome: expiry > now |
-| `close_market` | | keeper | settled outcome market, `holders == 0`, escrow 0, empty book; rent → `rent_receiver` |
+| `close_market` | | keeper | outcome market with `holders == 0`, escrow 0, `open_pairs == 0` and an empty book. Settled markets can close any time; unsettled markets (ladder re-centring) only before T − 300 s. `rent_receiver` must be the keeper. Emits `MarketClosed{settled}` |
 | `pause_market` / `resume_market` | | admin | pause only if the oracle is > 30 min stale; resume once it is fresh. Never sets a price |
 | `sweep_fees` | | anyone | market `fees_e6` → insurance |
 | `fund_insurance` | amount_e6 | funder | |
@@ -303,6 +305,7 @@ Matching:
   - `Settled`: market, price_e6, publish_time, outcome, late
   - `Claimed`
 - Protection: `ProtectedOpened`: user, perp_market, outcome_market, perp_lots, contracts, im_without_e6, im_with_e6
+- Markets: `MarketClosed`: market, keeper, settled, rent_lamports
 - Auto-roll: `ProtectionRolled`: user, old_market, new_market, closed_contracts, opened_contracts, premium_e6; `RollSkipped`: user, old_market, new_market, reason (1 cap / 2 liquidity / 3 cash), est_premium_e6, max_premium_e6
 - Health check: `OracleRead`
 

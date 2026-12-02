@@ -1,5 +1,5 @@
 //! Market lifecycle: init (keeper) and close (rent reclaim after settlement).
-use crate::{args::*, constants::*, error::AbhayaError, math::fixed::ln_q32, state::*};
+use crate::{args::*, constants::*, error::AbhayaError, events::MarketClosed, math::fixed::ln_q32, state::*};
 use anchor_lang::prelude::*;
 
 #[derive(Accounts)]
@@ -67,17 +67,32 @@ pub struct CloseMarket<'info> {
     pub config: AccountLoader<'info, Config>,
     #[account(mut, close = rent_receiver)]
     pub market: AccountLoader<'info, Market>,
-    /// CHECK: receives the reclaimed rent (any account chosen by the keeper).
-    #[account(mut)]
+    /// CHECK: receives the reclaimed rent; must be the keeper.
+    #[account(mut, constraint = rent_receiver.key() == keeper.key() @ AbhayaError::Unauthorized)]
     pub rent_receiver: UncheckedAccount<'info>,
 }
 
-/// Close a settled outcome market once every holder has claimed (holders == 0, escrow == 0).
+/// Close an outcome market and return its rent to the keeper. Requires an empty market:
+/// no holders (no leg references it, so no unclaimed balances), no escrow, no open pairs
+/// (zero open interest) and an empty book on both sides.
+/// - Settled markets: any time after every holder has claimed.
+/// - Unsettled markets (ladder re-centring): only before T - CLOSE_UNSETTLED_BEFORE_EXPIRY_SEC.
+///   After that it must be settled first.
 pub fn handle_close_market(ctx: Context<CloseMarket>) -> Result<()> {
     let m = ctx.accounts.market.load()?;
     require!(!m.is_perp(), AbhayaError::WrongMarket);
-    require!(m.status == STATUS_SETTLED, AbhayaError::NotSettled);
     require!(m.holders == 0 && m.escrow_e6 == 0 && m.open_pairs == 0, AbhayaError::MarketHasHolders);
     require!(m.bid_count == 0 && m.ask_count == 0, AbhayaError::MarketHasHolders);
+    let settled = m.status == STATUS_SETTLED;
+    if !settled {
+        let now = Clock::get()?.unix_timestamp;
+        require!(now < m.expiry_ts - CLOSE_UNSETTLED_BEFORE_EXPIRY_SEC, AbhayaError::NotSettled);
+    }
+    emit!(MarketClosed {
+        market: ctx.accounts.market.key(),
+        keeper: ctx.accounts.keeper.key(),
+        settled,
+        rent_lamports: ctx.accounts.market.to_account_info().lamports(),
+    });
     Ok(())
 }

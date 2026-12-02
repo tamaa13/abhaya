@@ -87,6 +87,15 @@ pub struct Claimed {
 }
 
 #[event]
+pub struct MarketClosed {
+    pub market: Pubkey,
+    pub keeper: Pubkey,
+    /// false = closed empty before expiry (ladder re-centring).
+    pub settled: bool,
+    pub rent_lamports: u64,
+}
+
+#[event]
 pub struct ProtectionRolled {
     pub user: Pubkey,
     pub old_market: Pubkey,

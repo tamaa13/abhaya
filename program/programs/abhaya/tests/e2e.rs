@@ -272,17 +272,13 @@ fn protection_opens_and_saves_the_position() {
     assert_eq!((m.escrow_e6, m.open_pairs, m.holders, m.bid_count, m.ask_count), (0, 0, 0, 0, 0));
     env.check_conservation(&users, &[perp, out]);
 
-    // keeper closes the market and reclaims rent
+    // keeper closes the market and reclaims rent (rent must go to the keeper)
     let k = env.keeper.insecure_clone();
-    let close = anchor_lang::solana_program::instruction::Instruction::new_with_bytes(
-        abhaya::ID,
-        &anchor_lang::InstructionData::data(&abhaya::instruction::CloseMarket {}),
-        anchor_lang::ToAccountMetas::to_account_metas(
-            &abhaya::accounts::CloseMarket { keeper: k.pubkey(), config: config_pda(), market: out, rent_receiver: p.pubkey() },
-            None,
-        ),
-    );
-    env.ok(&[close], &[&p, &k]);
+    let ix = env.close_market_ix(&k, out, p.pubkey());
+    env.fails_with(&[ix], &[&p, &k], E::Unauthorized);
+    let ix = env.close_market_ix(&k, out, k.pubkey());
+    env.ok(&[ix], &[&p, &k]);
+    assert!(env.events::<MarketClosed>()[0].settled);
     assert!(env.svm.get_account(&out).map(|a| a.lamports == 0).unwrap_or(true));
 }
 
@@ -632,4 +628,55 @@ fn auto_roll_before_expiry_cap_and_closed_positions() {
     env.set_price(SOL, raw(72_000), env.now);
     let ix = env.roll_ix(&k, uc, old, new, args, &ctx, &[umm]);
     env.fails_with(&[ix], &[&p, &k], E::RollWindow);
+}
+
+#[test]
+fn close_empty_unsettled_market_for_ladder_recentring() {
+    let mut env = Env::new();
+    env.init_protocol();
+    let p = env.payer.insecure_clone();
+    let k = env.keeper.insecure_clone();
+    let t = env.now + 3_600;
+    let m = env.init_market(SOL, SIDE_BELOW, 66_000_000, t, SERIES_DAILY);
+    let (mm, umm) = env.new_user(5_000 * USDC);
+    let (alice, ua) = env.new_user(500 * USDC);
+    // resting orders -> refused
+    let ix = env.order_ix(&mm, m, order(ORDER_ASK, 10, 100, ORDER_POST_ONLY), &[m, env.sol_oracle], &[]);
+    env.ok(&[ix], &[&p, &mm]);
+    let ix = env.close_market_ix(&k, m, k.pubkey());
+    env.fails_with(&[ix], &[&p, &k], E::MarketHasHolders);
+    // open interest (alice holds YES, MM holds NO) -> refused even with an empty book
+    let ix = env.order_ix(&alice, m, order(ORDER_BID, 10, 100, ORDER_IOC), &[m, env.sol_oracle], &[umm]);
+    env.ok(&[ix], &[&p, &alice]);
+    assert_eq!((env.market(&m).open_pairs, env.market(&m).ask_count), (100, 0));
+    let ix = env.close_market_ix(&k, m, k.pubkey());
+    env.fails_with(&[ix], &[&p, &k], E::MarketHasHolders);
+    // both sides unwind: alice sells her YES back to the MM -> pairs burn, nobody holds anything
+    let ix = env.order_ix(&mm, m, order(ORDER_BID, 10, 100, ORDER_POST_ONLY), &[m, env.sol_oracle], &[]);
+    env.ok(&[ix], &[&p, &mm]);
+    let ix = env.order_ix(&alice, m, OrderArgs { reduce_only: true, ..order(ORDER_ASK, 10, 100, ORDER_IOC) }, &[m, env.sol_oracle], &[umm]);
+    env.ok(&[ix], &[&p, &alice]);
+    let mk = env.market(&m);
+    assert_eq!((mk.open_pairs, mk.escrow_e6, mk.holders, mk.bid_count, mk.ask_count), (0, 0, 0, 0, 0));
+    // not the keeper -> refused; rent to someone else -> refused
+    let ix = env.close_market_ix(&alice, m, alice.pubkey());
+    env.fails_with(&[ix], &[&p, &alice], E::Unauthorized);
+    let ix = env.close_market_ix(&k, m, p.pubkey());
+    env.fails_with(&[ix], &[&p, &k], E::Unauthorized);
+    // a second empty market inside the last 5 minutes -> refused (must settle first)
+    let late = env.init_market(SOL, SIDE_BELOW, 67_000_000, env.now + 200, SERIES_DEMO10M);
+    let ix = env.close_market_ix(&k, late, k.pubkey());
+    env.fails_with(&[ix], &[&p, &k], E::NotSettled);
+    // empty and early -> closed, rent back to the keeper, event emitted
+    let before = env.svm.get_account(&k.pubkey()).unwrap().lamports;
+    let rent = env.svm.get_account(&m).unwrap().lamports;
+    let ix = env.close_market_ix(&k, m, k.pubkey());
+    env.ok(&[ix], &[&p, &k]);
+    let ev = &env.events::<MarketClosed>()[0];
+    assert_eq!((ev.settled, ev.rent_lamports), (false, rent));
+    assert_eq!(env.svm.get_account(&k.pubkey()).unwrap().lamports, before + rent);
+    assert!(env.svm.get_account(&m).map(|a| a.lamports == 0).unwrap_or(true));
+    env.check_conservation(&[ua, umm], &[]);
+    // the keeper can re-list the same PDA later
+    env.init_market(SOL, SIDE_BELOW, 66_000_000, t, SERIES_DAILY);
 }
