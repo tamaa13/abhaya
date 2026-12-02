@@ -57,6 +57,8 @@ export function TradeView({ asset }: { asset: Asset }) {
   const buying = protect && !!q?.with && q.with.contracts > 0;
   // Protect is on, but no strike is worth pre-selecting and none was picked
   const tooDear = protect && !!q && !q.with && !!q.best;
+  // strikes are listed but nobody is quoting them: protection cannot be bought right now, and nothing is shown as its price
+  const dry = !!q?.dry;
   const col = q ? (buying && w ? w : q.without) : null;
   const need = q ? (buying ? q.need.with : q.need.without) : 0;
   const deposit = q ? (buying ? q.deposit.with : q.deposit.without) : 0;
@@ -118,7 +120,7 @@ export function TradeView({ asset }: { asset: Asset }) {
     action = {
       label: `Lower leverage to ${lev(col.maxLeverage)}`,
       onClick: () => setLeverage(Math.max(1, Math.floor(col.maxLeverage * 2) / 2)),
-      hint: protect ? `This protection allows up to ${lev(col.maxLeverage)}. A strike closer to the price allows more.` : `Without protection the limit is ${lev(plain)}.`,
+      hint: buying ? `This protection allows up to ${lev(col.maxLeverage)}. A strike closer to the price allows more.` : protect && dry ? `No protection is on offer right now, and without it the limit is ${lev(plain)}.` : `Without protection the limit is ${lev(plain)}.`,
     };
   else if (buying && w && !w.fillable) {
     const max = Math.floor((q.notional * w.available) / w.contracts);
@@ -130,7 +132,7 @@ export function TradeView({ asset }: { asset: Asset }) {
       label: busy ? "Opening…" : buying ? `Open ${side} with protection` : `Open ${side}`,
       onClick: submit,
       disabled: busy,
-      hint: buying ? "One signature opens the position and its protection together." : tooDear ? "This opens the position without protection." : protect && w ? "At this leverage the position is not liquidated within the engine's range, so there is nothing to protect." : undefined,
+      hint: buying ? "One signature opens the position and its protection together." : protect && dry ? "No protection is on offer right now, so this opens the position without it." : tooDear ? "This opens the position without protection." : protect && w ? "At this leverage the position is not liquidated within the engine's range, so there is nothing to protect." : undefined,
     };
 
   return (
@@ -156,17 +158,25 @@ export function TradeView({ asset }: { asset: Asset }) {
             </dl>
           </div>
         </div>
-        <div className="max-lg:order-3">
+        {/* (on a narrow screen: price, chart, order form, then what the order pays) */}
+        <div className="max-lg:order-2">
           <Rule strong className="lg:mt-6" />
           <div className="mt-6">
-            <CandleChart asset={asset} candles={prices.candles[asset]} minutes={CANDLE_MINUTES} levels={levels} band={band} />
-            {prices.history[asset] === "none" && <p className="mt-3 text-[13px] leading-snug text-fg-2">Price history is unavailable right now, so the chart starts from when you opened this page. The price itself is live.</p>}
+            <CandleChart
+              asset={asset}
+              candles={prices.candles[asset]}
+              minutes={CANDLE_MINUTES}
+              levels={levels}
+              band={band}
+              note={prices.history[asset] === "none" ? "Price history is unavailable right now. The chart starts from when you opened this page; the price is live." : undefined}
+            />
           </div>
           <p className="mt-4 max-w-[58ch] text-[14px] leading-snug text-fg-2">
             The two lines are where this order would be liquidated: without protection, and with it. The hatched band between them is the room protection buys. An arrow marks a line that lies beyond the chart.
           </p>
-
-          <Rule className="mt-10" />
+        </div>
+        <div className="max-lg:order-4">
+          <Rule className="lg:mt-10" />
           <div className="mt-6 flex items-baseline justify-between gap-6">
             <h2 className="text-title font-medium">If the price ends here</h2>
             <Label>when protection ends · {w ? when(w.market.expiry * 1000) : "—"}</Label>
@@ -180,7 +190,7 @@ export function TradeView({ asset }: { asset: Asset }) {
       </section>
 
       {/* ── the ticket ─────────────────────────────────────────────────────────────────────────── */}
-      <section aria-label="Order" className="min-w-0 max-lg:order-2 lg:sticky lg:top-[calc(var(--header-h)+24px)] lg:self-start">
+      <section aria-label="Order" className="min-w-0 max-lg:order-3 lg:sticky lg:top-[calc(var(--header-h)+24px)] lg:self-start">
         <Segmented
           label="Direction"
           value={side}
@@ -241,6 +251,7 @@ export function TradeView({ asset }: { asset: Asset }) {
           <div className="min-h-0 overflow-hidden">
             <div className="flex flex-col gap-4 pb-5">
               {tooDear && <p className="text-[15px] font-medium leading-snug text-fg">No protection worth its price right now at this leverage. The cheapest that moves liquidation {pct(q!.targetRoom, 0)} away costs {pct(q!.best!.costPerDay, 2)} of the position a day. Pick a strike to buy it anyway.</p>}
+              {dry && <p className="text-[15px] font-medium leading-snug text-fg">No protection is on offer right now: nobody is quoting these contracts at the moment. The position can still be opened without it.</p>}
               {q && q.options.length > 0 ? (
                 <>
                   <div className="flex flex-col gap-2">
@@ -251,7 +262,7 @@ export function TradeView({ asset }: { asset: Asset }) {
                       label="Protection strike"
                       value={q.with?.market.strike ?? 0}
                       onChange={setStrike}
-                      options={q.options.map((o) => ({ value: o.market.strike, label: fmtPrice(asset, o.market.strike), hint: o.contracts > 0 ? usd(o.cost, true) : "—" }))}
+                      options={q.options.map((o) => ({ value: o.market.strike, label: fmtPrice(asset, o.market.strike), hint: o.available <= 0 ? "none" : o.contracts > 0 ? usd(o.cost, true) : "—" }))}
                     />
                   </div>
                   <div className="flex flex-col gap-2">
@@ -279,20 +290,20 @@ export function TradeView({ asset }: { asset: Asset }) {
         <div className="border-t border-rule-strong">
           <div className="grid grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)_minmax(0,1fr)] items-end gap-x-3 border-b border-rule py-2.5">
             <span />
-            <Label className={cx("transition-colors duration-300", !protect && "text-fg")}>Without</Label>
-            <Label className={cx("transition-colors duration-300", protect && "text-fg")}>With protection</Label>
+            <Label className={cx("transition-colors duration-300", (!protect || dry) && "text-fg")}>Without</Label>
+            <Label className={cx("transition-colors duration-300", protect && !dry && "text-fg")}>With protection</Label>
           </div>
-          <Row k="Minimum margin" a={q ? usd(q.without.margin, true) : "—"} b={w ? usd(w.margin, true) : "—"} on={protect} />
+          <Row k="Minimum margin" a={q ? usd(q.without.margin, true) : "—"} b={w ? usd(w.margin, true) : "—"} on={protect && !dry} />
           <Row
             k="Liquidation price"
             a={q ? (q.without.allowed ? (q.without.liquidation !== null ? fmtPrice(asset, q.without.liquidation) : "none") : `max ${lev(plain)}`) : "—"}
             b={w ? (w.allowed ? (w.liquidation !== null ? fmtPrice(asset, w.liquidation) : "none") : `max ${lev(w.maxLeverage)}`) : "—"}
-            on={protect}
+            on={protect && !dry}
             plainA={!!q && !q.without.allowed}
             plainB={!!w && !w.allowed}
           />
-          <Row k="Room before liquidation" a={q && q.without.allowed && q.without.room !== null ? pct(q.without.room) : "—"} b={w && w.allowed && w.room !== null ? pct(w.room) : "—"} on={protect} />
-          <Row k="Protection cost" a="—" b={w && w.contracts > 0 ? `${pct(w.costPerDay, 2)} a day` : "—"} sub={w && w.contracts > 0 ? `${usd(w.cost, true)} now, for ${left(w.left * 1000)}` : undefined} on={protect} plainA plainB />
+          <Row k="Room before liquidation" a={q && q.without.allowed && q.without.room !== null ? pct(q.without.room) : "—"} b={w && w.allowed && w.room !== null ? pct(w.room) : "—"} on={protect && !dry} />
+          <Row k="Protection cost" a="—" b={w && w.contracts > 0 ? `${pct(w.costPerDay, 2)} a day` : "—"} sub={w && w.contracts > 0 ? `${usd(w.cost, true)} now, for ${left(w.left * 1000)}` : dry ? "none on offer right now" : undefined} on={protect && !dry} plainA plainB />
         </div>
         {/* what exactly is bought, so the cost can be checked */}
         {w && w.contracts > 0 && (

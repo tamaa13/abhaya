@@ -186,3 +186,27 @@ test("ticket: only rungs on the current ladder are offered; a rung left behind b
   const forced = quote({ asset: "SOL", side: "long", notional: 500, leverage: 10, expiry: real[0].expiry, strike: 70.2 }, EMPTY_ACCOUNT, withStale)!;
   assert.notEqual(forced.with?.market.id, "stale");
 });
+
+test("ticket: a strike nobody is quoting has no price; with every book empty, protection is not on offer and nothing is shown as free", () => {
+  const v = venue(72.4);
+  const full = quote({ asset: "SOL", side: "long", notional: 500, leverage: 10, expiry: null, strike: null }, EMPTY_ACCOUNT, v)!;
+  assert.equal(full.dry, false);
+  assert.ok(full.best && full.best.cost > 0);
+  // the market maker is away: the listed contracts are there, their books hold no ask
+  const empty = { ...v, book: (m: Parameters<typeof v.book>[0]) => ({ ...v.book(m), asks: [] }) };
+  const q = quote({ asset: "SOL", side: "long", notional: 500, leverage: 10, expiry: null, strike: null }, EMPTY_ACCOUNT, empty)!;
+  assert.ok(q.options.length >= 4, "the strikes are still listed");
+  assert.equal(q.dry, true);
+  assert.equal(q.best, null, "no strike is shown as what protection would take");
+  assert.equal(q.with, null);
+  assert.equal(q.need.with, q.need.without, "nothing is added for protection that cannot be bought");
+  // a pick by hand does not bring an unquoted strike into force either
+  const picked = quote({ asset: "SOL", side: "long", notional: 500, leverage: 10, expiry: full.best!.market.expiry, strike: full.best!.market.strike }, EMPTY_ACCOUNT, empty)!;
+  assert.equal(picked.with, null);
+  // one strike quoted, the rest empty: that one is the only one that can be shown
+  const only = full.options[full.options.length - 1].market;
+  const one = { ...v, book: (m: Parameters<typeof v.book>[0]) => (m.id === only.id ? v.book(m) : { ...v.book(m), asks: [] }) };
+  const q1 = quote({ asset: "SOL", side: "long", notional: 500, leverage: 10, expiry: only.expiry, strike: null }, EMPTY_ACCOUNT, one)!;
+  assert.equal(q1.dry, false);
+  assert.equal(q1.best?.market.id, only.id);
+});

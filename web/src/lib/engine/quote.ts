@@ -103,6 +103,8 @@ export type Quote = {
   with: Protection | null;
   /** the cheapest strike that reaches the room target, whatever it costs: what protection would take right now */
   best: Protection | null;
+  /** strikes are listed but none has anything on offer (their books hold no live ask): protection cannot be bought right now */
+  dry: boolean;
   /** USDC this order takes: posted margin + buffer + fee + spread (+ protection) */
   need: { without: number; with: number };
   /** of which from the wallet, after what is already free in the margin account */
@@ -282,12 +284,15 @@ export function quote(t: TicketInput, account: AccountState, v: Venue): Quote | 
         .sort((x, y) => dir * (y.strike - x.strike))
         .map(priceOne)
     : [];
-  const usable = options.filter((o) => o.allowed && o.fillable && o.contracts > 0);
+  // (a strike with nothing on offer cannot be bought and has no price: it is never the one shown or in force. Walking
+  //  its empty book costs nothing, which must not be read as "free")
+  const offered = options.filter((o) => o.available > EPS);
+  const usable = offered.filter((o) => o.allowed && o.fillable && o.contracts > 0);
   const byCost = (x: Protection, y: Protection) => x.cost - y.cost;
   // the cheapest that reaches the room target; failing that, the one that leaves the most room
-  const best = usable.filter((o) => o.reached).sort(byCost)[0] ?? [...usable].sort((x, y) => (y.room ?? 0) - (x.room ?? 0))[0] ?? options.filter((o) => o.allowed).sort(byCost)[0] ?? options[0] ?? null;
+  const best = usable.filter((o) => o.reached).sort(byCost)[0] ?? [...usable].sort((x, y) => (y.room ?? 0) - (x.room ?? 0))[0] ?? offered.filter((o) => o.allowed).sort(byCost)[0] ?? offered[0] ?? null;
   // in force: the strike picked by hand, else the best one if it reaches the target at no more than the cost cap
-  const chosen = options.find((o) => o.market.strike === t.strike) ?? (best && best.reached && best.fillable && best.costPerDay <= COST_CAP + 1e-12 ? best : null);
+  const chosen = offered.find((o) => o.market.strike === t.strike) ?? (best && best.reached && best.fillable && best.costPerDay <= COST_CAP + 1e-12 ? best : null);
 
   const needWithout = posted + buffer + fee + spread;
   const needWith = needWithout + (chosen?.cost ?? 0);
@@ -312,6 +317,7 @@ export function quote(t: TicketInput, account: AccountState, v: Venue): Quote | 
     options,
     with: chosen,
     best,
+    dry: options.length > 0 && offered.length === 0,
     need: { without: needWithout, with: needWith },
     deposit: { without: Math.max(0, needWithout - freeBefore), with: Math.max(0, needWith - freeBefore) },
   };
