@@ -8,7 +8,7 @@
  *   pnpm vol --once     one pass (cron / manual)
  *   add --dry-run       SimEngine
  */
-import { svcStarted } from '../lib/svcState.ts';
+import { svcStarted, svcState } from '../lib/svcState.ts';
 import type { Asset } from '@abhaya/shared';
 import { makeEngine } from '../chain/index.ts';
 import { connectGuarded } from '../lib/cluster.ts';
@@ -34,11 +34,13 @@ async function pass(): Promise<void> {
       // Staleness comes from the on-chain sigma_updated_ts, so a restart can't skip a refresh.
       const state = await engine.getSigmaState(a).catch(() => null);
       const current = state?.sigma ?? null;
+      if (state?.updatedTs) svcState({ [`sigmaUpdatedTs_${a}`]: state.updatedTs, lastRunAt: now });
       if (!shouldPost(current, est.sigma, state?.updatedTs ?? null, now)) {
         log.info('σ unchanged', { asset: a, current, estimate: est.sigma, source: est.source, updatedAgo: state?.updatedTs ? now - state.updatedTs : null });
         continue;
       }
       const sig = await engine.setSigma(a, est.sigma);
+      svcState({ [`sigmaUpdatedTs_${a}`]: Math.floor(Date.now() / 1000) });
       log.info('σ posted', { asset: a, from: current, to: est.sigma, raw: est.raw, source: est.source, bars: est.bars, window: [est.from, est.to], firstUrl: est.urls[0], sig });
     } catch (e) {
       log.error('σ update failed', { asset: a, err: errMsg(e) });
