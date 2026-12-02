@@ -8,6 +8,7 @@ import type { AccountSnapshot, Engine, Market, OutcomeMarket } from '../chain/en
 import type { PriceSource } from '../price/sources.ts';
 import type { Logger } from '../lib/log.ts';
 import { errMsg } from '../lib/log.ts';
+import { alreadyDone } from '../lib/txErrors.ts';
 import { closable, dueForSettlement, fundingDue, planNewMarkets } from './plan.ts';
 import type { SeriesConfig } from './plan.ts';
 import { pinnedRollTargets, planRolls, rollTargetsToList, scanLiquidations } from './risk.ts';
@@ -35,6 +36,9 @@ export interface KeeperDeps {
    */
   settleGraceSec?: number;
   settling?: Set<string>;
+  /** Steps that hit an "already done" error (another keeper) are skipped until this time (s). */
+  backoff?: Map<string, number>;
+  alreadyDoneBackoffSec?: number;
   /** Auto-roll outcome counters (keeper main logs them hourly; the README reports the skip rate). */
   rollStats?: RollStats;
   /** Remembers (account, market) rolls already attempted, so a RollSkipped is retried at most every 5 min. */
@@ -77,13 +81,23 @@ export function newRollStats(now: number): RollStats {
 export async function keeperTick(d: KeeperDeps, now: number): Promise<TickReport> {
   const r: TickReport = { listed: 0, settledGroups: 0, late: 0, funded: 0, liquidated: 0, rolled: 0, claimed: 0, closed: 0, unwound: 0, errors: [] };
   const step = async (name: string, f: () => Promise<void>) => {
+    const until = d.backoff?.get(name);
+    if (until !== undefined && until > now) return;
     try {
       await f();
     } catch (e) {
+      // Hot-hot keepers: the other keeper got there first. Not a failure; back off this step.
+      const done = alreadyDone(e);
+      if (done) {
+        d.backoff?.set(name, now + (d.alreadyDoneBackoffSec ?? 60));
+        d.log.info('already done (another keeper?)', { step: name, reason: done });
+        return;
+      }
       r.errors.push(`${name}: ${errMsg(e)}`);
       d.log.warn(`${name} failed`, { err: errMsg(e) });
     }
   };
+  if (d.backoff) for (const [k, t] of d.backoff) if (t <= now) d.backoff.delete(k);
 
   let markets: Market[] = [];
   let marketsOk = false;

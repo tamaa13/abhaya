@@ -26,6 +26,12 @@ import type { Market } from '../chain/engine.ts';
 
 const log = logger('keeper');
 svcStarted();
+// Hot-hot (PM): two keepers may run at once. A standby waits 15–30 s before acting, so the
+// primary usually wins; duplicates fail cleanly (preflight) and back off (src/lib/txErrors.ts).
+const argRole = process.argv.includes('--role') ? process.argv[process.argv.indexOf('--role') + 1] : undefined;
+const ROLE = (argRole ?? process.env.KEEPER_ROLE ?? 'primary') === 'standby' ? 'standby' : 'primary';
+const jitterMs = () => (ROLE === 'standby' ? 15_000 + Math.random() * 15_000 : 0);
+const backoff = new Map<string, number>();
 const ASSETS: Asset[] = ['SOL', 'BTC'];
 const TICK_MS = Number(process.env.KEEPER_TICK_MS ?? 5000);
 const demo = process.env.DEMO_MODE === '1';
@@ -43,7 +49,7 @@ const engine = await makeEngine('keeper', conn, cluster, log, sendConn);
 const oracleOf = async (a: Asset) => new PublicKey(await engine.oracleAccount(a));
 const prices = process.env.PRICE_SOURCE === 'hermes' ? hermesSource() : sponsoredSource(conn, 2000, oracleOf);
 const settlement = sponsoredSettlement(conn, undefined, oracleOf);
-log.info('keeper up', { sendRpc: sendConn ? 'separate (redacted)' : 'same', cluster, engine: engine.cluster, demo, tickMs: TICK_MS, series: series.filter((s) => s.enabled).map((s) => s.series) });
+log.info('keeper up', { role: ROLE, sendRpc: sendConn ? 'separate (redacted)' : 'same', cluster, engine: engine.cluster, demo, tickMs: TICK_MS, series: series.filter((s) => s.enabled).map((s) => s.series) });
 
 // A long-running bot must survive transient RPC errors (e.g. a 429 inside web3.js confirmation).
 process.on('unhandledRejection', (e) => log.error('unhandled rejection (continuing)', { err: errMsg(e) }));
@@ -88,7 +94,7 @@ async function settleLoop(): Promise<void> {
         markets = await engine.listMarkets();
         at = nowMs;
       }
-      await settlePass({ engine, settlement, log }, settleState, markets, nowMs);
+      await settlePass({ engine, settlement, log, ...(ROLE === 'standby' ? { standbyDelaySec: 15 + Math.random() * 15 } : {}) }, settleState, markets, nowMs);
       const now = nowMs / 1000;
       const dueSoon = markets.some((m) => m.kind === 'outcome' && !m.settled && m.expiry <= now && now - m.expiry < 600 && !settleState.done.has(`${m.asset}:${m.expiry}`));
       if (!dueSoon) {
@@ -107,10 +113,11 @@ async function settleLoop(): Promise<void> {
 if (watch) void settleLoop();
 
 while (!stop) {
+  if (ROLE === 'standby') await new Promise((res) => setTimeout(res, jitterMs()));
   const started = Date.now();
   try {
     await checkBalance().catch((e) => log.warn('balance check failed', { err: errMsg(e) }));
-    const r = await keeperTick({ engine, prices, settlement, log, assets: ASSETS, series, autoRoll: process.env.AUTO_ROLL !== '0', closeSuperseded: !recenterOff, rollStats, ...(watch ? { settleGraceSec: SETTLE_FALLBACK_SEC, settling: settleState.inflight } : {}) }, Math.floor(started / 1000));
+    const r = await keeperTick({ engine, prices, settlement, log, assets: ASSETS, series, autoRoll: process.env.AUTO_ROLL !== '0', closeSuperseded: !recenterOff, rollStats, backoff, ...(watch ? { settleGraceSec: SETTLE_FALLBACK_SEC, settling: settleState.inflight } : {}) }, Math.floor(started / 1000));
     svcState({ lastTickAt: Math.floor(Date.now() / 1000), lastTickMs: Date.now() - started, lastTickErrors: r.errors.length });
     if (Date.now() - lastRollStatsLog > 3600_000) {
       lastRollStatsLog = Date.now();

@@ -12,6 +12,7 @@ import type { Engine, Market } from '../chain/engine.ts';
 import type { Logger } from '../lib/log.ts';
 import { errMsg } from '../lib/log.ts';
 import { dueForSettlement } from './plan.ts';
+import { alreadyDone } from '../lib/txErrors.ts';
 import type { SettlementProvider } from './settlement.ts';
 
 export interface SettleWatchState {
@@ -19,9 +20,11 @@ export interface SettleWatchState {
   inflight: Set<string>;
   /** Groups already settled by the watcher (the cached market list may lag behind). */
   done: Map<string, number>;
+  /** Standby: when each group was first seen ready (it waits standbyDelaySec after that). */
+  readySince: Map<string, number>;
 }
 export function newSettleWatchState(): SettleWatchState {
-  return { inflight: new Set(), done: new Map() };
+  return { inflight: new Set(), done: new Map(), readySince: new Map() };
 }
 export const groupKey = (asset: string, expiry: number): string => `${asset}:${expiry}`;
 
@@ -31,6 +34,8 @@ export interface SettleWatchDeps {
   log: Logger;
   /** Only groups whose expiry is at most this old are handled here (older: the tick's fallback). */
   maxAgeSec?: number;
+  /** Standby keeper (--role standby): wait this long after the update is seen, so the primary settles first. */
+  standbyDelaySec?: number;
 }
 
 /**
@@ -41,6 +46,7 @@ export async function settlePass(d: SettleWatchDeps, s: SettleWatchState, market
   const now = nowMs / 1000;
   let n = 0;
   for (const k of [...s.done.keys()]) if (now - s.done.get(k)! > 3600) s.done.delete(k);
+  for (const k of [...s.readySince.keys()]) if (now - s.readySince.get(k)! > 3600) s.readySince.delete(k);
   for (const g of dueForSettlement(markets, Math.floor(now), 0)) {
     const k = groupKey(g.asset, g.expiry);
     if (s.inflight.has(k) || s.done.has(k) || now - g.expiry > (d.maxAgeSec ?? 600)) continue;
@@ -49,7 +55,29 @@ export async function settlePass(d: SettleWatchDeps, s: SettleWatchState, market
       const r = await d.settlement.resolve(g.asset, g.expiry);
       if (r.status === 'wait') continue;
       const seenAt = Date.now() / 1000;
-      const sig = await d.engine.settleOutcomes(g.marketIds, r.price, { priority: true });
+      if (d.standbyDelaySec) {
+        const since = s.readySince.get(k) ?? now;
+        s.readySince.set(k, since);
+        if (now - since < d.standbyDelaySec) continue;
+      }
+      // Hot-hot: another keeper may have settled it already (the cached list lags): check on chain.
+      const already = d.engine.settlementOf ? await d.engine.settlementOf(g.marketIds[0]!).catch(() => null) : null;
+      if (already) {
+        s.done.set(k, g.expiry);
+        d.log.info('already settled (another keeper?)', { asset: g.asset, expiry: g.expiry, publishTime: already.publishTime });
+        continue;
+      }
+      let sig: string;
+      try {
+        sig = await d.engine.settleOutcomes(g.marketIds, r.price, { priority: true });
+      } catch (e) {
+        if (alreadyDone(e)) {
+          s.done.set(k, g.expiry);
+          d.log.info('already settled (another keeper?)', { asset: g.asset, expiry: g.expiry, reason: alreadyDone(e) });
+          continue;
+        }
+        throw e;
+      }
       const landedAt = Date.now() / 1000;
       s.done.set(k, g.expiry);
       n++;
