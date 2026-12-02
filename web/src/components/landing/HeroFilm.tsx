@@ -114,7 +114,8 @@ export function HeroFilm({ c }: { c: HeroCopy }) {
           m.style.transform = `translate3d(${q.x.toFixed(1)}px, ${q.y.toFixed(1)}px, 0)`;
           // the label reads away from the nearer edge. The blade's far end reads outward, into the empty ground beside
           // the object, whenever there is room for its words there.
-          m.dataset.flip = (k === "glassEnd" ? W - q.x < 270 : q.x > W * 0.62) ? "1" : "0";
+          // The low reads to the right, away from the clearance written on its left, unless the edge is too near.
+          m.dataset.flip = (k === "glassEnd" ? W - q.x < 270 : k === "low" ? W - q.x < 130 : q.x > W * 0.62) ? "1" : "0";
         }
       });
       // the clearance between the low and the steel, drawn as a dimension
@@ -278,15 +279,15 @@ export function HeroFilm({ c }: { c: HeroCopy }) {
 
           {/* the numbers, on the object. The film itself carries no text. */}
           <div className="pointer-events-none absolute inset-0 z-[5]" aria-hidden>
-            <Mark put={(n) => (marks.current.glass = n)} value={c.bare} label="Liquidation without protection" />
-            <Mark put={(n) => (marks.current.glassEnd = n)} value={c.bare} label="Liquidation without protection" />
-            <Mark put={(n) => (marks.current.wick = n)} value={c.wickLow} label={`The wick, ${c.liquidatedAt} UTC`} below far />
-            <Mark put={(n) => (marks.current.low = n)} value={c.low} label={`The low, ${c.lowAt} UTC`} level />
-            <Mark put={(n) => (marks.current.base = n)} value={c.covered} label="Liquidation with protection" below />
+            <Mark put={(n) => (marks.current.glass = n)} value={c.bare} label="Liquidation without protection" short="No protection" />
+            <Mark put={(n) => (marks.current.glassEnd = n)} value={c.bare} label="Liquidation without protection" short="No protection" />
+            <Mark put={(n) => (marks.current.wick = n)} value={c.wickLow} label={`The wick, ${c.liquidatedAt} UTC`} short={`The wick, ${c.liquidatedAt}`} below far />
+            <Mark put={(n) => (marks.current.low = n)} value={c.low} label={`The low, ${c.lowAt} UTC`} short="The low" level />
+            <Mark put={(n) => (marks.current.base = n)} value={c.covered} label="Liquidation with protection" short="With protection" below />
             <div ref={gap} className="absolute left-0 top-0 w-px bg-fg/70" style={{ opacity: 0, visibility: "hidden" }}>
               <span className="absolute -left-[5px] top-0 h-px w-[11px] bg-fg/70" />
               <span className="absolute -left-[5px] bottom-0 h-px w-[11px] bg-fg/70" />
-              <span className="tabular absolute right-3 top-1/2 -translate-y-1/2 whitespace-nowrap font-mono text-[12px] text-fg">{c.gap} clear</span>
+              <span className="tabular absolute right-3 top-1/2 -translate-y-1/2 whitespace-nowrap font-mono text-[12px] text-fg max-md:text-[10.5px]">{c.gap} clear</span>
             </div>
           </div>
 
@@ -296,7 +297,7 @@ export function HeroFilm({ c }: { c: HeroCopy }) {
               <Label className="track-in" style={{ ["--d" as string]: "200ms" }}>
                 Perps on Solana · devnet
               </Label>
-              <h1 className="mt-5 max-w-[9.5ch] text-[clamp(2.75rem,1rem+7.4vw,8.5rem)] font-bold leading-[0.86] tracking-[-0.055em] text-fg max-md:mt-3">
+              <h1 className="mt-5 max-w-[9.5ch] text-[min(clamp(2.75rem,1rem+7.4vw,8.5rem),13.5svh)] font-bold leading-[0.86] tracking-[-0.055em] text-fg max-md:mt-3">
                 <Rise text="Don’t get liquidated by a sudden wick." by="word" delay={250} />
               </h1>
               <p className="enter mt-6 max-w-[38ch] text-lede text-fg-2 max-md:mt-4 max-md:text-[15px]" style={{ ["--d" as string]: "700ms" }}>
@@ -307,7 +308,7 @@ export function HeroFilm({ c }: { c: HeroCopy }) {
                   Open the app <Arrow className="nudge inline-block size-[11px]" />
                 </Link>
               </div>
-              <p className="enter tabular mt-7 max-w-[62ch] border-t border-rule pt-4 font-mono text-[12px] leading-relaxed text-fg-2 max-md:hidden" style={{ ["--d" as string]: "960ms" }}>
+              <p className="enter tabular mt-7 max-w-[62ch] border-t border-rule pt-4 font-mono text-[12px] leading-relaxed text-fg-2 max-md:hidden [@media(max-height:780px)]:hidden" style={{ ["--d" as string]: "960ms" }}>
                 10 Oct 2025, {c.liquidatedAt} UTC. SOL dips to {c.wickLow} for a moment. A 10x long opened at {c.entry} is liquidated at {c.bare}. The candle closes at {c.wickClose}.
               </p>
             </div>
@@ -345,14 +346,16 @@ function Beat({ put, label, children }: { put: (n: HTMLDivElement | null) => voi
 
 /** a number on the object: a small square on the point, the figure, and what it is in the mono voice. The words sit
  *  above the point, below it (far: clear of the blade it is under), or level with it. */
-function Mark({ put, value, label, below = false, far = false, level = false }: { put: (n: HTMLDivElement | null) => void; value: string; label: string; below?: boolean; far?: boolean; level?: boolean }) {
+function Mark({ put, value, label, short, below = false, far = false, level = false }: { put: (n: HTMLDivElement | null) => void; value: string; label: string; short: string; below?: boolean; far?: boolean; level?: boolean }) {
   const where = level ? "top-0 -translate-y-1/2" : below ? (far ? "top-12" : "top-3") : "bottom-3";
   return (
     <div ref={put} className="mark group absolute left-0 top-0" style={{ opacity: 0, visibility: "hidden" }}>
       <span className="absolute left-0 top-0 size-[5px] -translate-x-1/2 -translate-y-1/2 bg-fg" />
       <div className={`absolute whitespace-nowrap ${where} left-3 group-data-[flip=1]:left-auto group-data-[flip=1]:right-3 group-data-[flip=1]:text-right`}>
         <span className="tabular block text-[15px] font-medium leading-none tracking-[-0.01em] text-fg max-md:text-[13px]">{value}</span>
-        <span className="label mt-1.5 block text-fg-2 max-md:text-[9.5px]">{label}</span>
+        {/* (on a narrower screen the object is smaller: the caption is a word or two, and the beat's sentence says the rest) */}
+        <span className="label mt-1.5 hidden text-fg-2 min-[1400px]:block">{label}</span>
+        <span className="label mt-1 block text-fg-2 max-md:text-[9.5px] min-[1400px]:hidden">{short}</span>
       </div>
     </div>
   );
