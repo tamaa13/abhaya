@@ -235,12 +235,14 @@ pub fn execute_order<'info>(
     let mut res = ExecResult { filled_lots: filled, ..Default::default() };
     if remaining_qty > 0 && args.order_type != ORDER_IOC {
         if book::side_len(m, args.side) == BOOK_SIDE {
-            evict_worst(m, &market_key, args.side, args.price_ticks, user_key, u, remaining)?;
+            evict_worst(m, &market_key, args.side, args.price_ticks, user_key, u, remaining, now)?;
         }
-        let order_id = m.next_order_id;
-        require!(order_id <= u32::MAX as u64, AbhayaError::MathOverflow);
-        m.next_order_id += 1;
-        book::insert(m, args.side, Order { user: user_key, order_id: order_id as u32, expires_at, client_order_id: args.client_order_id, price_ticks: args.price_ticks, qty_lots: remaining_qty })?;
+        // review 3 F1: ids wrap within 1..=u32::MAX (the u64 sequence keeps counting), so the
+        // id space never runs out; ids are per-market labels, not a priority
+        let seq = m.next_order_id.max(1);
+        m.next_order_id = seq + 1;
+        let order_id = ((seq - 1) % u32::MAX as u64 + 1) as u32;
+        book::insert(m, args.side, Order { user: user_key, order_id, expires_at, client_order_id: args.client_order_id, price_ticks: args.price_ticks, qty_lots: remaining_qty })?;
         if is_perp {
             if args.side == ORDER_BID {
                 u.perps[a].open_bid_lots += remaining_qty;
@@ -256,9 +258,9 @@ pub fn execute_order<'info>(
                 u.legs[leg_i].open_ask_lots += remaining_qty;
             }
         }
-        emit!(OrderPlaced { market: market_key, user: user_key, order_id, client_order_id: args.client_order_id, side: args.side, price_ticks: args.price_ticks, qty_lots: remaining_qty, expires_at: expires_at as i64 });
+        emit!(OrderPlaced { market: market_key, user: user_key, order_id: order_id as u64, client_order_id: args.client_order_id, side: args.side, price_ticks: args.price_ticks, qty_lots: remaining_qty, expires_at: expires_at as i64 });
         res.rested_lots = remaining_qty;
-        res.order_id = order_id;
+        res.order_id = order_id as u64;
     }
     if is_perp {
         refresh_has_perp(u);
@@ -282,6 +284,7 @@ fn evict_worst<'info>(
     user_key: Pubkey,
     u: &mut UserAccount,
     remaining: &'info [AccountInfo<'info>],
+    now: i64,
 ) -> Result<()> {
     let idx = BOOK_SIDE - 1;
     let worst = if side == ORDER_BID { m.bids[idx] } else { m.asks[idx] };
@@ -298,7 +301,7 @@ fn evict_worst<'info>(
         book::remove(m, side, idx);
         release_order(&mut owner, m, market_key, side, &worst, true)?;
     }
-    emit_cancel(market_key, &worst, CANCEL_EVICTED);
+    emit_cancel(market_key, &worst, if worst.expired(now) { CANCEL_EXPIRED } else { CANCEL_EVICTED });
     Ok(())
 }
 
@@ -424,7 +427,8 @@ pub fn handle_cancel_order(ctx: Context<CancelOrder>, order_id: u64, client_orde
     let user_key = ctx.accounts.user.key();
     let mut m = ctx.accounts.market.load_mut()?;
     let mut u = ctx.accounts.user.load_mut()?;
-    let (side, i) = book::find(&m, &user_key, order_id, client_order_id).ok_or(AbhayaError::OrderNotFound)?;
+    let now = Clock::get()?.unix_timestamp;
+    let (side, i) = book::find(&m, &user_key, order_id, client_order_id, now).ok_or(AbhayaError::OrderNotFound)?;
     let o = book::remove(&mut m, side, i);
     release_order(&mut u, &mut m, &market_key, side, &o, true)?;
     emit_cancel(&market_key, &o, CANCEL_BY_OWNER);
