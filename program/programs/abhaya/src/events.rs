@@ -1,0 +1,105 @@
+use anchor_lang::prelude::*;
+
+#[event]
+pub struct OrderPlaced {
+    pub market: Pubkey,
+    pub user: Pubkey,
+    pub order_id: u64,
+    pub client_order_id: u64,
+    pub side: u8,
+    pub price_ticks: u64,
+    pub qty_lots: u64,
+}
+
+#[event]
+pub struct OrderCancelled {
+    pub market: Pubkey,
+    pub user: Pubkey,
+    pub order_id: u64,
+    pub client_order_id: u64,
+    pub remaining_lots: u64,
+}
+
+#[event]
+pub struct Fill {
+    pub market: Pubkey,
+    pub maker: Pubkey,
+    pub taker: Pubkey,
+    pub maker_order_id: u64,
+    pub maker_client_order_id: u64,
+    pub price_ticks: u64,
+    pub qty_lots: u64,
+    /// 0 = taker bought, 1 = taker sold.
+    pub taker_side: u8,
+    pub taker_fee_e6: u64,
+}
+
+#[event]
+pub struct Deposited {
+    pub user: Pubkey,
+    pub amount_e6: u64,
+    pub collateral_e6: i64,
+}
+
+#[event]
+pub struct Withdrawn {
+    pub user: Pubkey,
+    pub amount_e6: u64,
+    pub collateral_e6: i64,
+}
+
+#[event]
+pub struct FundingUpdated {
+    pub market: Pubkey,
+    pub rate_ppm: i64,
+    pub cum_funding: i64,
+    pub oracle_e6: u64,
+    pub mid_e6: u64,
+    pub ts: i64,
+}
+
+#[event]
+pub struct Liquidated {
+    pub user: Pubkey,
+    pub liquidator: Pubkey,
+    pub asset: u8,
+    pub lots: i64,
+    pub price_e6: u64,
+    pub equity_before_e6: i64,
+    pub mm_e6: u64,
+    pub insurance_used_e6: u64,
+}
+
+#[event]
+pub struct Settled {
+    pub market: Pubkey,
+    pub price_e6: u64,
+    pub publish_time: i64,
+    pub outcome: u8,
+    pub late: bool,
+}
+
+#[event]
+pub struct Claimed {
+    pub market: Pubkey,
+    pub user: Pubkey,
+    pub payout_e6: u64,
+}
+
+#[event]
+pub struct ProtectedOpened {
+    pub user: Pubkey,
+    pub perp_market: Pubkey,
+    pub outcome_market: Pubkey,
+    pub perp_lots: i64,
+    pub contracts: i64,
+    pub im_without_e6: u64,
+    pub im_with_e6: u64,
+}
+
+#[event]
+pub struct ReplayPriceUpdated {
+    pub replay_ts: i64,
+    pub prices_e6: [u64; 4],
+    pub source_hash: [u8; 32],
+}

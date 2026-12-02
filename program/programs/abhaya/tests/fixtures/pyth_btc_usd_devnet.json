@@ -1,0 +1,9 @@
+{
+ "pubkey": "4cSM2e6rvbGQUFiJbqytoVMi5GgghSMr8LwVrT9VPSPo",
+ "owner": "rec5EKMGg6MxZYaMdyBfgwp4d5rB9T1VQH5pJv5LtFJ",
+ "lamports": 1823520,
+ "data_base64": "IvEjY51+9M01pwwRFi+/Wg5/fS+W4Z+XsCJGoVaH7mcnlIl0SOZY3gHmLfbItKhf4aZ9tE3BLeXbMw96xmty3GWK/t8PSkFbQ+S0p9NvBQAAHM76DQEAAAD4////KCMQawAAAAAnIxBrAAAAANB8g6lxBQAAlmcrFQEAAACtHIMfAAAAAAA=",
+ "fetched_slot": 528686463,
+ "fetched_unix": 1796219774,
+ "source": "https://api.devnet.solana.com"
+}
