@@ -73,13 +73,20 @@ node scripts/localnet/crash.ts SOL                     # admin repoints SOL to t
 
 **Command:** `pnpm keeper [--dry-run]`. The tick runs every `KEEPER_TICK_MS` (default 5000). The logic is in `src/keeper/tick.ts`.
 
-**1. Listing** (`src/keeper/plan.ts:64`)
-- Each ladder has 5 strikes per asset per expiry, centered on spot at listing time.
-- Strike steps are 0.5σ√τ (Predict) or 0.75σ√τ (Protect).
-- Strikes never move after listing.
-- There is one market per strike:
-  - In the merged YES/NO book, "above K" YES is "below K" NO, so listing both would split liquidity.
-  - Protect ladders use "below K" at or under the center (protects longs) and "above K" over it (protects shorts).
+**1. Listing** (`src/keeper/plan.ts`, `planNewMarkets`)
+- **Predict (hourly):** 5 near-the-money "above K" strikes per asset, spaced 0.5σ√τ apart.
+- **Protect (daily + weekly):** 8 strikes per asset at fixed distances from spot, on both sides (PM, 2 Dec 2026).
+  - SOL ±5 / 7.5 / 10 / 15%; BTC ±2.5 / 3.75 / 5 / 7.5%.
+  - Strikes are rounded to ~0.25% of spot (SOL $0.2, BTC $200).
+  - "Below K" rungs protect longs; "above K" rungs protect shorts.
+  - Why: the earlier near-the-money protect ladder offered "below 70" with spot at 71.87. That cost ~10% of the position per day. Now the cheapest strike that moves a $100 10x SOL long's liquidation ≥15% away costs **0.12%/day** (weekly below 61) or **0.16%/day** (daily below 64.6); BTC 20x costs **0.20%/day**.
+  - Run `scripts/protection-audit.ts` (add `--live` for on-chain asks).
+- **Strikes never move once listed.** Re-centring is **off by default**.
+  - The program only closes *settled* markets, so a re-laid ladder holds ~0.18 SOL of rent until expiry.
+  - A simulated week (20 random paths) puts the peak rent float at 1.53 SOL without re-centring, against 2.9 SOL (1–2 steps) or 5.6 SOL (half a step).
+  - Each new daily expiry is listed fresh at the current spot anyway.
+  - `PROTECT_RECENTER=1` enables re-centring (daily: 1 step, weekly: 2 steps). It becomes cheap once the program can close unsettled markets that are empty.
+- There is one market per strike: in the merged YES/NO book, "above K" YES is "below K" NO, so listing both would split liquidity.
 - The listing unit is (asset, expiry). Friday 08:00 UTC is both a daily and a weekly expiry; their ladders are merged and labelled `protect-weekly`. Without this, identical market PDAs would collide. The keeper dry run found exactly that collision.
 - Expiries (`shared/src/schedule.ts`):
 
