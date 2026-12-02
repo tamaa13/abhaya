@@ -1,5 +1,24 @@
 //! Order entry: place_order, place_orders (batch), cancel_order, cancel_all, place_protected.
-use crate::{args::*, constants::*, error::AbhayaError, state::*};
+//!
+//! Matching is price-time priority against the opposite side of the Market's book. Makers'
+//! UserAccounts must be passed (writable) in remaining_accounts; if one is missing, an IOC
+//! order stops matching there and a Limit order fails (it cannot rest crossing).
+//! Self-trade: the resting order is cancelled. Maker margin is not re-checked at fill
+//! (perp orders were margined at their worst side when placed; outcome orders reserved
+//! their worst-case cash).
+use crate::{
+    args::*,
+    constants::*,
+    engine::{
+        book,
+        ctx::{MarginCtx, MarketSnap},
+        fills::*,
+        risk::{account_risk, funding_e6, funding_owed_e12, require_initial},
+    },
+    error::AbhayaError,
+    events::*,
+    state::*,
+};
 use anchor_lang::prelude::*;
 
 #[derive(Accounts)]
@@ -15,14 +34,262 @@ pub struct PlaceOrder<'info> {
     // UserAccounts of makers this order may cross.
 }
 
-pub fn handle_place_order<'info>(_ctx: Context<'info, PlaceOrder<'info>>, _args: OrderArgs) -> Result<()> {
-    err!(AbhayaError::NotImplemented)
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ExecResult {
+    pub filled_lots: u64,
+    pub rested_lots: u64,
+    pub order_id: u64,
+    /// The perp position only moved toward zero and nothing rested.
+    pub perp_reduce_only: bool,
+}
+
+/// Settle a perp position's funding into collateral at `cum`.
+pub fn settle_funding(u: &mut UserAccount, asset: usize, cum: i64) {
+    let owed = funding_e6(funding_owed_e12(&u.perps[asset], cum));
+    u.collateral_e6 -= owed;
+    u.perps[asset].funding_snapshot = cum;
+}
+
+/// The clock for a market: Clock (live) or the replay clock from the context (replay).
+fn market_now(m: &Market, ctx: &MarginCtx, clock_now: i64) -> Result<i64> {
+    if m.replay == 1 {
+        Ok(ctx.oracle(m.asset as usize)?.now)
+    } else {
+        Ok(clock_now)
+    }
+}
+
+/// Validate, match and (optionally) rest one order. `u` is the taker, already borrowed.
+pub fn execute_order<'info>(
+    cfg: &Config,
+    market_key: Pubkey,
+    m: &mut Market,
+    user_key: Pubkey,
+    u: &mut UserAccount,
+    args: OrderArgs,
+    remaining: &'info [AccountInfo<'info>],
+    now: i64,
+) -> Result<ExecResult> {
+    require!(m.status == STATUS_ACTIVE, AbhayaError::MarketNotActive);
+    require!(u.replay == m.replay, AbhayaError::ReplayMismatch);
+    require!(args.side <= ORDER_ASK && args.order_type <= ORDER_POST_ONLY, AbhayaError::InvalidParams);
+    require!(args.qty_lots > 0 && args.qty_lots <= u32::MAX as u64, AbhayaError::BadQty);
+    require!(!args.reduce_only || args.order_type == ORDER_IOC, AbhayaError::InvalidParams);
+    let is_perp = m.is_perp();
+    let a = m.asset as usize;
+    let mut qty = args.qty_lots;
+    let mut leg_i = usize::MAX;
+    let base_before = u.perps[a].base_lots;
+
+    if is_perp {
+        require!(args.price_ticks > 0 && args.price_ticks <= u32::MAX as u64, AbhayaError::BadPrice);
+        settle_funding(u, a, m.cum_funding);
+        if args.reduce_only {
+            let b = u.perps[a].base_lots;
+            let reducing = (b > 0 && args.side == ORDER_ASK) || (b < 0 && args.side == ORDER_BID);
+            require!(reducing, AbhayaError::ReduceOnlyViolation);
+            qty = qty.min(b.unsigned_abs());
+        }
+    } else {
+        require!(args.price_ticks >= 1 && args.price_ticks <= OUTCOME_MAX_TICKS, AbhayaError::BadPrice);
+        require!(now < m.expiry_ts, AbhayaError::MarketExpired);
+        leg_i = leg_slot(u, &market_key, m)?;
+        if args.reduce_only {
+            let q = u.legs[leg_i].qty;
+            let reducing = (q > 0 && args.side == ORDER_ASK) || (q < 0 && args.side == ORDER_BID);
+            require!(reducing, AbhayaError::ReduceOnlyViolation);
+            qty = qty.min(q.unsigned_abs());
+        }
+    }
+    if args.order_type == ORDER_POST_ONLY {
+        require!(!book::crosses(m, args.side, args.price_ticks), AbhayaError::PostOnlyWouldCross);
+    }
+
+    let taker_buys = args.side == ORDER_BID;
+    let opp = 1 - args.side;
+    let mut remaining_qty = qty;
+    let mut filled = 0u64;
+    while remaining_qty > 0 && book::side_len(m, opp) > 0 {
+        let best = if opp == ORDER_BID { m.bids[0] } else { m.asks[0] };
+        let crosses = if taker_buys { best.price_ticks <= args.price_ticks } else { best.price_ticks >= args.price_ticks };
+        if !crosses {
+            break;
+        }
+        if best.user == user_key {
+            // self-trade: cancel the resting order
+            let o = book::remove(m, opp, 0);
+            release_order(u, m, &market_key, opp, &o)?;
+            emit!(OrderCancelled { market: market_key, user: user_key, order_id: o.order_id, client_order_id: o.client_order_id, remaining_lots: o.qty_lots });
+            continue;
+        }
+        let Some(maker_info) = remaining.iter().find(|ai| ai.key() == best.user) else {
+            if args.order_type == ORDER_IOC {
+                break;
+            }
+            return err!(AbhayaError::MakerAccountMissing);
+        };
+        require!(maker_info.is_writable, AbhayaError::MakerAccountMissing);
+        let fill = remaining_qty.min(best.qty_lots);
+        let mut taker_fee = 0u64;
+        {
+            let loader = AccountLoader::<UserAccount>::try_from(maker_info)?;
+            let mut mk_ref = loader.load_mut()?;
+            let mk: &mut UserAccount = &mut mk_ref;
+            if is_perp {
+                let notional = perp_notional(fill, best.price_ticks, m.tick_e6, m.lots_per_unit)?;
+                settle_funding(mk, a, m.cum_funding);
+                let (mb, tb) = (mk.perps[a].base_lots, u.perps[a].base_lots);
+                apply_perp_fill(&mut mk.perps[a], &mut mk.collateral_e6, !taker_buys, fill, notional)?;
+                apply_perp_fill(&mut u.perps[a], &mut u.collateral_e6, taker_buys, fill, notional)?;
+                if opp == ORDER_BID {
+                    mk.perps[a].open_bid_lots -= fill;
+                } else {
+                    mk.perps[a].open_ask_lots -= fill;
+                }
+                let oi = m.open_interest_lots as i128 + long_lots(mk.perps[a].base_lots) as i128 - long_lots(mb) as i128
+                    + long_lots(u.perps[a].base_lots) as i128
+                    - long_lots(tb) as i128;
+                m.open_interest_lots = oi.max(0) as u64;
+                taker_fee = (notional as u128 * cfg.taker_fee_bps as u128).div_ceil(10_000) as u64;
+                u.collateral_e6 -= taker_fee as i64;
+                m.fees_e6 = m.fees_e6.saturating_add(taker_fee);
+                refresh_has_perp(mk);
+            } else {
+                let price_e6 = best.price_ticks * m.tick_e6;
+                let mi = mk.legs.iter().position(|l| l.market == market_key).ok_or(AbhayaError::OrderNotFound)?;
+                mk.locked_e6 -= outcome_reserve_e6(opp, fill, price_e6);
+                let fm = apply_outcome_fill(&mut mk.legs[mi], !taker_buys, fill, price_e6)?;
+                mk.collateral_e6 += fm.cash_e6;
+                if opp == ORDER_BID {
+                    mk.legs[mi].open_bid_lots -= fill;
+                } else {
+                    mk.legs[mi].open_ask_lots -= fill;
+                }
+                let ft = apply_outcome_fill(&mut u.legs[leg_i], taker_buys, fill, price_e6)?;
+                u.collateral_e6 += ft.cash_e6;
+                // escrow receives what the two sides paid in net; pairs move by d_yes == d_no
+                debug_assert_eq!(fm.d_yes + ft.d_yes, fm.d_no + ft.d_no);
+                let escrow = m.escrow_e6 as i64 - (fm.cash_e6 + ft.cash_e6);
+                require!(escrow >= 0, AbhayaError::MathOverflow);
+                m.escrow_e6 = escrow as u64;
+                m.open_pairs = (m.open_pairs as i64 + fm.d_yes + ft.d_yes) as u64;
+                maybe_free_leg(mk, mi, m);
+            }
+        }
+        // book: shrink or remove the maker order
+        if fill == best.qty_lots {
+            book::remove(m, opp, 0);
+        } else if opp == ORDER_BID {
+            m.bids[0].qty_lots -= fill;
+        } else {
+            m.asks[0].qty_lots -= fill;
+        }
+        m.total_volume_lots = m.total_volume_lots.saturating_add(fill);
+        emit!(Fill {
+            market: market_key,
+            maker: best.user,
+            taker: user_key,
+            maker_order_id: best.order_id,
+            maker_client_order_id: best.client_order_id,
+            price_ticks: best.price_ticks,
+            qty_lots: fill,
+            taker_side: args.side,
+            taker_fee_e6: taker_fee,
+        });
+        remaining_qty -= fill;
+        filled += fill;
+    }
+
+    let mut res = ExecResult { filled_lots: filled, ..Default::default() };
+    if remaining_qty > 0 && args.order_type != ORDER_IOC {
+        let order_id = m.next_order_id;
+        m.next_order_id += 1;
+        book::insert(m, args.side, Order { user: user_key, order_id, client_order_id: args.client_order_id, price_ticks: args.price_ticks, qty_lots: remaining_qty })?;
+        if is_perp {
+            if args.side == ORDER_BID {
+                u.perps[a].open_bid_lots += remaining_qty;
+            } else {
+                u.perps[a].open_ask_lots += remaining_qty;
+            }
+        } else {
+            let price_e6 = args.price_ticks * m.tick_e6;
+            u.locked_e6 += outcome_reserve_e6(args.side, remaining_qty, price_e6);
+            if args.side == ORDER_BID {
+                u.legs[leg_i].open_bid_lots += remaining_qty;
+            } else {
+                u.legs[leg_i].open_ask_lots += remaining_qty;
+            }
+        }
+        emit!(OrderPlaced { market: market_key, user: user_key, order_id, client_order_id: args.client_order_id, side: args.side, price_ticks: args.price_ticks, qty_lots: remaining_qty });
+        res.rested_lots = remaining_qty;
+        res.order_id = order_id;
+    }
+    if is_perp {
+        refresh_has_perp(u);
+        let after = u.perps[a].base_lots;
+        res.perp_reduce_only = res.rested_lots == 0 && after.unsigned_abs() <= base_before.unsigned_abs() && (after == 0 || (after > 0) == (base_before > 0));
+    } else {
+        maybe_free_leg(u, leg_i, m);
+    }
+    Ok(res)
+}
+
+/// Release what a resting order reserved (its owner is `u`).
+pub fn release_order(u: &mut UserAccount, m: &mut Market, market_key: &Pubkey, side: u8, o: &Order) -> Result<()> {
+    if m.is_perp() {
+        let p = &mut u.perps[m.asset as usize];
+        if side == ORDER_BID {
+            p.open_bid_lots = p.open_bid_lots.saturating_sub(o.qty_lots);
+        } else {
+            p.open_ask_lots = p.open_ask_lots.saturating_sub(o.qty_lots);
+        }
+    } else {
+        u.locked_e6 = u.locked_e6.saturating_sub(outcome_reserve_e6(side, o.qty_lots, o.price_ticks * m.tick_e6));
+        if let Some(i) = u.legs.iter().position(|l| l.market == *market_key) {
+            if side == ORDER_BID {
+                u.legs[i].open_bid_lots = u.legs[i].open_bid_lots.saturating_sub(o.qty_lots);
+            } else {
+                u.legs[i].open_ask_lots = u.legs[i].open_ask_lots.saturating_sub(o.qty_lots);
+            }
+            maybe_free_leg(u, i, m);
+        }
+    }
+    Ok(())
+}
+
+fn place_impl<'info>(ctx: Context<'info, PlaceOrder<'info>>, orders: &[OrderArgs]) -> Result<()> {
+    let clock_now = Clock::get()?.unix_timestamp;
+    let cfg = ctx.accounts.config.load()?;
+    let market_key = ctx.accounts.market.key();
+    let user_key = ctx.accounts.user.key();
+    let mut mctx = MarginCtx::default();
+    mctx.load_remaining(ctx.remaining_accounts, &cfg, clock_now, &[market_key])?;
+    let mut m = ctx.accounts.market.load_mut()?;
+    let mut u = ctx.accounts.user.load_mut()?;
+    let now = market_now(&m, &mctx, clock_now)?;
+    let mut all_reduce = true;
+    for o in orders {
+        let r = execute_order(&cfg, market_key, &mut m, user_key, &mut u, *o, ctx.remaining_accounts, now)?;
+        all_reduce &= r.perp_reduce_only;
+    }
+    mctx.put_market(MarketSnap::of(market_key, &m))?;
+    if all_reduce {
+        // closing perp risk is always allowed (free cash must still be >= 0)
+        require!(u.collateral_e6 >= u.locked_e6 as i64, AbhayaError::InsufficientCollateral);
+    } else {
+        require_initial(&u, &cfg, &mctx)?;
+    }
+    Ok(())
+}
+
+pub fn handle_place_order<'info>(ctx: Context<'info, PlaceOrder<'info>>, args: OrderArgs) -> Result<()> {
+    place_impl(ctx, &[args])
 }
 
 /// Batch for market makers: up to MAX_BATCH_ORDERS orders on one market, one margin check.
-pub fn handle_place_orders<'info>(_ctx: Context<'info, PlaceOrder<'info>>, orders: Vec<OrderArgs>) -> Result<()> {
-    require!(orders.len() <= MAX_BATCH_ORDERS as usize, AbhayaError::TooManyOrders);
-    err!(AbhayaError::NotImplemented)
+pub fn handle_place_orders<'info>(ctx: Context<'info, PlaceOrder<'info>>, orders: Vec<OrderArgs>) -> Result<()> {
+    require!(!orders.is_empty() && orders.len() <= MAX_BATCH_ORDERS as usize, AbhayaError::TooManyOrders);
+    place_impl(ctx, &orders)
 }
 
 #[derive(Accounts)]
@@ -34,13 +301,42 @@ pub struct CancelOrder<'info> {
     pub market: AccountLoader<'info, Market>,
 }
 
-/// Cancel by order_id, or by client_order_id when order_id == 0.
-pub fn handle_cancel_order(_ctx: Context<CancelOrder>, _order_id: u64, _client_order_id: u64) -> Result<()> {
-    err!(AbhayaError::NotImplemented)
+/// Cancel by order_id, or by client_order_id when order_id == 0. Allowed in any market status.
+pub fn handle_cancel_order(ctx: Context<CancelOrder>, order_id: u64, client_order_id: u64) -> Result<()> {
+    let market_key = ctx.accounts.market.key();
+    let user_key = ctx.accounts.user.key();
+    let mut m = ctx.accounts.market.load_mut()?;
+    let mut u = ctx.accounts.user.load_mut()?;
+    let (side, i) = book::find(&m, &user_key, order_id, client_order_id).ok_or(AbhayaError::OrderNotFound)?;
+    let o = book::remove(&mut m, side, i);
+    release_order(&mut u, &mut m, &market_key, side, &o)?;
+    emit!(OrderCancelled { market: market_key, user: user_key, order_id: o.order_id, client_order_id: o.client_order_id, remaining_lots: o.qty_lots });
+    Ok(())
 }
 
-pub fn handle_cancel_all(_ctx: Context<CancelOrder>) -> Result<()> {
-    err!(AbhayaError::NotImplemented)
+/// Cancel all of this sub-account's orders on one market.
+pub fn handle_cancel_all(ctx: Context<CancelOrder>) -> Result<()> {
+    let market_key = ctx.accounts.market.key();
+    let user_key = ctx.accounts.user.key();
+    let mut m = ctx.accounts.market.load_mut()?;
+    let mut u = ctx.accounts.user.load_mut()?;
+    cancel_all_of(&mut m, &market_key, &mut u, &user_key)
+}
+
+pub fn cancel_all_of(m: &mut Market, market_key: &Pubkey, u: &mut UserAccount, user_key: &Pubkey) -> Result<()> {
+    for side in [ORDER_BID, ORDER_ASK] {
+        let mut i = book::side_len(m, side);
+        while i > 0 {
+            i -= 1;
+            let o = if side == ORDER_BID { m.bids[i] } else { m.asks[i] };
+            if o.user == *user_key {
+                book::remove(m, side, i);
+                release_order(u, m, market_key, side, &o)?;
+                emit!(OrderCancelled { market: *market_key, user: *user_key, order_id: o.order_id, client_order_id: o.client_order_id, remaining_lots: o.qty_lots });
+            }
+        }
+    }
+    Ok(())
 }
 
 #[derive(Accounts)]
@@ -52,16 +348,42 @@ pub struct PlaceProtected<'info> {
     pub user: AccountLoader<'info, UserAccount>,
     #[account(mut)]
     pub perp_market: AccountLoader<'info, Market>,
-    #[account(mut)]
+    #[account(mut, constraint = outcome_market.key() != perp_market.key() @ AbhayaError::WrongMarket)]
     pub outcome_market: AccountLoader<'info, Market>,
     // remaining_accounts: margin context + maker UserAccounts for both books.
 }
 
 /// Atomic perp + protection: outcome order first, then the perp order, one margin check.
-pub fn handle_place_protected<'info>(
-    _ctx: Context<'info, PlaceProtected<'info>>,
-    _perp: OrderArgs,
-    _outcome: OrderArgs,
-) -> Result<()> {
-    err!(AbhayaError::NotImplemented)
+/// Emits ProtectedOpened with IM without vs with the protection.
+pub fn handle_place_protected<'info>(ctx: Context<'info, PlaceProtected<'info>>, perp: OrderArgs, outcome: OrderArgs) -> Result<()> {
+    let clock_now = Clock::get()?.unix_timestamp;
+    let cfg = ctx.accounts.config.load()?;
+    let pk = ctx.accounts.perp_market.key();
+    let ok = ctx.accounts.outcome_market.key();
+    let user_key = ctx.accounts.user.key();
+    let mut mctx = MarginCtx::default();
+    mctx.load_remaining(ctx.remaining_accounts, &cfg, clock_now, &[pk, ok])?;
+    let mut pm = ctx.accounts.perp_market.load_mut()?;
+    let mut om = ctx.accounts.outcome_market.load_mut()?;
+    require!(pm.is_perp() && !om.is_perp() && pm.asset == om.asset, AbhayaError::WrongMarket);
+    let mut u = ctx.accounts.user.load_mut()?;
+    let now = market_now(&om, &mctx, clock_now)?;
+    let lots_before = u.perps[pm.asset as usize].base_lots;
+    let legs_before = u.legs.iter().find(|l| l.market == ok).map(|l| l.qty).unwrap_or(0);
+    execute_order(&cfg, ok, &mut om, user_key, &mut u, outcome, ctx.remaining_accounts, now)?;
+    execute_order(&cfg, pk, &mut pm, user_key, &mut u, perp, ctx.remaining_accounts, clock_now)?;
+    mctx.put_market(MarketSnap::of(pk, &pm))?;
+    mctx.put_market(MarketSnap::of(ok, &om))?;
+    let with = require_initial(&u, &cfg, &mctx)?;
+    let without = account_risk(&u, &cfg, &mctx, true, true)?;
+    emit!(ProtectedOpened {
+        user: user_key,
+        perp_market: pk,
+        outcome_market: ok,
+        perp_lots: u.perps[pm.asset as usize].base_lots - lots_before,
+        contracts: u.legs.iter().find(|l| l.market == ok).map(|l| l.qty).unwrap_or(0) - legs_before,
+        im_without_e6: without.im_e6,
+        im_with_e6: with.im_e6,
+    });
+    Ok(())
 }

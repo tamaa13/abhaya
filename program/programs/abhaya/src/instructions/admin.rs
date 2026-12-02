@@ -134,19 +134,46 @@ pub struct SetMarketStatus<'info> {
     pub oracle: UncheckedAccount<'info>,
 }
 
-/// Pause only when the market's oracle has been stale > 30 min. Never sets a price.
-pub fn handle_pause_market(_ctx: Context<SetMarketStatus>) -> Result<()> {
-    err!(AbhayaError::NotImplemented)
+/// Publish time of the asset's oracle, without a staleness check.
+fn oracle_publish_time<'info>(cfg: &Config, asset: usize, info: &'info AccountInfo<'info>) -> Result<i64> {
+    require!(info.key() == cfg.assets[asset].oracle, AbhayaError::BadOracle);
+    if cfg.assets[asset].replay == 1 {
+        Ok(AccountLoader::<ReplayOracle>::try_from(info)?.load()?.last_push_ts)
+    } else {
+        let pu = Account::<PriceUpdateV2>::try_from(info).map_err(|_| error!(AbhayaError::BadOracle))?;
+        Ok(pu.price_message.publish_time)
+    }
 }
 
-pub fn handle_resume_market(_ctx: Context<SetMarketStatus>) -> Result<()> {
-    err!(AbhayaError::NotImplemented)
+/// Pause only when the market's oracle has been stale > 30 min. Never sets a price.
+pub fn handle_pause_market<'info>(ctx: Context<'info, SetMarketStatus<'info>>) -> Result<()> {
+    let cfg = ctx.accounts.config.load()?;
+    let mut m = ctx.accounts.market.load_mut()?;
+    require!(m.status == STATUS_ACTIVE, AbhayaError::MarketNotActive);
+    let pt = oracle_publish_time(&cfg, m.asset as usize, ctx.accounts.oracle.as_ref())?;
+    require!(Clock::get()?.unix_timestamp - pt > PAUSE_MIN_STALE_SEC, AbhayaError::OracleNotStale);
+    m.status = STATUS_PAUSED;
+    Ok(())
+}
+
+/// Resume once the oracle is fresh again (age <= max_oracle_age_sec).
+pub fn handle_resume_market<'info>(ctx: Context<'info, SetMarketStatus<'info>>) -> Result<()> {
+    let cfg = ctx.accounts.config.load()?;
+    let mut m = ctx.accounts.market.load_mut()?;
+    require!(m.status == STATUS_PAUSED, AbhayaError::MarketNotActive);
+    let a = m.asset as usize;
+    let pt = oracle_publish_time(&cfg, a, ctx.accounts.oracle.as_ref())?;
+    require!(Clock::get()?.unix_timestamp - pt <= cfg.assets[a].max_oracle_age_sec as i64, AbhayaError::BadOracle);
+    m.status = STATUS_ACTIVE;
+    Ok(())
 }
 
 #[derive(Accounts)]
 pub struct SweepFees<'info> {
     #[account(mut, seeds = [CONFIG_SEED], bump)]
     pub config: AccountLoader<'info, Config>,
+    #[account(mut)]
+    pub market: AccountLoader<'info, Market>,
     #[account(mut, seeds = [VAULT_SEED], bump)]
     pub vault: Account<'info, TokenAccount>,
     #[account(mut, seeds = [INSURANCE_SEED], bump)]
@@ -154,17 +181,22 @@ pub struct SweepFees<'info> {
     pub token_program: Program<'info, Token>,
 }
 
-/// Permissionless: move accumulated taker fees from the vault to the insurance fund.
+/// Permissionless: move a market's accrued taker fees from the vault to the insurance fund.
 pub fn handle_sweep_fees(ctx: Context<SweepFees>) -> Result<()> {
-    let (amount, bump) = {
-        let mut c = ctx.accounts.config.load_mut()?;
-        let a = c.pending_fees_e6;
-        c.pending_fees_e6 = 0;
-        (a, c.bump)
+    let amount = {
+        let mut m = ctx.accounts.market.load_mut()?;
+        let a = m.fees_e6;
+        m.fees_e6 = 0;
+        a
     };
     if amount == 0 {
         return Ok(());
     }
+    let bump = {
+        let mut c = ctx.accounts.config.load_mut()?;
+        c.total_fees_swept_e6 = c.total_fees_swept_e6.saturating_add(amount);
+        c.bump
+    };
     let seeds: &[&[u8]] = &[CONFIG_SEED, &[bump]];
     token::transfer(
         CpiContext::new_with_signer(

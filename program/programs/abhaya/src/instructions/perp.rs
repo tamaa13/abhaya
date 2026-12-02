@@ -1,7 +1,23 @@
 //! Perp-only cranks: funding (hourly, permissionless) and liquidation (permissionless).
-use crate::{constants::*, error::AbhayaError, state::*};
+use crate::{
+    constants::*,
+    engine::{
+        ctx::{MarginCtx, MarketSnap},
+        fills::{apply_perp_fill, long_lots, refresh_has_perp},
+        oracle::read_asset_oracle,
+        risk::{account_risk, require_initial},
+    },
+    error::AbhayaError,
+    events::*,
+    instructions::trade::{cancel_all_of, settle_funding},
+    state::*,
+};
 use anchor_lang::prelude::*;
-use anchor_spl::token::{Token, TokenAccount};
+use anchor_spl::token::{self, Token, TokenAccount, Transfer};
+
+pub const FUNDING_INTERVAL_SEC: i64 = 3_600;
+/// Max time credited by one crank (missed cranks don't accumulate unbounded funding).
+pub const FUNDING_MAX_ELAPSED_SEC: i64 = 24 * 3_600;
 
 #[derive(Accounts)]
 pub struct CrankFunding<'info> {
@@ -13,8 +29,43 @@ pub struct CrankFunding<'info> {
     pub oracle: UncheckedAccount<'info>,
 }
 
-pub fn handle_crank_funding(_ctx: Context<CrankFunding>) -> Result<()> {
-    err!(AbhayaError::NotImplemented)
+/// Hourly funding against the oracle index:
+///   premium = (book mid - oracle) / oracle   (0 if a side of the book is empty)
+///   rate per hour = clamp(premium / 8, ±funding_cap_ppm)
+///   cum_funding += rate * oracle_notional_per_lot * elapsed / 1h   (longs pay when > 0)
+pub fn handle_crank_funding<'info>(ctx: Context<'info, CrankFunding<'info>>) -> Result<()> {
+    let cfg = ctx.accounts.config.load()?;
+    let mut m = ctx.accounts.market.load_mut()?;
+    require!(m.is_perp(), AbhayaError::WrongMarket);
+    let a = m.asset as usize;
+    let clock_now = Clock::get()?.unix_timestamp;
+    let px = read_asset_oracle(&cfg, a, ctx.accounts.oracle.as_ref(), clock_now)?;
+    let now = px.now;
+    require!(now >= m.last_funding_ts + FUNDING_INTERVAL_SEC, AbhayaError::FundingTooEarly);
+    let elapsed = (now - m.last_funding_ts).min(FUNDING_MAX_ELAPSED_SEC);
+    let oracle = px.price_e6 as i128;
+    let mid = if m.bid_count > 0 && m.ask_count > 0 {
+        ((m.bids[0].price_ticks + m.asks[0].price_ticks) as i128 * m.tick_e6 as i128) / 2
+    } else {
+        oracle
+    };
+    let premium_ppm = (mid - oracle) * 1_000_000 / oracle;
+    let cap = cfg.assets[a].funding_cap_ppm as i128;
+    let rate_ppm = (premium_ppm / 8).clamp(-cap, cap);
+    // 1e-12 USDC per lot: (micro-USDC notional per lot) * ppm
+    let delta = oracle * rate_ppm * elapsed as i128 / (m.lots_per_unit as i128 * FUNDING_INTERVAL_SEC as i128);
+    m.cum_funding = (m.cum_funding as i128 + delta).clamp(i64::MIN as i128, i64::MAX as i128) as i64;
+    m.last_funding_ts = now;
+    m.last_funding_rate_ppm = rate_ppm as i64;
+    emit!(FundingUpdated {
+        market: ctx.accounts.market.key(),
+        rate_ppm: rate_ppm as i64,
+        cum_funding: m.cum_funding,
+        oracle_e6: px.price_e6,
+        mid_e6: mid as u64,
+        ts: now,
+    });
+    Ok(())
 }
 
 #[derive(Accounts)]
@@ -25,7 +76,7 @@ pub struct Liquidate<'info> {
     pub config: AccountLoader<'info, Config>,
     #[account(mut, constraint = liquidator.load()?.owner == liquidator_owner.key() @ AbhayaError::Unauthorized)]
     pub liquidator: AccountLoader<'info, UserAccount>,
-    #[account(mut)]
+    #[account(mut, constraint = target.key() != liquidator.key() @ AbhayaError::InvalidParams)]
     pub target: AccountLoader<'info, UserAccount>,
     #[account(mut)]
     pub perp_market: AccountLoader<'info, Market>,
@@ -34,12 +85,102 @@ pub struct Liquidate<'info> {
     #[account(mut, seeds = [INSURANCE_SEED], bump)]
     pub insurance: Account<'info, TokenAccount>,
     pub token_program: Program<'info, Token>,
-    // remaining_accounts: margin context for target and liquidator.
+    // remaining_accounts: margin context for target and liquidator (oracles + Markets).
 }
 
-/// Target E < MM: cancel target's perp orders on this market, transfer up to `max_lots`
-/// of the perp to the liquidator at the oracle price; liq fee half to liquidator, half to
-/// insurance; insurance covers any negative equity left.
-pub fn handle_liquidate<'info>(_ctx: Context<'info, Liquidate<'info>>, _max_lots: u64) -> Result<()> {
-    err!(AbhayaError::NotImplemented)
+/// Target E < MM: cancel the target's orders on this perp market, transfer up to `max_lots`
+/// of the perp to the liquidator at the oracle price (rounded against the target). Liq fee
+/// (liq_fee_bps of notional) is paid by the target: half to the liquidator, half to the
+/// market's fee pool (swept to insurance). If the target's equity is still negative, the
+/// insurance fund covers it (up to its balance). Outcome legs stay with the target.
+pub fn handle_liquidate<'info>(ctx: Context<'info, Liquidate<'info>>, max_lots: u64) -> Result<()> {
+    require!(max_lots > 0, AbhayaError::BadQty);
+    let clock_now = Clock::get()?.unix_timestamp;
+    let pk = ctx.accounts.perp_market.key();
+    let tk = ctx.accounts.target.key();
+    let lk = ctx.accounts.liquidator.key();
+    let (cover, bump, ev) = {
+        let cfg = ctx.accounts.config.load()?;
+        let mut mctx = MarginCtx::default();
+        mctx.load_remaining(ctx.remaining_accounts, &cfg, clock_now, &[pk])?;
+        let mut pm = ctx.accounts.perp_market.load_mut()?;
+        require!(pm.is_perp(), AbhayaError::WrongMarket);
+        let a = pm.asset as usize;
+        let mut t = ctx.accounts.target.load_mut()?;
+        let mut l = ctx.accounts.liquidator.load_mut()?;
+        require!(t.replay == pm.replay && l.replay == pm.replay, AbhayaError::ReplayMismatch);
+
+        cancel_all_of(&mut pm, &pk, &mut t, &tk)?;
+        settle_funding(&mut t, a, pm.cum_funding);
+        settle_funding(&mut l, a, pm.cum_funding);
+        mctx.put_market(MarketSnap::of(pk, &pm))?;
+
+        let before = account_risk(&t, &cfg, &mctx, false, false)?;
+        require!(before.equity_e6 < before.mm_e6 as i64, AbhayaError::NotLiquidatable);
+        let base = t.perps[a].base_lots;
+        require!(base != 0, AbhayaError::NotLiquidatable);
+        let lots = max_lots.min(base.unsigned_abs());
+        let px = mctx.oracle(a)?;
+        let lpu = pm.lots_per_unit as u128;
+        let raw = lots as u128 * px.price_e6 as u128;
+        // target long sells (gets floor), target short buys (pays ceil)
+        let notional = if base > 0 { raw / lpu } else { raw.div_ceil(lpu) } as u64;
+        let (tb, lb) = (t.perps[a].base_lots, l.perps[a].base_lots);
+        {
+            let tr: &mut UserAccount = &mut t;
+            apply_perp_fill(&mut tr.perps[a], &mut tr.collateral_e6, base < 0, lots, notional)?;
+            let lr: &mut UserAccount = &mut l;
+            apply_perp_fill(&mut lr.perps[a], &mut lr.collateral_e6, base > 0, lots, notional)?;
+        }
+        let oi = pm.open_interest_lots as i128 + long_lots(t.perps[a].base_lots) as i128 - long_lots(tb) as i128
+            + long_lots(l.perps[a].base_lots) as i128
+            - long_lots(lb) as i128;
+        pm.open_interest_lots = oi.max(0) as u64;
+        refresh_has_perp(&mut t);
+        refresh_has_perp(&mut l);
+
+        let fee = (notional as u128 * cfg.liq_fee_bps as u128).div_ceil(10_000) as u64;
+        let to_liq = fee / 2;
+        t.collateral_e6 -= fee as i64;
+        l.collateral_e6 += to_liq as i64;
+        pm.fees_e6 = pm.fees_e6.saturating_add(fee - to_liq);
+
+        // insurance covers negative equity (outcome legs still count for the target)
+        mctx.put_market(MarketSnap::of(pk, &pm))?;
+        let after = account_risk(&t, &cfg, &mctx, false, false)?;
+        let cover = if after.equity_e6 < 0 { ((-after.equity_e6) as u64).min(ctx.accounts.insurance.amount) } else { 0 };
+        t.collateral_e6 += cover as i64;
+
+        // the liquidator must stay above initial margin with the new position
+        require_initial(&l, &cfg, &mctx)?;
+        let ev = Liquidated {
+            user: tk,
+            liquidator: lk,
+            asset: a as u8,
+            lots: if base > 0 { lots as i64 } else { -(lots as i64) },
+            price_e6: px.price_e6,
+            equity_before_e6: before.equity_e6,
+            mm_e6: before.mm_e6,
+            insurance_used_e6: cover,
+        };
+        (cover, cfg.bump, ev)
+    };
+    if cover > 0 {
+        ctx.accounts.config.load_mut()?.total_insurance_paid_e6 += cover;
+        let seeds: &[&[u8]] = &[CONFIG_SEED, &[bump]];
+        token::transfer(
+            CpiContext::new_with_signer(
+                token::ID,
+                Transfer {
+                    from: ctx.accounts.insurance.to_account_info(),
+                    to: ctx.accounts.vault.to_account_info(),
+                    authority: ctx.accounts.config.to_account_info(),
+                },
+                &[seeds],
+            ),
+            cover,
+        )?;
+    }
+    emit!(ev);
+    Ok(())
 }

@@ -1,5 +1,5 @@
 //! Sub-accounts, mock-USDC faucet (devnet), deposit, withdraw, auto-roll opt-in.
-use crate::{constants::*, error::AbhayaError, events::*, state::*};
+use crate::{constants::*, engine::{ctx::MarginCtx, risk::require_initial}, error::AbhayaError, events::*, instructions::trade::settle_funding, state::*};
 use anchor_lang::prelude::*;
 #[cfg(feature = "devnet")]
 use anchor_spl::{
@@ -120,8 +120,39 @@ pub struct Withdraw<'info> {
     // remaining_accounts: margin context (oracles + Markets of every position)
 }
 
-pub fn handle_withdraw<'info>(_ctx: Context<'info, Withdraw<'info>>, _amount_e6: u64) -> Result<()> {
-    err!(AbhayaError::NotImplemented)
+pub fn handle_withdraw<'info>(ctx: Context<'info, Withdraw<'info>>, amount_e6: u64) -> Result<()> {
+    require!(amount_e6 > 0 && amount_e6 <= i64::MAX as u64 / 4, AbhayaError::BadQty);
+    let clock_now = Clock::get()?.unix_timestamp;
+    let bump = {
+        let cfg = ctx.accounts.config.load()?;
+        let mut mctx = MarginCtx::default();
+        mctx.load_remaining(ctx.remaining_accounts, &cfg, clock_now, &[])?;
+        let mut u = ctx.accounts.user.load_mut()?;
+        for a in 0..MAX_ASSETS {
+            if u.perps[a].base_lots != 0 {
+                let pm = mctx.market(&cfg.assets[a].perp_market).ok_or(AbhayaError::MissingMarginAccount)?;
+                settle_funding(&mut u, a, pm.cum_funding);
+            }
+        }
+        u.collateral_e6 -= amount_e6 as i64;
+        require_initial(&u, &cfg, &mctx)?;
+        u.total_withdrawn_e6 = u.total_withdrawn_e6.saturating_add(amount_e6);
+        emit!(Withdrawn { user: ctx.accounts.user.key(), amount_e6, collateral_e6: u.collateral_e6 });
+        cfg.bump
+    };
+    let seeds: &[&[u8]] = &[CONFIG_SEED, &[bump]];
+    token::transfer(
+        CpiContext::new_with_signer(
+            token::ID,
+            Transfer {
+                from: ctx.accounts.vault.to_account_info(),
+                to: ctx.accounts.owner_usdc.to_account_info(),
+                authority: ctx.accounts.config.to_account_info(),
+            },
+            &[seeds],
+        ),
+        amount_e6,
+    )
 }
 
 #[derive(Accounts)]

@@ -89,7 +89,9 @@ pub struct Market {
     pub bump: u8,
     pub layout_version: u8,
     pub _pad: [u8; 3],
-    pub _reserved: [u8; 64],
+    /// Perp taker fees accrued in the vault, swept to insurance by `sweep_fees`.
+    pub fees_e6: u64,
+    pub _reserved: [u8; 56],
     /// Best first: price desc, then order_id asc. Only [..bid_count] live.
     pub bids: [Order; 64],
     /// Best first: price asc, then order_id asc. Only [..ask_count] live.

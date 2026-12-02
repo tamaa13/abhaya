@@ -66,8 +66,8 @@ pub struct Config {
     pub vault: Pubkey,
     /// Token account PDA ["insurance"]: insurance fund.
     pub insurance: Pubkey,
-    /// Taker fees collected in the vault, not yet swept to insurance.
-    pub pending_fees_e6: u64,
+    /// Total taker fees swept from markets to the insurance fund.
+    pub total_fees_swept_e6: u64,
     /// Total paid by insurance to cover negative equity.
     pub total_insurance_paid_e6: u64,
     pub taker_fee_bps: u16,

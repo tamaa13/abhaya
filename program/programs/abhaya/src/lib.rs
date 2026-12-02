@@ -4,6 +4,7 @@
 
 pub mod args;
 pub mod constants;
+pub mod engine;
 pub mod error;
 pub mod events;
 pub mod instructions;
@@ -41,11 +42,11 @@ pub mod abhaya {
     }
 
     /// Admin: pause a market, only if its oracle has been stale > 30 min.
-    pub fn pause_market(ctx: Context<SetMarketStatus>) -> Result<()> {
+    pub fn pause_market<'info>(ctx: Context<'info, SetMarketStatus<'info>>) -> Result<()> {
         instructions::admin::handle_pause_market(ctx)
     }
 
-    pub fn resume_market(ctx: Context<SetMarketStatus>) -> Result<()> {
+    pub fn resume_market<'info>(ctx: Context<'info, SetMarketStatus<'info>>) -> Result<()> {
         instructions::admin::handle_resume_market(ctx)
     }
 
@@ -122,7 +123,7 @@ pub mod abhaya {
 
     // ---------- perp cranks ----------
 
-    pub fn crank_funding(ctx: Context<CrankFunding>) -> Result<()> {
+    pub fn crank_funding<'info>(ctx: Context<'info, CrankFunding<'info>>) -> Result<()> {
         instructions::perp::handle_crank_funding(ctx)
     }
 
