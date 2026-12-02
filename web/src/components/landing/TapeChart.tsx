@@ -70,8 +70,9 @@ export function TapeChart({ tape, className }: { tape: LandingTape; className?: 
         </div>
         <div className={`ld-fade absolute ${left} -translate-y-[calc(100%+9px)]`} style={{ top: `${y(tape.covered)}%`, ...d(2150) }}>
           <span className="label block text-fg">
-            Liquidated here <span className="max-sm:hidden">with protection</span>
-            <span className="sm:hidden">protected</span>
+            {/* (on a phone the clearance is written just right of this: the short form leaves it room) */}
+            <span className="max-sm:hidden">Liquidated here with protection</span>
+            <span className="sm:hidden">With protection</span>
           </span>
           <span className="tabular mt-1 block text-[17px] font-medium leading-none tracking-[-0.02em] text-fg">{price("SOL", tape.covered)}</span>
         </div>
