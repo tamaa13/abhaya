@@ -27,7 +27,8 @@ export function AppHeader() {
             {NAV.map((n) => {
               const on = path.startsWith(n.match);
               return (
-                <li key={n.href}>
+                // (on a phone the bar holds the three places of the app; the docs are a link on the landing and in its footer)
+                <li key={n.href} className={n.match === "/docs" ? "max-sm:hidden" : undefined}>
                   <Link href={n.href} aria-current={on ? "page" : undefined} className={cx("nlink hover:text-fg", on ? "text-fg" : "text-fg-2")}>
                     {n.label}
                   </Link>
