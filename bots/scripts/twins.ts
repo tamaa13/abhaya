@@ -12,6 +12,7 @@
  *   node scripts/twins.ts withdraw <tag> <a|b> <usdc>
  *   node scripts/twins.ts health <tag[,tag...]> [--log file.jsonl] [--every 60]
  */
+import { svcStarted, svcState } from '../src/lib/svcState.ts';
 import { appendFileSync } from 'node:fs';
 import { AnchorProvider, BN, Program, Wallet } from '@anchor-lang/core';
 import { ComputeBudgetProgram, LAMPORTS_PER_SOL, PublicKey, SystemProgram, Transaction } from '@solana/web3.js';
@@ -160,6 +161,7 @@ if (cmd === 'setup') {
   const logFile = rest.includes('--log') ? rest[rest.indexOf('--log') + 1] : undefined;
   const every = rest.includes('--every') ? Number(rest[rest.indexOf('--every') + 1]) : 0;
   const engine = anchorEngine({ conn, cluster, keeper: loadKeypair(keyPath('keeper')) });
+  svcStarted();
   const once = async () => {
     const now = Math.floor(Date.now() / 1000);
     const markets = new Map((await engine.listMarkets()).map((m) => [m.id, m]));
@@ -187,6 +189,7 @@ if (cmd === 'setup') {
     }
     console.log(JSON.stringify(row));
     if (logFile) appendFileSync(logFile, JSON.stringify(row) + '\n');
+    svcState({ lastRowAt: now });
   };
   await once();
   while (every > 0) {

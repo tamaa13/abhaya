@@ -70,6 +70,8 @@ export interface AnchorEngineOpts {
   keeper?: Keypair;
   mm?: Keypair;
   log?: Logger;
+  /** Called with each signature that was sent successfully (confirmed sends, and fire-and-forget quote sends). */
+  onTx?: (sig: string) => void;
   /** USDC to fund each new MM sub-account (devnet faucet ≤ 10_000 per call). */
   mmOutcomeUsdc?: number;
   mmPerpUsdc?: number;
@@ -156,7 +158,7 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
     tx.sign(...signers);
     const raw = tx.serialize();
     const signature = bs58.encode(tx.signature!);
-    return sendAndConfirmIdempotent(raw, signature, b.lastValidBlockHeight, {
+    const done = await sendAndConfirmIdempotent(raw, signature, b.lastValidBlockHeight, {
       send: (bytes) => sendRaw(bytes, priority),
       async getStatus(sig) {
         const r = await conn.getSignatureStatuses([sig]);
@@ -165,6 +167,8 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
       },
       blockHeight: () => conn.getBlockHeight('confirmed'),
     });
+    o.onTx?.(done);
+    return done;
   }
   /**
    * Quote updates: preflight-simulated (program errors still throw here) but not awaited for
@@ -182,7 +186,9 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
     const raw = tx.serialize();
     for (let i = 0; ; i++) {
       try {
-        return await sendRaw(raw);
+        const sent = await sendRaw(raw);
+        o.onTx?.(sent);
+        return sent;
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);
         if (/already been processed/i.test(msg)) return bs58.encode(tx.signature!);

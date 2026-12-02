@@ -49,6 +49,28 @@ pnpm fixture:oct10            # re-fetch the 10–11 Oct 2025 fixtures + cross-c
 
 Every service refuses to run unless the RPC's genesis hash is devnet or a local validator; mainnet and testnet are rejected (`src/lib/cluster.ts:18`). Logs are one JSON object per line.
 
+## Running the devnet services (local supervisor)
+
+The keeper, MM, vol updater and the twins health logger run on this Mac for now (Tama, 2 Dec 2026); a VPS comes later. They run in a dedicated tmux session, `abhaya-svc`, one window per service. Each window runs a restart loop, so the services keep going when the terminal or agent session that started them ends.
+
+```sh
+bots/scripts/svc.sh start        # start every service that is not running
+bots/scripts/svc.sh status       # up/down, uptime, restarts, last tx and its age, keeper SOL
+bots/scripts/svc.sh stop         # graceful stop (SIGINT), then the session is closed
+bots/scripts/svc.sh restart mm   # one service (or all, without a name)
+bots/scripts/svc.sh logs keeper  # follow one log
+bots/scripts/svc.sh attach       # watch the windows (detach: Ctrl-b d)
+```
+
+- **After a reboot**, run `bots/scripts/svc.sh start` once. Nothing starts by itself, and no system settings (launchd, pmset, sleep) are changed.
+- **Keeping the Mac awake** is not handled here: Tama runs his own `caffeinate`.
+- **Restart loop** (`scripts/svc-run.sh`): after a crash the service restarts after 5 s, doubling up to 5 min; the backoff resets once a run has lasted 5 min. Every start, exit and restart is a JSON line in the service's log.
+- **Logs:** `bots/logs/<svc>.log` (git-ignored), rotated at 20 MB with 5 kept (`scripts/rotlog.ts`).
+- **Status** (`scripts/svc-status.ts`) makes no RPC calls. Each service writes `bots/logs/<svc>.state.json` (`src/lib/svcState.ts`): pid, start time, last successful transaction and time; the keeper adds its SOL balance every 5 minutes. No secrets are written.
+- **Config:** `scripts/svc.env` holds the committed defaults (RPC URL, send rates, tick intervals, health tags). Override in `~/.config/abhaya/bots/svc.env` (or `$ABHAYA_SVC_ENV`). The Helius send URL stays in `~/.config/abhaya/helius-devnet-rpc-url`.
+- **VPS-ready:** bash, tmux and node only, with paths relative to the repo or `$HOME` and configuration from env; nothing macOS-specific.
+- **Auto-roll skip rate:** `node scripts/roll-report.ts bots/logs/keeper.log --from <ISO>` (see Auto-roll below).
+
 ## RPC and credit budget (devnet)
 
 - **Reads and confirmations** go to the public `api.devnet.solana.com` (`SOLANA_RPC_URL`), with retries. They cost no Helius credits.
@@ -141,6 +163,15 @@ node scripts/localnet/crash.ts SOL                     # admin repoints SOL to t
 - **Same strike** (program v0.3, M2): protection rolls into the next daily expiry (T + 24 h; Friday 08:00 carries the weekly label), Predict into the next hour. Coverage stays continuous at the lowest premium, so a weekly position can roll into a daily one.
 - The keeper **lists that market** from 30 minutes before the window opens, even if the ladder would not list that strike. A Predict target lists its hour's whole ladder with it. The keeper and the MM never close or pull a market that an open auto-roll leg will roll into.
 - The program enforces the user's cap, contracts ≤ the old size, and a close price ≥ 90% of the expiring leg's model value. The keeper sets that close at 92% of the same model; if the program still refuses, it rolls without selling the old leg, which then settles and is claimed.
+- **The MM makes the close clear that floor** (PM decision A, 2 Dec 2026). From 2 minutes before the roll window it rests a bid (YES holders) or an ask (NO holders) on the expiring market, for exactly the opted-in size, at 94% of model (`src/lib/rollPrice.ts`, `rollCloseQuotes` in `src/mm/quotes.ts`). Without it, the MM's normal bid on an at-the-money leg 30 minutes before expiry sat at 82% of model (0.43 vs 0.522), the close found no buyer, and the first live roll was skipped: estimated premium 6.10 above the user's cap of 5.00. With it, the same leg rolled on the next attempt for a net premium of 0.90 ([`PzDukp1Z…`](https://explorer.solana.com/tx/PzDukp1ZWFz6LoiHiSFyyMmezXWHEYEA15TAfrXt48Sri81JZPK7Xw4TewNDxYxBf7HRXFppFbwfwdnyjbjFA6S?cluster=devnet), 16:36Z). The cost to the MM is at most ~6–10% of the leg's model value.
+- **Retries:** a RollSkipped is retried on every tick until T − 5 min (at most half the window). Each attempt is logged with its reason and premiums (`roll skipped …`); when the retries run out, `roll lapsed: protection did not renew` is logged. Hourly `roll stats` lines carry the counters. ab-web shows RollSkipped to the user ("Protection didn't renew: cost 6.10 above your cap 5.00").
+
+**Auto-roll skip rate (PM: 24 h from 2 Dec 2026, 16:30Z)** from `node scripts/roll-report.ts bots/logs/keeper.log --from 2026-12-02T16:30Z`. A leg counts as skipped when it lapses.
+
+| window | legs | rolled | lapsed | leg skip rate | attempts | skipped attempts |
+|---|---|---|---|---|---|---|
+| 16:30–16:37Z (first leg) | 1 | 1 | 0 | 0% | 4 | 3 (all before decision A was live at 16:36Z; reason 1, premium above cap) |
+| 24 h | to be filled on 3 Dec, 16:30Z | | | | | |
 
 **6. Close.** Settled, closable markets are closed to reclaim devnet rent.
 

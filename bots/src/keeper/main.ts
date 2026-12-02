@@ -15,6 +15,7 @@ import { join } from 'node:path';
 import { makeEngine } from '../chain/index.ts';
 import { connectGuarded } from '../lib/cluster.ts';
 import { errMsg, logger } from '../lib/log.ts';
+import { svcStarted, svcState } from '../lib/svcState.ts';
 import { hermesSource, sponsoredSource } from '../price/sources.ts';
 import { PublicKey } from '@solana/web3.js';
 import { DEFAULT_SERIES } from './plan.ts';
@@ -24,6 +25,7 @@ import { newSettleWatchState, nextExpiryAfter, settlePass } from './settleWatch.
 import type { Market } from '../chain/engine.ts';
 
 const log = logger('keeper');
+svcStarted();
 const ASSETS: Asset[] = ['SOL', 'BTC'];
 const TICK_MS = Number(process.env.KEEPER_TICK_MS ?? 5000);
 const demo = process.env.DEMO_MODE === '1';
@@ -56,6 +58,7 @@ async function checkBalance(): Promise<void> {
   if (!engine.keeperBalance || Date.now() - lastBalanceCheck < 5 * 60_000) return;
   lastBalanceCheck = Date.now();
   const sol = await engine.keeperBalance();
+  svcState({ keeperSol: sol, keeperSolAt: Math.floor(Date.now() / 1000) });
   if (!(sol < LOW_SOL)) return;
   log.error('keeper SOL low: rent float and fees at risk', { sol, threshold: LOW_SOL });
   if (Date.now() - lastAlert > 3600_000 && existsSync(PM_INBOX)) {

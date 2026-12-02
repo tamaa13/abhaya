@@ -4,6 +4,7 @@
  *   ENGINE=anchor (default)    the deployed Abhaya program (devnet or a local validator)
  * Keys: ~/.config/abhaya/bots/{keeper,mm}.json (or KEEPER_KEYPAIR / MM_KEYPAIR).
  */
+import { svcTx } from '../lib/svcState.ts';
 import { existsSync } from 'node:fs';
 import type { Connection, Keypair } from '@solana/web3.js';
 import type { Engine } from './engine.ts';
@@ -38,5 +39,6 @@ export async function makeEngine(role: 'keeper' | 'mm' | 'vol', conn: Connection
     mmOutcomeUsdc: Number(process.env.MM_OUTCOME_USDC ?? 2_500),
     mmPerpUsdc: Number(process.env.MM_PERP_USDC ?? 100_000),
     liquidatorUsdc: Number(process.env.LIQUIDATOR_USDC ?? 20_000),
+    onTx: svcTx,
   });
 }
