@@ -13,6 +13,7 @@ import { makeEngine } from '../chain/index.ts';
 import { connectGuarded } from '../lib/cluster.ts';
 import { errMsg, logger } from '../lib/log.ts';
 import { hermesSource, sponsoredSource } from '../price/sources.ts';
+import { PublicKey } from '@solana/web3.js';
 import { DEFAULT_SERIES } from './plan.ts';
 import { sponsoredSettlement } from './settlement.ts';
 import { keeperTick } from './tick.ts';
@@ -25,8 +26,10 @@ const series = DEFAULT_SERIES.map((s) => (s.series === 'demo-10m' ? { ...s, enab
 
 const { conn, cluster } = await connectGuarded();
 const engine = await makeEngine('keeper', conn, cluster, log);
-const prices = process.env.PRICE_SOURCE === 'hermes' ? hermesSource() : sponsoredSource(conn);
-const settlement = sponsoredSettlement(conn);
+// Read the price account the program itself reads (Config.assets[a].oracle).
+const oracleOf = async (a: Asset) => new PublicKey(await engine.oracleAccount(a));
+const prices = process.env.PRICE_SOURCE === 'hermes' ? hermesSource() : sponsoredSource(conn, 2000, oracleOf);
+const settlement = sponsoredSettlement(conn, undefined, oracleOf);
 log.info('keeper up', { cluster, engine: engine.cluster, demo, tickMs: TICK_MS, series: series.filter((s) => s.enabled).map((s) => s.series) });
 
 let stop = false;

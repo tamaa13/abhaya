@@ -3,9 +3,9 @@
  *   sponsored  Pyth-sponsored PriceUpdateV2 accounts on devnet (default; no key; ~32 s SOL, ~65 s BTC)
  *   hermes     Pyth Hermes latest (needs PYTH_API_KEY)
  */
-import type { Connection } from '@solana/web3.js';
+import type { Connection, PublicKey } from '@solana/web3.js';
 import type { Asset } from '@abhaya/shared';
-import { readSponsoredFeed } from '../lib/sponsored.ts';
+import { readPriceUpdate, sponsoredFeedAddress } from '../lib/sponsored.ts';
 import { latestUpdate } from '../lib/pyth.ts';
 import { PYTH_FEED_IDS } from '@abhaya/shared';
 
@@ -36,9 +36,13 @@ function cached(inner: (a: Asset) => Promise<Quote>, ttlMs: number): PriceSource
   };
 }
 
-export function sponsoredSource(conn: Connection, ttlMs = 2000): PriceSource {
+/** Where the program reads each asset's price (Config.assets[a].oracle); defaults to the sponsored PDA. */
+export type OracleResolver = (asset: Asset) => Promise<PublicKey>;
+export const sponsoredResolver: OracleResolver = async (a) => sponsoredFeedAddress(a);
+
+export function sponsoredSource(conn: Connection, ttlMs = 2000, resolve: OracleResolver = sponsoredResolver): PriceSource {
   return cached(async (a) => {
-    const u = await readSponsoredFeed(conn, a);
+    const u = await readPriceUpdate(conn, a, await resolve(a));
     return { price: u.price, conf: u.conf, publishTime: u.publishTime, source: 'sponsored' };
   }, ttlMs);
 }

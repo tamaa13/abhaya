@@ -6,6 +6,7 @@
  * margin, and it is never used for the demo or for any claim in the README.
  */
 import type { Asset } from '@abhaya/shared';
+import { sponsoredFeedAddress } from '../lib/sponsored.ts';
 import type {
   AccountSnapshot,
   BookSnapshot,
@@ -70,6 +71,9 @@ export function simEngine(opts: { sigma?: Partial<Record<Asset, number>>; now?: 
       markets.delete(id);
       books.delete(id);
       return sig('closeMarket', { id });
+    },
+    async oracleAccount(asset) {
+      return sponsoredFeedAddress(asset).toBase58();
     },
     async getSigma(asset) {
       const s = sigma.get(asset);

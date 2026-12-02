@@ -12,6 +12,7 @@ import { makeEngine } from '../chain/index.ts';
 import { connectGuarded } from '../lib/cluster.ts';
 import { errMsg, logger } from '../lib/log.ts';
 import { hermesSource, sponsoredSource } from '../price/sources.ts';
+import { PublicKey } from '@solana/web3.js';
 import { mmTick, newMmState } from './tick.ts';
 
 const log = logger('mm');
@@ -21,7 +22,9 @@ const MARKETS_REFRESH_MS = 30_000;
 
 const { conn, cluster } = await connectGuarded();
 const engine = await makeEngine('mm', conn, cluster, log);
-const prices = process.env.PRICE_SOURCE === 'hermes' ? hermesSource() : sponsoredSource(conn);
+// Read the price account the program itself reads (Config.assets[a].oracle).
+const oracleOf = async (a: Asset) => new PublicKey(await engine.oracleAccount(a));
+const prices = process.env.PRICE_SOURCE === 'hermes' ? hermesSource() : sponsoredSource(conn, 2000, oracleOf);
 const state = newMmState();
 log.info('mm up', { cluster, engine: engine.cluster, tickMs: TICK_MS });
 

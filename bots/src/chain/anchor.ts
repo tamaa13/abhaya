@@ -48,7 +48,7 @@ import {
 } from './layout.ts';
 import type { MarketUnits, UserAccountRaw } from './layout.ts';
 import { accountSize, decodeAccount, decodeAccountPartial, discriminator, fieldOffset } from './zc.ts';
-import { readSponsoredFeed } from '../lib/sponsored.ts';
+import { readPriceUpdate } from '../lib/sponsored.ts';
 import type { Logger } from '../lib/log.ts';
 
 type Rec = Record<string, unknown>;
@@ -345,6 +345,10 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
       return sig;
     },
 
+    async oracleAccount(asset) {
+      return (await oracleOf(assetId(asset))).toBase58();
+    },
+
     async getSigma(asset) {
       return ((await assetCfg(assetId(asset))).sigma_bps as number) / 1e4;
     },
@@ -486,7 +490,7 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
         if (p.baseLots === 0n) continue;
         const asset = assetFromId(p.assetId);
         const mk = await loadMarket(perpMarketPda(asset).toBase58());
-        const spot = (await readSponsoredFeed(conn, asset)).price;
+        const spot = (await readPriceUpdate(conn, asset, await oracleOf(p.assetId))).price;
         const selling = p.baseLots > 0n;
         // IOC reduce-only, at most 2% through the oracle; cross the makers on the other side.
         const limit = priceToTicks(spot * (selling ? 0.98 : 1.02), PERP_UNITS[asset], selling ? 'ask' : 'bid');

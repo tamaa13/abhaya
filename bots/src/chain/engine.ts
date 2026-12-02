@@ -122,6 +122,9 @@ export interface Engine {
   createOutcomeMarkets(markets: NewOutcomeMarket[]): Promise<string[]>;
   closeMarket(marketId: string): Promise<string>;
 
+  /** The price account the program reads for `asset` (Config.assets[a].oracle). */
+  oracleAccount(asset: Asset): Promise<string>;
+
   /** σ per asset (and series), written by the vol updater. */
   getSigma(asset: Asset): Promise<number>;
   setSigma(asset: Asset, sigma: number): Promise<string>;

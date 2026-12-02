@@ -11,9 +11,17 @@ Off-chain services for Abhaya, written in TypeScript and run on Node 24 with pnp
 
 ## Status (be precise about what runs today)
 
-- **Runs today, against real devnet prices, with `--dry-run`:** every service. Dry-run uses `SimEngine`, an in-memory stand-in for the program (see [Mocks](#mocks-and-fallbacks)). It records what the bots *would* send. It does no matching and no margin.
-- **Pending:** the Anchor adapter (`ENGINE=anchor`, the default). It lands when ab-program publishes the IDL. Until then `ENGINE=anchor` exits with an explicit error (`src/chain/index.ts`). The bots code against `src/chain/engine.ts`, so the adapter is a thin translation layer.
-- **Tests:** `pnpm test` runs 55 tests, covering the shared math, keeper planning, settlement, MM quoting, the program layout and decoder, the 10 Oct 2025 fixture numbers and the cluster guard.
+- **Against the real program on a local validator (`ENGINE=anchor`):** the keeper, MM and adapter run end to end against ab-program's build of INTERFACE v0.1 (`e364745`, `abhaya.so` sha256 `89cfbf71…`). See [Localnet](#localnet-end-to-end) for the run log.
+- **Devnet:** not yet. The bot keys are unfunded until the full program is deployed there (PM decision, 2 Dec 2026).
+- **`--dry-run`:** every service also runs against real devnet prices with `SimEngine`, an in-memory stand-in for the program (see [Mocks](#mocks-and-fallbacks)). It does no matching and no margin.
+- **Tests:** `pnpm test` runs 57 tests, covering:
+  - the shared math, including a cross-check against ab-program's LiteSVM margin numbers;
+  - keeper planning and settlement;
+  - MM quoting;
+  - the program layout and IDL-driven decoder;
+  - the 10 Oct 2025 fixture numbers;
+  - the cluster guard.
+- **Not live:** auto-roll. The program's `roll_protection` is a stub in v0.1, so the keeper only sends it with `AUTO_ROLL=1`.
 
 ## Quick start
 
@@ -27,6 +35,7 @@ pnpm keeper --dry-run         # lists the upcoming ladders off live devnet price
 pnpm mm --dry-run             # quotes the two perps (SimEngine has no outcome markets of its own)
 pnpm vol --dry-run --once     # σ from Coinbase hourly closes
 
+pnpm setup:keys              # keeper + mm keypairs in ~/.config/abhaya/bots (0600, outside the repo)
 pnpm spike:pyth               # Pyth feed IDs, Hermes latest/historical (key), devnet sponsored feeds
 pnpm sample:sponsored 90      # measure the sponsored-feed update cadence
 pnpm fixture:oct10            # re-fetch the 10–11 Oct 2025 fixtures + cross-check report
@@ -202,6 +211,8 @@ Every one is listed here, per the repo rules.
 | What | Where | Used for |
 |---|---|---|
 | `SimEngine`, an in-memory program stand-in (no matching, no margin) | `src/chain/sim.ts` | unit tests and `--dry-run` only; never the demo or any claim |
+| **Localnet only:** synthetic `PriceUpdateV2` accounts at the sponsored-feed addresses (real devnet bytes; price and publish_time patched to a fixed future time). Nothing updates accounts on a local validator, and fresh signed Pyth updates need a key. So on localnet the price never moves, and liquidations can't be exercised there (they're unit-tested) | `scripts/localnet/oracle-accounts.ts` | localnet end-to-end runs only; never devnet |
+| **Localnet only:** the admin bootstrap (init_config, set_asset, perp markets) that ab-program's admin runs on devnet | `scripts/localnet/bootstrap.ts` | localnet only |
 | Devnet sponsored Pyth accounts instead of posting a Hermes update for T | `src/keeper/settlement.ts` | live settlement (no Pyth key) |
 | Coinbase/Binance public candles instead of Pyth history | `src/lib/candles.ts`, `src/vol/estimate.ts` | 10 Oct 2025 fixtures, σ |
 | Float mirror of the program's fixed-point margin (constants per `program/INTERFACE.md` v0 §4) | `shared/src/margin.ts`, `shared/vectors/abhaya-math.json` | web previews and keeper pre-filter only; the program decides |
