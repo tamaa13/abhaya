@@ -54,8 +54,9 @@ flowchart LR
   - `cancel_order` / `cancel_all`;
   - `place_protected`: an outcome leg and a perp in one instruction with one margin check.
 - **Lifecycle:**
-  - Keeper: `init_market`, `close_market`, `set_sigma`, `roll_protection`.
-  - Permissionless: `settle_outcome`, `claim`, `crank_funding`, `liquidate`, `sweep_fees`.
+  - Keeper: `init_market`, `close_market`, `set_sigma`, `roll_protection` (only for legs whose owner opted in with `set_auto_roll`).
+  - Permissionless: `settle_outcome`, `claim`, `crank_funding`, `liquidate`, `resolve_bankruptcy`, `cancel_unbacked`, `prune_expired`, `sweep_fees`, `fund_insurance`.
+- **Orders with a time in force:** `place_orders_with_expiry` (v0.5).
 - **Admin:** `init_config`, `set_asset`, `set_keeper`, `pause_market` / `resume_market` (only when the oracle has been stale for over 30 min; nobody can ever type a price).
 
 **The margin math in plain words** (`src/math/margin.rs`, `src/engine/risk.rs`)
@@ -72,11 +73,13 @@ flowchart LR
 4. **Maintenance margin** is half of IM. Below it, anyone can liquidate the perp at the oracle price.
    - Maintenance values protection by the model only, so pulling bids from a thin book can never trigger a liquidation.
    - The protection legs stay with the user.
-5. **Bad debt** is covered by a fixed waterfall:
-   1. the account's own collateral (legs included);
+5. **Bad debt** is covered by a fixed waterfall, run by the permissionless `resolve_bankruptcy` once the account is flat (v0.4):
+   1. the account's own cash (the deficit is the cash shortfall; outcome legs don't count, since they may expire worthless);
    2. the insurance fund;
-   3. a socialized loss charged to the opposite side of that perp (a one-sided per-lot index, settled the next time each account is touched);
+   3. a socialized loss charged to the opposite side of the asset that produced it, weighted by each asset's liquidation losses (a one-sided per-lot index, settled the next time each account is touched);
    4. `Config.bad_debt_e6`.
+
+   The covered amount is recorded as the account's `debt_e6` and repaid first from its later claims.
 
 All math is integer fixed-point: Q32.32 for ln/sqrt, plus a 513-entry normal-CDF table. Rounding always goes against the account.
 
