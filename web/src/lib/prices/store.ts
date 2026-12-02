@@ -38,6 +38,20 @@ function fold(candles: Candle[], at: number, p: number): Candle[] {
   return next.length > MAX ? next.slice(next.length - MAX) : next;
 }
 
+/** set once feed() has been called: the candles then follow the chain's oracle, not the price route */
+let fed = false;
+
+/**
+ * A price read from the chain's oracle (the devnet client calls this on every read). The chart then builds from the
+ * same price the program uses, and keeps drawing when the outside price source cannot be reached.
+ */
+export function feed(asset: Asset, price: number, at: number = Date.now()) {
+  if (!(price > 0)) return;
+  fed = true;
+  state = { ...state, candles: { ...state.candles, [asset]: fold(state.candles[asset], at, price) } };
+  emit();
+}
+
 async function seed(asset: Asset) {
   try {
     const r = await fetch(`/api/prices/history?asset=${asset}`);
@@ -55,7 +69,9 @@ async function poll() {
     if (!r.ok) throw new Error(String(r.status));
     const j = (await r.json()) as { at: number; SOL: Tick; BTC: Tick };
     const at = Date.now();
-    state = { mode: "live", at, SOL: j.SOL, BTC: j.BTC, candles: { SOL: fold(state.candles.SOL, at, j.SOL.price), BTC: fold(state.candles.BTC, at, j.BTC.price) }, stale: false };
+    // (when the chain's oracle feeds the candles, this route only supplies the 24-hour figures)
+    const candles = fed ? state.candles : { SOL: fold(state.candles.SOL, at, j.SOL.price), BTC: fold(state.candles.BTC, at, j.BTC.price) };
+    state = { mode: "live", at, SOL: j.SOL, BTC: j.BTC, candles, stale: false };
   } catch {
     state = { ...state, stale: true };
   }

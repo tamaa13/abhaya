@@ -16,6 +16,7 @@ import { assemble, deposit, faucet, initUser, marginAccounts, outcomeOrder, perp
 import { DEFAULT_MARGIN_PARAMS } from "@/lib/engine/margin";
 import { ASSETS, FALLBACK_SIGMA, LIQ_FEE, TAKER_FEE, rollCeiling, type Asset } from "@/lib/engine/params";
 import { clock, price as fmtPrice, size as fmtSize, usd, when } from "@/lib/format";
+import { feed } from "@/lib/prices/store";
 import { getSigner } from "@/lib/session";
 import type { Book, OutcomeMarket } from "@/lib/venue/sim";
 import { EMPTY_ACCOUNT, type AbhayaClient, type AccountEvent, type AccountState, type EventKind, type OpenOrder, type OutcomeOrder, type Receipt, type Venue } from "./types";
@@ -176,6 +177,8 @@ async function fast() {
       if (infos[5] && infos[5].data.length >= 72) wallet = Number(new DataView(infos[5].data.buffer, infos[5].data.byteOffset).getBigUint64(64, true)) / USDC;
     }
     const before = state.user;
+    // (the chart follows the oracle the program reads, whether or not the outside price source answers)
+    for (const a of ASSETS) if (oracle[a] && oracle[a]!.publishTime !== state.oracle[a]?.publishTime) feed(a, oracle[a]!.price);
     set({ oracle, markets, user, wallet, stale: false });
     if (before && user) diff(before, user);
     helpSettle();
