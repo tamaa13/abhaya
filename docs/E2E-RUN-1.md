@@ -38,7 +38,7 @@ Owners held **0 SOL** throughout (checked for P, tw2, tw3, U).
 
 ## Bugs filed
 
-**B1 (ab-web, medium): leftover protection keeps auto-renewing, invisibly, after Close.**
+**B1 (ab-web, medium): leftover protection keeps auto-renewing, invisibly, after Close.** Fixed in web `fa67365`, re-verified below.
 - Flow: F4 / F7. Step: Portfolio → Close on a protected position.
 - Expected: after the position closes, any protection it doesn't sell is shown as protection, with its auto-renew state and switch. Alternatively, auto-renew is switched off with the position.
 - Got: Close sells the protection only up to the book's bid depth. The rest stays on-chain with auto-renew **on**, but the Portfolio lists it under "Outcome positions" as a plain prediction, with no auto-renew state and no switch. The keeper will renew it (paying up to the cap from the account's cash) although nothing is left to protect.
@@ -46,12 +46,24 @@ Owners held **0 SOL** throughout (checked for P, tw2, tw3, U).
   - P: 11 of 161 contracts left on "SOL below 66.60", cap $9.66, cash $0.01.
   - tw2: all 159 contracts left (no bid), cap $9.55. Screenshot `pf_tw2_full2.png`; `npm run inspect -- 6n7vahvJ…`.
 
-**B2 (ab-web, high for Predict): a second prediction under-deposits and is refused with a wrong message.**
+**B2 (ab-web, high for Predict): a second prediction under-deposits and is refused with a wrong message.** Fixed in web `fa67365`, re-verified below.
 - Flow: F6 / F10. Step: Predict → buy $1 on a second line while already holding a prediction.
 - Expected: the auto-deposit covers the cash the order spends (cost − free cash on-chain, plus the 0.5% buffer); the order lands.
 - Got: the transaction deposits $0.95 (`deposit 950000`) but buys 20 YES at 5¢ = $1.00. The program refuses it (`InsufficientCollateral`, refused in simulation, nothing sent) and the UI says "NOT SENT. The account does not hold enough USDC for that." while the wallet holds $999. The $0.05 matches the model value of the first prediction (50 YES), so the deposit sizing seems to count outcome-position value as free cash. Buying an outcome needs cash: collateral − locked must stay ≥ 0.
 - Evidence: tw4, refused tx `5ta5GJZW…` (decoded from the request the UI posted), screenshot `f10_capture_after.png`. Workaround: deposit by hand first.
 - Related: the first buy deposited exactly $1.00 for a $1.00 cost, without the 0.5% buffer the web README describes.
+
+## Re-test of the fixes (web `fa67365`, 3 Dec 01:32 WIB)
+
+Both bugs are **fixed and re-verified** through the UI on devnet.
+
+- **B2 fixed.** A fresh test wallet (`uo1k4kXd…`) bought a first prediction, then a second one with no cash left over. Both transactions were `deposit + place_order` and both landed ([first](https://explorer.solana.com/tx/WLrBvxhsbs9XfQYhZRiZe41gxc5FpVNK7fK2ozSa4DQSPSXkY2jgSp9KPN9gWHegDnVCASpuvrq8eL7tom6cxcG?cluster=devnet), [second](https://explorer.solana.com/tx/65G73abb3Wtd2n6yubkCA3Yk3cQyvYP87ecKxCAWyqYUDG6WmifXqNV7rQUHAHYAkBhxTs17Hx5BJsfLFKvfBNxD?cluster=devnet)).
+  - The deposit now covers contracts × limit price minus the account's cash.
+  - The 0.5% buffer applies only to perp orders; ab-web corrected its README.
+- **B1 fixed.**
+  - Close now switches auto-renew off in the same transaction: tw2's protected short closed with `set_auto_roll + place_order + place_order` ([tx](https://explorer.solana.com/tx/MdMBSdxNXuX22jbWvucmc2VCuhWcQcV4ooKTbWo68RHqmncjTBhTeXDx8MympQnCNg5wqoLT1eA1zWLccn8uX4m?cluster=devnet)). The 26 of 176 contracts the book could not take are shown as "Protection, its position is closed… Does not renew", and the cap is 0 on-chain.
+  - Leftovers from before the fix are now visible too: tw2's 159 contracts show "Still set to renew by itself, up to $9.55 a renewal, with nothing left to protect", with a switch.
+  - ab-web switched P's 11 leftover contracts off through the UI ([tx](https://explorer.solana.com/tx/4nPxe8f2H8R5evyTYPfJy5ur4bAz4ZHaD2YRsHYPyxT5SmvpYwVLpTkFG6kUGGLV7CMEgVaj6o7UYvCFBsbJArV?cluster=devnet)); the cap is 0 on-chain.
 
 ## Notes (not bugs)
 

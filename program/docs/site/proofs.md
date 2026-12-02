@@ -38,7 +38,7 @@ The full index, with every transaction, is `docs/PROOFS.md`. Devnet amounts are 
 
 `docs/E2E-RUN-1.md`:
 - The whole user plan (sign-in with email, faucet, deposit, protected long and short, close, Predict YES/NO through settlement and claim, auto-renew, BTC) was driven through the web app. Every on-chain effect was checked.
-- Every flow passed. Two web-app bugs were found and filed; the program had none.
+- Every flow passed. Two web-app bugs were found, fixed and re-verified the same night; the program had none.
 
 ## Not claimed
 

@@ -79,7 +79,7 @@ Each folder's README lists its environment variables. Keys live outside the repo
 - **Proofs:** `docs/PROOFS.md`, every claim next to a devnet transaction or a test.
 - **End-to-end:**
   - `docs/E2E.md`: the plan.
-  - `docs/E2E-RUN-1.md`: the first full run through the web app on devnet. Every flow passed; two web bugs were filed.
+  - `docs/E2E-RUN-1.md`: the first full run through the web app on devnet. Every flow passed; two web bugs were found, fixed and re-verified.
 - **Limits:**
   - devnet only;
   - one market maker and the insurance fund are the team's;

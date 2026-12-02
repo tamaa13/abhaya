@@ -23,9 +23,7 @@ code:
 - **Limits per account:** 8 outcome positions per margin account (open a sub-account for more); 64 orders per book side.
 - **Price history.** The chart's history and 24-hour figures come from Coinbase. When Coinbase can't be reached, the chart draws from the on-chain oracle and the 24-hour figures are blank. The prices you trade at always come from Pyth.
 - **The web relay** pays fees and rent for web users and co-signs only this program's user instructions. It does not yet verify the Privy session behind a request.
-- **Open web-app bugs** from the end-to-end run (`docs/E2E-RUN-1.md`), being fixed:
-  - after Close, protection the book couldn't absorb stays with auto-renew on, but is shown as a plain prediction;
-  - a second Predict buy deposits too little and is refused.
+- **A liquidated position's protection keeps its auto-renew setting.** Close switches auto-renew off; a liquidation doesn't. Portfolio shows such protection with its switch.
 - **Not proven on devnet:** a liquidation, which needs a real price move (proven in tests instead).
 
 The program's own list of known limitations, with their reasoning, is `program/SECURITY.md` §7.

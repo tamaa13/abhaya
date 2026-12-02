@@ -43,10 +43,10 @@ A real run on devnet (3 Dec 2026, E2E run 1) with 1,000 USDC at 15x: the ticket 
 ## 5. Close and withdraw
 
 Press **Close** on the position. The app sends two transactions:
-1. the close: a reduce-only market order, plus a sale of the protection if someone is bidding for it;
+1. the close: auto-renew off for the position's protection, a reduce-only market order, and a sale of the protection to whatever bids are on the book;
 2. a withdrawal of the cash that is now free, back to your wallet.
 
-> **Note.** If the book can't absorb all of your protection, the rest stays in your account until it expires, and its auto-renew stays on. The web app is being fixed to show it with its switch (E2E bug B1). Until then, check **Outcome positions** after closing.
+If the book can't take all of your protection, the rest stays in your account until it expires. Portfolio lists it under **Contracts** as "Protection, its position is closed"; it pays $1 per contract if it ends in the money, and it no longer renews.
 
 ## Next
 
