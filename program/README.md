@@ -6,6 +6,80 @@ Status: **live on devnet** (commit `17abd27`, INTERFACE v0.2.1). Interface: [`IN
 - Devnet program ID: `VfmiYzf4agsZeQeSLtCNpjyubV7Qbe6fxaiiMkdLxRK`
   ([deploy tx](https://explorer.solana.com/tx/3aq7L8ekX5zNgibw3mzkXATX9AaUc9M4mgPj6rB6cu9aANauMAHrwUd9AzQZLrxxkHZraZt6UtcNUJU4ebYA3pd9?cluster=devnet))
 
+## Architecture
+
+One Anchor program, `abhaya`. It holds every user's USDC in a single vault and keeps perps, outcome contracts and their order books in zero-copy accounts. The exact layouts and instruction signatures are in [`INTERFACE.md`](INTERFACE.md).
+
+```mermaid
+flowchart LR
+  subgraph Users["User wallet (signs as owner; a relay may pay fees)"]
+    W[owner]
+  end
+  subgraph Program["abhaya program"]
+    UA["UserAccount (sub-account)<br/>collateral, 2 perps, 8 outcome legs"]
+    PM["Perp Market + book<br/>SOL-PERP / BTC-PERP"]
+    OM["Outcome Market + book<br/>'SOL below K at T' (YES/NO merged)"]
+    CFG["Config<br/>roles, risk params, σ"]
+    ENG{{"margin engine<br/>scenario grid + digital model"}}
+  end
+  V[("Vault<br/>USDC + outcome escrow")]
+  INS[("Insurance fund")]
+  PY["Pyth PriceUpdateV2<br/>(sponsored devnet feeds)"]
+  K["keeper (ab-bots)<br/>markets, σ, funding, settle, roll, liquidate"]
+  W -- deposit / withdraw --> V
+  W -- place_order / place_protected --> PM & OM
+  PM & OM -- fills --> UA
+  UA --> ENG
+  PY --> ENG
+  CFG --> ENG
+  ENG -- "E ≥ IM ? / E < MM ?" --> UA
+  K -- settle_outcome (Pyth price at T) --> OM
+  K -- crank_funding / liquidate --> PM
+  INS -- covers bankrupt equity --> V
+```
+
+**Accounts**
+
+| Account | What it holds |
+|---|---|
+| `Config` (PDA `config`) | admin, keeper (market lifecycle + σ), fees, per-asset risk parameters (oracle, σ, scenario grid, buffer/floor/haircut), insurance and bad-debt counters |
+| `Market` (PDA `market, asset, side, strike, expiry`) | a perp (side 0) or an outcome "price above/below K at T" plus its order book: 64 bids + 64 asks, best first. Perps carry funding and loss indices; outcomes carry escrow, pairs and the settlement result |
+| `UserAccount` (PDA `user, owner, sub_id`) | one margin account: realized USDC, cash reserved by resting outcome orders, one perp position per asset, up to 8 outcome legs. Sub-account 0 is the user's; the MM uses many |
+| Vault / Insurance | SPL token accounts owned by the Config PDA |
+
+**Instructions, grouped**
+- **Money:** `deposit`, `withdraw` (margin-checked), `faucet` (devnet mock USDC).
+- **Trading:**
+  - `place_order` / `place_orders` (limit / IOC / post-only, price-time priority, partial fills, self-trade cancels the resting order);
+  - `cancel_order` / `cancel_all`;
+  - `place_protected`: an outcome leg and a perp in one instruction with one margin check.
+- **Lifecycle:**
+  - Keeper: `init_market`, `close_market`, `set_sigma`, `roll_protection`.
+  - Permissionless: `settle_outcome`, `claim`, `crank_funding`, `liquidate`, `sweep_fees`.
+- **Admin:** `init_config`, `set_asset`, `set_keeper`, `pause_market` / `resume_market` (only when the oracle has been stale for over 30 min; nobody can ever type a price).
+
+**The margin math in plain words** (`src/math/margin.rs`, `src/engine/risk.rs`)
+
+1. **Equity** is your cash, plus perp profit or loss at the Pyth price, minus unpaid funding, plus what your protection is worth.
+   - Protection is valued by a digital-option model: the chance that the price ends below or above K at T, given the volatility σ.
+   - It is counted after a 10% haircut.
+   - When you open risk or withdraw, protection also counts at no more than what the book would pay for it right now.
+2. **Initial margin** asks: if the price jumped anywhere within ±7.5% (SOL) or ±3.75% (BTC) right now, what is the worst your account could lose?
+   - The answer is found by repricing everything at 13 grid points plus two points just around each strike you hold.
+   - Between neighbouring points, each position is taken at its worse end, so nothing can hide between grid points.
+   - IM = that worst loss + a buffer (2.5% / 1.25% of notional), never below a floor.
+3. **What protection does.** Unprotected, IM is exactly 10% (SOL, 10x) or 5% (BTC, 20x). Protection that pays in the down-move shrinks the worst loss, so IM falls toward the floor of 5% / 2.5% (20x / 40x).
+4. **Maintenance margin** is half of IM. Below it, anyone can liquidate the perp at the oracle price.
+   - Maintenance values protection by the model only, so pulling bids from a thin book can never trigger a liquidation.
+   - The protection legs stay with the user.
+5. **Bad debt** is covered by a fixed waterfall:
+   1. the account's own collateral (legs included);
+   2. the insurance fund;
+   3. a socialized loss charged to the opposite side of that perp (a one-sided per-lot index, settled the next time each account is touched);
+   4. `Config.bad_debt_e6`.
+
+All math is integer fixed-point: Q32.32 for ln/sqrt, plus a 513-entry normal-CDF table. Rounding always goes against the account.
+
 ## Toolchain (exact versions)
 
 | Tool | Version | Installed with |
