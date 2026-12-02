@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { yesFairValue } from '@abhaya/shared';
-import { DEFAULT_OUTCOME_QUOTES, DEFAULT_PERP_QUOTES, ceilTo, floorTo, outcomeQuotes, perpQuotes, sameQuotes } from '../src/mm/quotes.ts';
+import { DEFAULT_OUTCOME_QUOTES, DEFAULT_PERP_QUOTES, ceilTo, floorTo, outcomeEdge, outcomeQuotes, perpQuotes, sameQuotes } from '../src/mm/quotes.ts';
 import type { OutcomeMarket } from '../src/chain/engine.ts';
 
 test('tick rounding never crosses and has no float noise', () => {
@@ -51,14 +51,14 @@ test('depth: one ~$10k order per side fits inside the perp ladder; 800 contracts
   assert.equal(o.orders.filter((x) => x.side === 'ask').reduce((s, x) => s + x.size, 0), 800);
 });
 
-test('outcome rule: ask = max(v + edge, v(1+k)) with a 1-tick floor; bid mirrors on the NO side', async () => {
-  const { outcomeEdge } = await import('../src/mm/quotes.ts');
+test('outcome rule: ask = min(max(v + edge, v(1+k)), v + cap), 1-tick floor; bid mirrors; far rungs quoted on both sides', async () => {
+  const { outcomeEdge, maxHalfSpreadAt } = await import('../src/mm/quotes.ts');
   const cfg = DEFAULT_OUTCOME_QUOTES;
-  // Deep OTM: model ~0.0004 → ask at the 1-tick floor ($0.01), never cents above it; no bid.
+  // Deep OTM: model ~0.0004 → YES bid at the 1¢ limit (= NO ask 99¢, PM: not blank) and the YES ask one tick above.
   const otm = outcomeQuotes({ spot: 72.31, conf: 0.026, strike: 64, side: 'below', sigma: 0.737, tauSeconds: 86400, inventory: 0 }, cfg);
   assert.ok(otm.fair < 0.005, `${otm.fair}`);
-  assert.equal(Math.min(...otm.orders.filter((o) => o.side === 'ask').map((o) => o.price)), 0.01);
-  assert.equal(otm.orders.filter((o) => o.side === 'bid').length, 0);
+  assert.equal(Math.min(...otm.orders.filter((o) => o.side === 'ask').map((o) => o.price)), 0.02);
+  assert.deepEqual(otm.orders.filter((o) => o.side === 'bid').map((o) => o.price), [0.01]);
   // Mid-value contracts: best ask is the rule rounded up to the tick, best bid rounded down.
   for (const [strike, tau] of [[70.5, 86400], [68.5, 7 * 86400], [72.5, 3600]] as const) {
     const input = { spot: 72.31, conf: 0.026, strike, side: 'below' as const, sigma: 0.737, tauSeconds: tau, inventory: 0 };
@@ -66,15 +66,17 @@ test('outcome rule: ask = max(v + edge, v(1+k)) with a 1-tick floor; bid mirrors
     const e = outcomeEdge(input, cfg);
     const ask = Math.min(...q.orders.filter((o) => o.side === 'ask').map((o) => o.price));
     const bid = Math.max(...q.orders.filter((o) => o.side === 'bid').map((o) => o.price));
-    const wantAsk = ceilTo(Math.max(q.fair + e, q.fair * (1 + cfg.relEdge)), cfg.tick);
-    const wantBid = floorTo(Math.min(q.fair - e, q.fair - cfg.relEdge * (1 - q.fair)), cfg.tick);
+    const cap = maxHalfSpreadAt(tau, cfg);
+    const wantAsk = ceilTo(Math.min(Math.max(q.fair + e, q.fair * (1 + cfg.relEdge)), q.fair + cap), cfg.tick);
+    const wantBid = floorTo(Math.max(Math.min(q.fair - e, q.fair - cfg.relEdge * (1 - q.fair)), q.fair - cap), cfg.tick);
     assert.equal(ask, Math.max(0.01, wantAsk));
     assert.equal(bid, wantBid);
     assert.ok(bid < q.fair && q.fair < ask);
   }
-  // NO side mirrors YES: a deep ITM contract (model ~0.9996) is bid at 0.99 (NO asked at the 1-tick floor).
+  // NO side mirrors YES: a deep ITM contract (model ~0.9996) is asked at 99¢ and bid one tick below.
   const itm = outcomeQuotes({ spot: 72.31, conf: 0.026, strike: 64, side: 'above', sigma: 0.737, tauSeconds: 86400, inventory: 0 }, cfg);
-  assert.equal(Math.max(...itm.orders.filter((o) => o.side === 'bid').map((o) => o.price)), 0.99);
+  assert.equal(Math.max(...itm.orders.filter((o) => o.side === 'bid').map((o) => o.price)), 0.98);
+  assert.deepEqual(itm.orders.filter((o) => o.side === 'ask').map((o) => o.price), [0.99]);
 });
 
 test('wide Pyth confidence widens the perp spread', () => {
@@ -93,11 +95,12 @@ test('outcome quotes straddle fair value within [0.01, 0.99]', () => {
   assert.ok(orders.every((o) => o.price >= 0.01 && o.price <= 0.99));
 });
 
-test('deep OTM outcome is quoted one-sided; quotes pulled before expiry', () => {
+test('deep OTM outcome: asks at 2¢+ and one 1¢ bid (NO side not blank); quotes pulled in the last 2 minutes', () => {
   const otm = outcomeQuotes({ spot: 72.31, conf: 0.02, strike: 60, side: 'below', sigma: 0.65, tauSeconds: 3600, inventory: 0 }, DEFAULT_OUTCOME_QUOTES);
   assert.ok(otm.fair < 0.001);
-  assert.ok(otm.orders.length > 0 && otm.orders.every((o) => o.side === 'ask'));
-  const late = outcomeQuotes({ spot: 72.31, conf: 0.02, strike: 72, side: 'above', sigma: 0.65, tauSeconds: 20, inventory: 0 }, DEFAULT_OUTCOME_QUOTES);
+  assert.deepEqual(otm.orders.filter((o) => o.side === 'bid').map((o) => [o.price, o.size]), [[0.01, DEFAULT_OUTCOME_QUOTES.sizes[0]]]);
+  assert.ok(otm.orders.filter((o) => o.side === 'ask').every((o) => o.price >= 0.02));
+  const late = outcomeQuotes({ spot: 72.31, conf: 0.02, strike: 72, side: 'above', sigma: 0.65, tauSeconds: 110, inventory: 0 }, DEFAULT_OUTCOME_QUOTES);
   assert.deepEqual(late.orders, []);
 });
 
@@ -304,4 +307,47 @@ test('v0.5 order expiry: quotes carry expires_at = now + ttl and are re-placed 6
   wall = t0 + 541;
   await mmTick(deps, st, t0 + 541, [perp, out]);
   assert.equal(engine.quoteExpiry(out.id), t0 + 541 + 600, 're-placed 59 s before expiry');
+});
+
+test('Predict quote quality (PM): spread ≤ 10¢ / ask sum ≤ ~1.09 when ≥ 10 min out, ≤ 15¢ near expiry, pulled in the last 2 min, both sides always quoted', () => {
+  const S = 72.06;
+  for (const tau of [3 * 3600, 3600, 1800, 900, 600, 420, 300, 180, 125]) {
+    for (const k of [70, 71, 71.5, 72, 72.5, 73, 74]) {
+      for (const inv of [0, 3000, -3000]) {
+        const { orders, fair } = outcomeQuotes({ spot: S, conf: 0.03, strike: k, side: 'above', sigma: 0.737, tauSeconds: tau, inventory: inv }, DEFAULT_OUTCOME_QUOTES);
+        const bids = orders.filter((o) => o.side === 'bid');
+        const asks = orders.filter((o) => o.side === 'ask');
+        assert.ok(bids.length > 0 && asks.length > 0, `both sides at K ${k}, τ ${tau}, inv ${inv} (fair ${fair.toFixed(3)})`);
+        const bb = Math.max(...bids.map((o) => o.price));
+        const ba = Math.min(...asks.map((o) => o.price));
+        assert.ok(ba > bb, 'never crossed');
+        const spread = ba - bb;
+        const nearMoney = fair > 0.05 && fair < 0.95;
+        if (nearMoney) {
+          const limit = tau >= 600 ? 0.1 : 0.15;
+          assert.ok(spread <= limit + 1e-9, `spread ${spread.toFixed(2)} > ${limit} at K ${k}, τ ${tau}, inv ${inv}`);
+          if (tau >= 600) assert.ok(1 + spread <= 1.09 + 1e-9, `ask sum ${(1 + spread).toFixed(2)}`);
+        }
+      }
+    }
+  }
+  // the PM's case: SOL 72.06, "above 72", 7 min left: model ≈ 0.62–0.65; was ask 0.92 / bid 0.50
+  const pm = outcomeQuotes({ spot: 72.06, conf: 0.03, strike: 72, side: 'above', sigma: 0.737, tauSeconds: 420, inventory: 0 }, DEFAULT_OUTCOME_QUOTES);
+  const ask = Math.min(...pm.orders.filter((o) => o.side === 'ask').map((o) => o.price));
+  const bid = Math.max(...pm.orders.filter((o) => o.side === 'bid').map((o) => o.price));
+  assert.ok(ask - bid <= 0.15 && ask > pm.fair && bid < pm.fair, `PM case: ${bid}/${ask} around ${pm.fair.toFixed(3)}`);
+  // last 2 minutes: pulled
+  assert.equal(outcomeQuotes({ spot: 72.06, conf: 0.03, strike: 72, side: 'above', sigma: 0.737, tauSeconds: 119, inventory: 0 }, DEFAULT_OUTCOME_QUOTES).orders.length, 0);
+});
+
+test('far OTM rungs: cheap side at 1¢ and the expensive side at 99¢ (one level), not blank; protection pricing unchanged', () => {
+  const far = outcomeQuotes({ spot: 72, conf: 0.03, strike: 74, side: 'above', sigma: 0.737, tauSeconds: 360, inventory: 0 }, DEFAULT_OUTCOME_QUOTES);
+  assert.ok(far.orders.some((o) => o.side === 'bid' && o.price === 0.01), 'YES bid 1¢ (= NO ask 99¢)');
+  assert.ok(far.orders.some((o) => o.side === 'ask'), 'YES ask');
+  const deep = outcomeQuotes({ spot: 72, conf: 0.03, strike: 70, side: 'above', sigma: 0.737, tauSeconds: 360, inventory: 0 }, DEFAULT_OUTCOME_QUOTES);
+  assert.ok(deep.orders.some((o) => o.side === 'ask' && o.price === 0.99), 'YES ask 99¢ on a near-certain YES');
+  // a weekly protection rung (small delta): the cap does not bind, so pricing is as before
+  const prot = { spot: 72, conf: 0.03, strike: 64.8, side: 'below' as const, sigma: 0.737, tauSeconds: 2 * 86400, inventory: 0 };
+  const raw = DEFAULT_OUTCOME_QUOTES.minEdge; // floor of the edge
+  assert.ok(outcomeEdge(prot, DEFAULT_OUTCOME_QUOTES) < DEFAULT_OUTCOME_QUOTES.maxHalfSpread.far && outcomeEdge(prot, DEFAULT_OUTCOME_QUOTES) >= raw);
 });
