@@ -49,6 +49,24 @@ pnpm fixture:oct10            # re-fetch the 10–11 Oct 2025 fixtures + cross-c
 
 Every service refuses to run unless the RPC's genesis hash is devnet or a local validator; mainnet and testnet are rejected (`src/lib/cluster.ts:18`). Logs are one JSON object per line.
 
+## RPC and credit budget (devnet)
+
+- **Reads and confirmations** go to the public `api.devnet.solana.com` (`SOLANA_RPC_URL`), with retries. They cost no Helius credits.
+- **Transactions are sent** through a separate Helius RPC.
+  - The URL holds an API key. It is read from `SOLANA_SEND_RPC_URL` or `~/.config/abhaya/helius-devnet-rpc-url`, never logged or committed, and scrubbed from every log line and error (`src/lib/log.ts`, `redact`).
+  - If Helius returns 429, the transaction falls back to the public RPC (`src/chain/anchor.ts`, `sendRaw`).
+- **Helius free plan:** 1M credits/month, 1 `sendTransaction`/s, shared with web and program. Standard calls cost 1 credit and `getProgramAccounts` 10 ([credits](https://www.helius.dev/docs/billing/credits), [pricing](https://www.helius.dev/pricing)).
+- **PM budget for the bots:** ~80k credits/day.
+
+| service | send pacing (`SEND_TPS`) | worst case / day | expected / day |
+|---|---|---|---|
+| mm | 0.4 tx/s | 34,560 | ~10–25k (requotes only on change; outcome ≥30 s, perp ≥10 s apart) |
+| keeper | 0.2 tx/s | 17,280 | ~300 (listing, settle, claim, close, funding, liquidations) |
+| vol | 0.05 tx/s | 4,320 | ~50 |
+| **total** | 0.65 tx/s | **56k** | **~10–25k** |
+
+Leaving ~0.35 tx/s of the shared 1/s for ab-web's relay. Public-RPC load from the bots is kept low with batched reads (`getMultipleAccounts` prefetch), a keeper tick of 30 s and an MM tick of 20 s.
+
 ## Localnet end-to-end
 
 The bots run against ab-program's real build on `solana-test-validator`. The Agave 4.1.2 binaries are pinned by `program/scripts/env.sh`.
