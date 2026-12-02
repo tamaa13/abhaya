@@ -299,6 +299,30 @@
       "btcBidTicks": 592832,
       "lots": 10,
       "outcome": "accepted"
+    },
+    {
+      "step": "e2e_f10_out_of_band_limit",
+      "sig": "N6CrrWjgNiYm2y8W3ki7EFVY9y8PfRYSBxYR8cYq6y6cMMPfKnk2op1vRr8TKFuy4AxkcQ1NcqfnL1QtaPqJYRR",
+      "explorer": "https://explorer.solana.com/tx/N6CrrWjgNiYm2y8W3ki7EFVY9y8PfRYSBxYR8cYq6y6cMMPfKnk2op1vRr8TKFuy4AxkcQ1NcqfnL1QtaPqJYRR?cluster=devnet",
+      "at": "2026-12-02T17:09:26.764Z",
+      "expected": "BadPrice",
+      "got": "badPrice"
+    },
+    {
+      "step": "e2e_f10_over_withdraw",
+      "sig": "248QRqPRWmxf7mKWM6FDXFSHmbCMatP7P79Lp8npreJX6rBYLNEFNUd33kwC3Tr5zjcTDPoPJdWwWMkAaiiCh3G4",
+      "explorer": "https://explorer.solana.com/tx/248QRqPRWmxf7mKWM6FDXFSHmbCMatP7P79Lp8npreJX6rBYLNEFNUd33kwC3Tr5zjcTDPoPJdWwWMkAaiiCh3G4?cluster=devnet",
+      "at": "2026-12-02T17:09:29.358Z",
+      "expected": "InsufficientMargin",
+      "got": "insufficientMargin"
+    },
+    {
+      "step": "e2e_f10_ninth_leg",
+      "sig": "4wo2b4DCQo2iqW1ZjWYQ7x5KBBSMsBopAEHXxhQ464bxCZ89CujtCzN1EL4T63aYZgE7kQawxugQ3u1PF8Wfq7Qy",
+      "explorer": "https://explorer.solana.com/tx/4wo2b4DCQo2iqW1ZjWYQ7x5KBBSMsBopAEHXxhQ464bxCZ89CujtCzN1EL4T63aYZgE7kQawxugQ3u1PF8Wfq7Qy?cluster=devnet",
+      "at": "2026-12-02T17:09:43.435Z",
+      "expected": "LegSlotsFull",
+      "got": "legSlotsFull"
     }
   ]
 }

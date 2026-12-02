@@ -833,3 +833,29 @@ fn cu_report_per_instruction() {
         assert!(*c < 200_000, "{n} uses {c} CU");
     }
 }
+
+/// E2E F10: an outcome cannot be traded after T (MarketExpired), nor after settlement
+/// (MarketNotActive). On devnet the keeper settles and closes within seconds, so this is the proof.
+#[test]
+fn outcome_trading_stops_at_expiry_and_after_settlement() {
+    let mut env = Env::new();
+    env.init_protocol();
+    let p = env.payer.insecure_clone();
+    let t = env.now + 600;
+    let out = env.init_market(SOL, SIDE_ABOVE, 72_000_000, t, SERIES_DEMO10M);
+    let ctx = [out, env.sol_oracle];
+    let (mm, umm) = env.new_user(1_000 * USDC);
+    let (a, _ua) = env.new_user(100 * USDC);
+    let ix = env.order_ix(&mm, out, order(ORDER_ASK, 50, 100, ORDER_POST_ONLY), &ctx, &[]);
+    env.ok(&[ix], &[&p, &mm]);
+    let ix = env.order_ix(&a, out, order(ORDER_BID, 50, 1, ORDER_IOC), &ctx, &[umm]);
+    env.ok(&[ix], &[&p, &a]); // trading works before T
+    env.set_time(t);
+    env.set_price(SOL, raw(72_100), t);
+    let ix = env.order_ix(&a, out, order(ORDER_BID, 50, 1, ORDER_IOC), &ctx, &[umm]);
+    env.fails_with(&[ix], &[&p, &a], E::MarketExpired);
+    let ix = env.settle_ix(out, env.sol_oracle);
+    env.ok(&[ix], &[&p]);
+    let ix = env.order_ix(&a, out, order(ORDER_BID, 50, 1, ORDER_IOC), &ctx, &[umm]);
+    env.fails_with(&[ix], &[&p, &a], E::MarketNotActive);
+}

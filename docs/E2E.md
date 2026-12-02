@@ -2,12 +2,12 @@
 
 This is the gate before registration and submission. **ab-web** runs the UI half with Playwright on devnet. **ab-program** verifies the on-chain half of every step. A step passes only when both halves pass.
 
-- Program: `VfmiYzf4agsZeQeSLtCNpjyubV7Qbe6fxaiiMkdLxRK` (devnet), interface [`program/INTERFACE.md`](../program/INTERFACE.md) v0.3.
+- Program: `VfmiYzf4agsZeQeSLtCNpjyubV7Qbe6fxaiiMkdLxRK` (devnet), interface [`program/INTERFACE.md`](../program/INTERFACE.md) v0.4.
 - Before a run: `cd program && npm run verify` must print `ALL CHECKS PASSED` (code hash, solvency, insurance). Run it again after the run: it must still pass and the vault must still equal what is owed.
 - On-chain check for a user: `cd program && npm run inspect -- <owner_wallet> [sub_id]`. It prints the sub-account (cash, locked, perps, legs, auto-roll caps) and the decoded events of its recent transactions.
 - Units: USDC has 6 decimals; SOL-PERP 1 lot = 0.001 SOL, tick $0.001; BTC-PERP 1 lot = 0.0001 BTC, tick $0.10; outcome 1 contract pays 1 USDC, tick $0.01.
 - Every user transaction is signed by the user (`owner`). Account creation is paid by the relay `payer` (`BY9KfSQvm2EUqJJFotW5F8qKEy2rsMbsCfBdCtkyech6`). **The user's wallet must hold 0 SOL throughout.**
-- Each flow below records its tx signatures in the run log (`docs/e2e-run-<date>.md`, written by ab-web). ab-program appends its verdict for each step.
+- Each flow below records its tx signatures in the run log (`web/docs/e2e-run-<date>.md`, written by ab-web). ab-program appends its verdict for each step.
 
 Legend: **UI** = what ab-web does and asserts in the browser; **Chain** = the instructions and signers expected; **Effect** = exact state changes and events ab-program checks.
 
@@ -101,13 +101,16 @@ Repeat F3 (long + "BTC below K"), F4, F5 (short + "BTC above K") and F6 (BTC hou
 
 ## F10. Guard rails (negative checks; the UI must show a clear message, nothing changes on-chain)
 
-| Action | Expected program error |
-|---|---|
-| Perp limit order more than ±5% (SOL) / ±2.5% (BTC) from the Pyth price | `BadPrice` |
-| Withdraw more than free margin | `InsufficientMargin` |
-| Trade an outcome after T | `MarketExpired` |
-| Open new protected risk while σ is older than 6 h | `SigmaStale` |
-| A 9th outcome position in one sub-account | `LegSlotsFull` |
+The UI prevents most of these, so ab-program proves the program-side refusal with a script (`program/scripts/devnet/e2e_negative.ts`: a fresh 0-SOL account; each refusal is sent with preflight skipped, so it lands on-chain) or, where devnet can't produce the state, with a LiteSVM test.
+
+| Action | Expected program error | On-chain proof (3 Dec 2026, v0.4) |
+|---|---|---|
+| Perp limit order more than ±5% (SOL) / ±2.5% (BTC) from the Pyth price | `BadPrice` | devnet [N6CrrW…](https://explorer.solana.com/tx/N6CrrWjgNiYm2y8W3ki7EFVY9y8PfRYSBxYR8cYq6y6cMMPfKnk2op1vRr8TKFuy4AxkcQ1NcqfnL1QtaPqJYRR?cluster=devnet) (SOL bid 8% above the oracle) |
+| Withdraw more than free margin | `InsufficientMargin` | devnet [248QRq…](https://explorer.solana.com/tx/248QRqPRWmxf7mKWM6FDXFSHmbCMatP7P79Lp8npreJX6rBYLNEFNUd33kwC3Tr5zjcTDPoPJdWwWMkAaiiCh3G4?cluster=devnet) (all but 1 USDC while long 10 SOL) |
+| A 9th outcome position in one sub-account | `LegSlotsFull` | devnet [4wo2b4…](https://explorer.solana.com/tx/4wo2b4DCQo2iqW1ZjWYQ7x5KBBSMsBopAEHXxhQ464bxCZ89CujtCzN1EL4T63aYZgE7kQawxugQ3u1PF8Wfq7Qy?cluster=devnet) |
+| Trade an outcome after T (not yet settled) | `MarketExpired` | LiteSVM `tests/e2e.rs::outcome_trading_stops_at_expiry_and_after_settlement` (on devnet the keeper settles within seconds of T) |
+| Trade an outcome after settlement | `MarketNotActive` | the same test (on devnet settled markets are closed by the keeper soon after the last claim) |
+| Open new protected risk while σ is older than 6 h | `SigmaStale` | LiteSVM `tests/e2e.rs::stale_sigma_pauses_new_risk_but_not_liquidation` (devnet σ is refreshed hourly) |
 
 ---
 
