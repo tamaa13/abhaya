@@ -5,7 +5,8 @@
  *   pnpm mm            (ENGINE=anchor, needs the deployed program + funded MM sub-accounts)
  *   pnpm mm --dry-run  (SimEngine, real devnet prices)
  * Env: SOLANA_RPC_URL, MM_TICK_MS (3000), PRICE_SOURCE=sponsored|hermes,
- *      MM_SCOPE=all (default) | perps | <comma-separated market ids>  (limit which books are quoted)
+ *      MM_SCOPE=all (default) | perps | <comma-separated market ids>  (limit which books are quoted),
+ *      MM_MIN_REQUOTE_PERP_SEC (3), MM_MIN_REQUOTE_OUTCOME_SEC (10)
  */
 import type { Asset } from '@abhaya/shared';
 import type { Market } from '../chain/engine.ts';
@@ -20,6 +21,8 @@ const log = logger('mm');
 const ASSETS: Asset[] = ['SOL', 'BTC'];
 const TICK_MS = Number(process.env.MM_TICK_MS ?? 3000);
 const MARKETS_REFRESH_MS = 30_000;
+/** Minimum seconds between requotes of one book (perps / outcomes). Raise on rate-limited RPCs. */
+const MIN_REQUOTE = { perp: Number(process.env.MM_MIN_REQUOTE_PERP_SEC ?? 3), outcome: Number(process.env.MM_MIN_REQUOTE_OUTCOME_SEC ?? 10) };
 
 const { conn, cluster } = await connectGuarded();
 const engine = await makeEngine('mm', conn, cluster, log);
@@ -46,7 +49,7 @@ while (!stop) {
       marketsAt = started;
     }
     const wall = Math.floor(started / 1000);
-    const r = await mmTick({ engine, prices, log, assets: ASSETS, clock: () => Math.floor(Date.now() / 1000) }, state, wall, markets);
+    const r = await mmTick({ engine, prices, log, assets: ASSETS, clock: () => Math.floor(Date.now() / 1000), minRequoteSec: MIN_REQUOTE }, state, wall, markets);
     if (r.requoted || r.pulled || r.errors.length) log.info('tick', { ...r, ms: Date.now() - started });
   } catch (e) {
     log.error('tick crashed', { err: errMsg(e) });
