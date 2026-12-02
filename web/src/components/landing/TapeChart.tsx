@@ -57,7 +57,7 @@ export function TapeChart({ tape, className }: { tape: LandingTape; className?: 
         {/* the tape */}
         <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="ld-path absolute inset-0 size-full overflow-visible">
           {tape.swings.map((s, i) => (
-            <path key={i} d={path(s.points)} fill="none" stroke="var(--fg)" strokeWidth="1.75" strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+            <path key={i} d={path(s.points)} fill="none" stroke="var(--fg)" strokeWidth="2.25" strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
           ))}
         </svg>
 
