@@ -99,8 +99,9 @@ export async function keeperTick(d: KeeperDeps, now: number): Promise<TickReport
 
   await step('liquidations+rolls', async () => {
     if (!haveAll) return;
-    const accounts = await d.engine.listAccounts();
     const byId = new Map(markets.map((m) => [m.id, m]));
+    // Replay accounts are valued at replay prices by the replay service, never at live spot.
+    const accounts = (await d.engine.listAccounts()).filter((a) => !a.perp || byId.get(a.perp.marketId)?.replay !== true);
     const cands = scanLiquidations(accounts, { now, spot: spot as Record<Asset, number>, sigma: sigma as Record<Asset, number>, markets: byId });
     for (const c of cands.slice(0, d.maxLiquidationsPerTick ?? 5)) {
       await step(`liquidate ${c.address}`, async () => {

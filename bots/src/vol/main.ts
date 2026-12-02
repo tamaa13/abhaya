@@ -1,0 +1,59 @@
+/**
+ * Vol updater: posts σ per asset from 30-day realized vol of hourly closes
+ * (Pyth Pro with PYTH_API_KEY, else Coinbase, else Binance; see src/vol/estimate.ts).
+ * Posts on start, on a ≥2% change, or every 6 h; clamps to [0.2, 3.0].
+ *
+ *   pnpm vol            hourly loop
+ *   pnpm vol --once     one pass (cron / manual)
+ *   add --dry-run       SimEngine
+ */
+import type { Asset } from '@abhaya/shared';
+import { makeEngine } from '../chain/index.ts';
+import { connectGuarded } from '../lib/cluster.ts';
+import { errMsg, logger } from '../lib/log.ts';
+import { estimateSigma, shouldPost } from './estimate.ts';
+
+const log = logger('vol');
+const ASSETS: Asset[] = ['SOL', 'BTC'];
+const PERIOD_MS = Number(process.env.VOL_PERIOD_MS ?? 3_600_000);
+const once = process.argv.includes('--once');
+
+const { cluster } = await connectGuarded();
+const engine = await makeEngine('vol');
+log.info('vol up', { cluster, engine: engine.cluster, once });
+const lastPost = new Map<Asset, number>();
+
+async function pass(): Promise<void> {
+  const now = Math.floor(Date.now() / 1000);
+  for (const a of ASSETS) {
+    try {
+      const est = await estimateSigma(a, now);
+      let current: number | null = null;
+      try {
+        current = await engine.getSigma(a);
+      } catch {
+        current = null;
+      }
+      if (!shouldPost(current, est.sigma, lastPost.get(a) ?? null, now)) {
+        log.info('σ unchanged', { asset: a, current, estimate: est.sigma, source: est.source });
+        continue;
+      }
+      const sig = await engine.setSigma(a, est.sigma);
+      lastPost.set(a, now);
+      log.info('σ posted', { asset: a, from: current, to: est.sigma, raw: est.raw, source: est.source, bars: est.bars, window: [est.from, est.to], firstUrl: est.urls[0], sig });
+    } catch (e) {
+      log.error('σ update failed', { asset: a, err: errMsg(e) });
+    }
+  }
+}
+
+let stop = false;
+process.on('SIGINT', () => (stop = true));
+process.on('SIGTERM', () => (stop = true));
+await pass();
+while (!once && !stop) {
+  const until = Date.now() + PERIOD_MS;
+  while (!stop && Date.now() < until) await new Promise((r) => setTimeout(r, 1000));
+  if (!stop) await pass();
+}
+log.info('vol stopped');
