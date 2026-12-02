@@ -88,6 +88,25 @@ export function summarize(a: AccountState, v: Venue): Summary {
 }
 
 /** the side of an outcome market that protects a perp: a long is hurt below, a short above */
+/**
+ * Where a held outcome position stands around its expiry: still running, past its time and waiting for the oracle
+ * price to settle it, or settled (with the price, how long after the expiry it was published, and what it pays).
+ * "Above K" pays if the price is above K, "below K" if it is below; at exactly K neither does.
+ */
+export function settleState(l: Leg, nowSec: number, price: (x: number) => string, money: (x: number) => string): { state: "open" | "settling" | "settled"; text: string } {
+  if (l.settled) {
+    const yes = l.market.side === "above" ? l.settled.price > l.market.strike : l.settled.price < l.market.strike;
+    const won = l.qty > 0 ? yes : !yes && l.settled.price !== l.market.strike;
+    const lag = Math.max(0, Math.round(l.settled.lag));
+    return {
+      state: "settled",
+      text: `Settled at ${price(l.settled.price)}, a price published ${lag} s after the expiry${l.settled.late ? " (late: over 120 s)" : ""}. ${won ? `You were right: ${money(Math.abs(l.qty))} is being paid.` : "It went the other way: nothing is paid."}`,
+    };
+  }
+  if (l.market.expiry <= nowSec) return { state: "settling", text: "Settling: waiting for the oracle price at the expiry." };
+  return { state: "open", text: "" };
+}
+
 /** Why a renewal did not happen, and what comes next. The keeper tries again every tick until five minutes before the end. */
 export function skippedLine(sk: NonNullable<Leg["skipped"]>, expiry: number, nowSec: number, money: (x: number) => string, clockOf: (ms: number) => string): string {
   const why =

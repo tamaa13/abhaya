@@ -3,7 +3,7 @@ import Link from "next/link";
 import { useState, useRef } from "react";
 import { Arrow, Button, Label, Rule, Status, Switch } from "@/components/ui";
 import { Odometer } from "@/components/ui/Odometer";
-import { client, protectionOf, skippedLine, summarize, useAccount, useVenue, type AccountEvent, type Leg } from "@/lib/client";
+import { client, protectionOf, settleState, skippedLine, summarize, useAccount, useVenue, type AccountEvent, type Leg } from "@/lib/client";
 import { cx } from "@/lib/cx";
 import { ASSETS, rollCeiling, type Asset } from "@/lib/engine/params";
 import { rollWindow } from "@/lib/engine/quote";
@@ -173,6 +173,7 @@ export function PortfolioView() {
           {protecting.map((l) => {
             const ms = (l.market.expiry - venue.now) * 1000;
             const soon = l.market.expiry - venue.now < rollWindow(l.market.series);
+            const ended = settleState(l, venue.now, (x) => fmtPrice(l.market.asset, x), (x) => usd(x));
             return (
               <li key={l.market.id} className="grid items-center gap-x-8 gap-y-3 border-b border-rule py-4 sm:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
                 <div className="min-w-0">
@@ -184,8 +185,8 @@ export function PortfolioView() {
                   </span>
                 </div>
                 <div className="flex flex-col gap-1 sm:items-end">
-                  <Status tone={soon ? "bad" : "ok"}>{soon ? (l.roll ? (l.skipped ? "Not renewed yet" : "Renewing") : "Ending soon") : "Active"}</Status>
-                  <span className="tabular text-[15px] text-fg">{venue.now ? left(ms) : "—"} left</span>
+                  <Status tone={soon ? "bad" : "ok"}>{ended.state === "settled" ? "Settled" : ended.state === "settling" ? "Settling" : soon ? (l.roll ? (l.skipped ? "Not renewed yet" : "Renewing") : "Ending soon") : "Active"}</Status>
+                  {ended.state === "open" ? <span className="tabular text-[15px] text-fg">{venue.now ? left(ms) : "—"} left</span> : <span className="max-w-[40ch] text-[13px] leading-snug text-fg sm:text-right">{ended.text}</span>}
                   {l.skipped && l.market.expiry > venue.now && <span className="max-w-[40ch] text-[13px] leading-snug text-fg sm:text-right">{skippedLine(l.skipped, l.market.expiry, venue.now, (x) => usd(x, true), clock)}</span>}
                   {/* auto-renew is set per protection, as on chain */}
                   <label className="mt-1 flex items-center gap-3">
@@ -228,6 +229,7 @@ export function PortfolioView() {
 
 function OtherLeg({ l, now }: { l: Leg; now: number }) {
   const n = Math.abs(l.qty);
+  const st = settleState(l, now, (x) => fmtPrice(l.market.asset, x), (x) => usd(x));
   return (
     <li className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-6 border-b border-rule py-3.5">
       <span className="text-[15px] text-fg">
@@ -236,8 +238,9 @@ function OtherLeg({ l, now }: { l: Leg; now: number }) {
           {" "}
           · {n} contracts · paid {usd(l.cost, true)} · pays {usd(n)} if right
         </span>
+        {st.state !== "open" && <span className="mt-1 block text-[13px] text-fg">{st.text}</span>}
       </span>
-      <span className="tabular font-mono text-[12px] text-fg-2">{now ? left((l.market.expiry - now) * 1000) : ""}</span>
+      <span className="tabular font-mono text-[12px] text-fg-2">{st.state === "open" ? (now ? left((l.market.expiry - now) * 1000) : "") : st.state === "settling" ? "Settling…" : "Settled"}</span>
     </li>
   );
 }

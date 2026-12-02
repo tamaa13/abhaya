@@ -239,7 +239,11 @@ function account(): AccountState {
   let a: AccountState = EMPTY_ACCOUNT;
   if (state.owner) {
     const u = state.user;
-    const legs = (u?.legs ?? []).map((l) => (state.skips[l.market.id] ? { ...l, skipped: state.skips[l.market.id] } : l));
+    const legs = (u?.legs ?? []).map((l) => {
+      const st = state.markets.get(l.market.id)?.settle;
+      const sk = state.skips[l.market.id];
+      return st || sk ? { ...l, ...(sk ? { skipped: sk } : {}), ...(st ? { settled: { price: st.price, lag: st.publishTime - l.market.expiry, late: st.late } } : {}) } : l;
+    });
     a = { wallet: state.wallet, collateral: u?.collateral ?? 0, perps: u?.perps ?? {}, legs, events: state.events };
     // where each perp would be liquidated with none of its legs: what "protection saved it" is judged against
     if (u && Object.keys(u.perps).length) {

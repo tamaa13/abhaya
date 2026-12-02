@@ -31,6 +31,8 @@ export type Leg = {
   openedAt: number;
   /** auto-renew for this leg: the most one renewal may cost in total (what the new one costs less what the old one sells for). 0 or absent = off. */
   roll?: number;
+  /** its market has settled and the payout has not been claimed yet: the price it settled on, how many seconds after the expiry that price was published, and whether the program flagged it late (over 120 s) */
+  settled?: { price: number; lag: number; late: boolean };
   /** the keeper tried to renew this leg and did not: why, what it would have cost, the cap, and when (ms). It tries again until five minutes before the leg ends. */
   skipped?: { reason: 1 | 2 | 3; est: number; cap: number; at: number };
 };

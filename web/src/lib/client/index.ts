@@ -57,4 +57,4 @@ export function useChainStale(): boolean {
 }
 
 export * from "./types";
-export { summarize, protectionOf, protectiveSide, type Summary, skippedLine } from "./view";
+export { summarize, protectionOf, protectiveSide, type Summary, skippedLine, settleState } from "./view";

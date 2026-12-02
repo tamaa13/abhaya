@@ -81,6 +81,8 @@ export type ChainMarket = {
   asks: ChainOrder[];
   /** perp: cumulative funding per lot (1e-12 USDC) */
   cumFunding: number;
+  /** a settled outcome market: the oracle price it settled on, when that price was published, and the program's late flag (published more than 120 s after the expiry) */
+  settle?: { price: number; publishTime: number; late: boolean };
   /** perp, program v0.3: cumulative socialized loss per lot on each side (1e-12 USDC) */
   cumLossLong: number;
   cumLossShort: number;
@@ -109,6 +111,7 @@ export function chainMarket(address: PublicKey, m: MarketData): ChainMarket {
   if (side !== SIDE.perp) {
     const series = (SERIES[num(m.series)] ?? "protect-daily") as ExpirySeries;
     out.outcome = { id: address.toBase58(), asset, side: side === SIDE.above ? "above" : "below", strike: num(m.strikeE6) / USDC, expiry: num(m.expiryTs), series };
+    if (status === "settled") out.settle = { price: num(m.settlePriceE6) / USDC, publishTime: num(m.settlePublishTime), late: num(m.settledLate) !== 0 };
   }
   return out;
 }
