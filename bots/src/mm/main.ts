@@ -31,6 +31,8 @@ const scope = (process.env.MM_SCOPE ?? 'all').trim();
 const inScope = (m: Market) => scope === 'all' || (scope === 'perps' ? m.kind === 'perp' : scope.split(',').map((x) => x.trim()).includes(m.id));
 log.info('mm up', { cluster, engine: engine.cluster, tickMs: TICK_MS, scope });
 
+// A long-running bot must survive transient RPC errors (e.g. a 429 inside web3.js confirmation).
+process.on('unhandledRejection', (e) => log.error('unhandled rejection (continuing)', { err: errMsg(e) }));
 let stop = false;
 process.on('SIGINT', () => (stop = true));
 process.on('SIGTERM', () => (stop = true));

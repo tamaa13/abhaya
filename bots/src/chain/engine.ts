@@ -137,6 +137,8 @@ export interface Engine {
   crankFunding(perpMarketId: string): Promise<string>;
 
   getBook(marketId: string): Promise<BookSnapshot>;
+  /** Optional: batch-read everything a tick will touch for these markets (rate-limited RPCs). */
+  prefetch?(marketIds: string[]): Promise<void>;
   /** Cancel all of this bot's orders on the market and place `orders`, atomically. */
   replaceQuotes(marketId: string, orders: QuoteOrder[]): Promise<string>;
   cancelAll(marketId: string): Promise<string>;

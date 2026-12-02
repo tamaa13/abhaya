@@ -32,6 +32,8 @@ const prices = process.env.PRICE_SOURCE === 'hermes' ? hermesSource() : sponsore
 const settlement = sponsoredSettlement(conn, undefined, oracleOf);
 log.info('keeper up', { cluster, engine: engine.cluster, demo, tickMs: TICK_MS, series: series.filter((s) => s.enabled).map((s) => s.series) });
 
+// A long-running bot must survive transient RPC errors (e.g. a 429 inside web3.js confirmation).
+process.on('unhandledRejection', (e) => log.error('unhandled rejection (continuing)', { err: errMsg(e) }));
 let stop = false;
 process.on('SIGINT', () => (stop = true));
 process.on('SIGTERM', () => (stop = true));

@@ -12,7 +12,7 @@
  */
 import { AnchorProvider, BN, Program, Wallet, utils } from '@anchor-lang/core';
 import { ComputeBudgetProgram, Connection, Keypair, PublicKey, Transaction, TransactionInstruction, sendAndConfirmTransaction } from '@solana/web3.js';
-import type { AccountMeta, GetProgramAccountsFilter } from '@solana/web3.js';
+import type { AccountInfo, AccountMeta, GetProgramAccountsFilter } from '@solana/web3.js';
 import type { Asset } from '@abhaya/shared';
 import idlJson from './idl/abhaya.json' with { type: 'json' };
 import type { Abhaya } from './idl/abhaya.ts';
@@ -146,9 +146,33 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
     };
   }
 
+  // ---------------- account reads: short TTL cache + batched prefetch (public RPCs rate-limit) ----------------
+  const ACCT_TTL_MS = 3_000;
+  const acctCache = new Map<string, { at: number; info: AccountInfo<Buffer> | null }>();
+  async function getAccount(pk: PublicKey, maxAgeMs = ACCT_TTL_MS): Promise<AccountInfo<Buffer> | null> {
+    const k = pk.toBase58();
+    const c = acctCache.get(k);
+    if (c && Date.now() - c.at < maxAgeMs) return c.info;
+    const info = await conn.getAccountInfo(pk, 'confirmed');
+    acctCache.set(k, { at: Date.now(), info });
+    return info;
+  }
+  async function prefetchAccounts(pks: PublicKey[]): Promise<void> {
+    const now = Date.now();
+    const miss = [...new Map(pks.map((p) => [p.toBase58(), p])).values()].filter((p) => {
+      const c = acctCache.get(p.toBase58());
+      return !c || now - c.at >= ACCT_TTL_MS;
+    });
+    for (const c of chunks(miss, 100)) {
+      const infos = await conn.getMultipleAccountsInfo(c, 'confirmed');
+      c.forEach((p, i) => acctCache.set(p.toBase58(), { at: Date.now(), info: infos[i] ?? null }));
+    }
+  }
+  const invalidate = (...pks: PublicKey[]) => pks.forEach((p) => acctCache.delete(p.toBase58()));
+
   async function loadMarket(id: string): Promise<MarketEntry> {
     const pk = new PublicKey(id);
-    const info = await conn.getAccountInfo(pk, 'confirmed');
+    const info = await getAccount(pk);
     if (!info) throw new Error(`market ${id} not found`);
     const raw = decodeAccount<Rec>('Market', info.data);
     const e = { pk, raw, bot: toBot(pk, raw) };
@@ -174,7 +198,7 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
 
   // ---------------- user accounts ----------------
   async function fetchUser(pk: PublicKey): Promise<UserAccountRaw | null> {
-    const info = await conn.getAccountInfo(pk, 'confirmed');
+    const info = await getAccount(pk);
     return info ? decodeUserAccount(info.data) : null;
   }
   const userFilters = (extra: GetProgramAccountsFilter[] = []): GetProgramAccountsFilter[] => [
@@ -255,13 +279,14 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
   const lastTopUpCheck = new Map<string, number>();
   async function ensureSub(owner: Keypair, subId: number, usdc: number): Promise<PublicKey> {
     const user = userPda(owner.publicKey, subId);
-    const info = await conn.getAccountInfo(user, 'confirmed');
+    const info = await getAccount(user, 60_000);
     if (!info) {
       const init = await program.methods.initUser(subId).accountsPartial({ owner: owner.publicKey, payer: owner.publicKey, user }).instruction();
       const first = Math.min(usdc, FUND_CHUNK);
       const sig = await send([init, ...(await fundIxs(owner, user, first))], [owner]);
       o.log?.info('sub-account created and funded', { owner: owner.publicKey.toBase58(), subId, usdc: first, sig });
       lastTopUpCheck.set(user.toBase58(), 0);
+      invalidate(user);
       if (first < usdc) await topUp(owner, user, usdc, true);
       return user;
     }
@@ -284,6 +309,7 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
     while (need > 0) {
       const amt = Math.min(need, FUND_CHUNK);
       const sig = await send(await fundIxs(owner, user, amt), [owner]);
+      invalidate(user);
       o.log?.info('sub-account topped up', { sub: key, usdc: amt, before: have, target, sig });
       need -= amt;
     }
@@ -472,14 +498,32 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
       if (args.length) {
         ixs.push(await program.methods.placeOrders(args.slice(0, 8)).accountsPartial({ owner: mm.publicKey, config, user, market: m.pk }).remainingAccounts(remaining).instruction());
       }
-      return send(ixs, [mm]);
+      const sig = await send(ixs, [mm]);
+      invalidate(m.pk, user);
+      return sig;
     },
 
     async cancelAll(id) {
       const mm = need(o.mm, 'mm');
       const m = await cachedMarket(id);
       const { user } = await mmSubFor(m.bot);
-      return send([await program.methods.cancelAll().accountsPartial({ owner: mm.publicKey, user, market: m.pk }).instruction()], [mm], 200_000);
+      const sig = await send([await program.methods.cancelAll().accountsPartial({ owner: mm.publicKey, user, market: m.pk }).instruction()], [mm], 200_000);
+      invalidate(m.pk, user);
+      return sig;
+    },
+
+    async prefetch(marketIds) {
+      // One getMultipleAccounts round for every market + MM sub-account the next tick will read.
+      const pks: PublicKey[] = marketIds.map((id) => new PublicKey(id));
+      if (o.mm) {
+        if (!mmSubs.loaded) await loadMmSubs();
+        for (const id of marketIds) {
+          const m = markets.get(id)?.bot;
+          const sub = m?.kind === 'perp' ? 1 + assetId(m.asset) : mmSubs.byMarket.get(id);
+          if (sub !== undefined) pks.push(userPda(o.mm.publicKey, sub));
+        }
+      }
+      await prefetchAccounts(pks);
     },
 
     async ownAccount(marketId) {

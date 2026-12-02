@@ -93,6 +93,11 @@ export async function mmTick(d: MmDeps, s: MmState, wallNow: number, markets: re
     r.requoted++;
   };
 
+  try {
+    await d.engine.prefetch?.(markets.map((m) => m.id));
+  } catch (e) {
+    r.errors.push(`prefetch: ${errMsg(e)}`);
+  }
   for (const m of markets) {
     if (!d.assets.includes(m.asset)) continue;
     const q = quotes.get(m.asset) ?? null;

@@ -43,6 +43,8 @@ async function pass(): Promise<void> {
   }
 }
 
+// A long-running bot must survive transient RPC errors (e.g. a 429 inside web3.js confirmation).
+process.on('unhandledRejection', (e) => log.error('unhandled rejection (continuing)', { err: errMsg(e) }));
 let stop = false;
 process.on('SIGINT', () => (stop = true));
 process.on('SIGTERM', () => (stop = true));
