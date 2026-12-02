@@ -407,7 +407,15 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
       const m = await cachedMarket(mk.toBase58()).catch(() => null);
       // cum_funding is in 1e-12 USDC per lot; owed = (cum − snapshot) × lots (sign per program).
       const cum = m ? (m.raw.cum_funding as bigint) : p.fundingSnapshot;
-      const fundingOwed = Number((cum - p.fundingSnapshot) * p.baseLots) / 1e12;
+      // Unsettled socialized loss (program v0.3, engine/risk.rs loss_owed_e12): only the
+      // position's own side index counts; the program rounds it up to 1e-6 against the account.
+      const lossE12 = !m
+        ? 0n
+        : p.baseLots > 0n
+          ? p.baseLots * (BigInt(m.raw.cum_loss_long as bigint) - p.lossSnapLong)
+          : -p.baseLots * (BigInt(m.raw.cum_loss_short as bigint) - p.lossSnapShort);
+      const lossOwed = lossE12 > 0n ? Number((lossE12 + 999_999n) / 1_000_000n) / 1e6 : 0;
+      const fundingOwed = Number((cum - p.fundingSnapshot) * p.baseLots) / 1e12 + lossOwed;
       perps.push({ marketId: mk.toBase58(), asset, size: lotsToSize(p.baseLots, PERP_UNITS[asset]), entry: perpEntry(p, PERP_UNITS[asset]), fundingOwed });
     }
     perps.sort((a, b) => Math.abs(b.size * b.entry) - Math.abs(a.size * a.entry));
@@ -757,22 +765,40 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
     async liquidate(address) {
       const keeper = need(o.keeper, 'keeper');
       const target = new PublicKey(address);
-      const tu = await fetchUser(target);
-      if (!tu) throw new Error(`target ${address} missing`);
-      const p = [...tu.perps].filter((x) => x.baseLots !== 0n).sort((a, b) => Number((b.baseLots < 0n ? -b.baseLots : b.baseLots) - (a.baseLots < 0n ? -a.baseLots : a.baseLots)))[0];
-      if (!p) throw new Error(`target ${address} has no perp`);
-      const asset = assetFromId(p.assetId);
       const liquidator = await ensureSub(keeper, 1, o.liquidatorUsdc ?? 20_000);
-      const lu = await fetchUser(liquidator);
-      const remaining = new Map<string, AccountMeta>();
-      for (const meta of [...(await marginAccounts(tu)), ...(await marginAccounts(lu, [p.assetId]))]) remaining.set(meta.pubkey.toBase58(), meta);
-      const maxLots = p.baseLots < 0n ? -p.baseLots : p.baseLots;
-      const ix = await program.methods
-        .liquidate(bn(maxLots))
-        .accountsPartial({ liquidatorOwner: keeper.publicKey, config, liquidator, target, perpMarket: perpMarketPda(asset), vault: vaultPda(), insurance: insurancePda(), tokenProgram: TOKEN_PROGRAM })
-        .remainingAccounts([...remaining.values()])
-        .instruction();
-      return send([ix], [keeper], 1_000_000);
+      // Program v0.3 (H1): insurance and socialized loss only cover a deficit once the target
+      // holds no perp on ANY asset. So liquidate every perp, largest first, while the program
+      // still allows it (it answers NotLiquidatable once the account is healthy again).
+      const sigs: string[] = [];
+      for (let round = 0; round < 4; round++) {
+        invalidate(target);
+        const tu = await fetchUser(target);
+        if (!tu) throw new Error(`target ${address} missing`);
+        const abs = (x: bigint) => (x < 0n ? -x : x);
+        const p = [...tu.perps].filter((x) => x.baseLots !== 0n).sort((a, b) => Number(abs(b.baseLots) - abs(a.baseLots)))[0];
+        if (!p) break;
+        const asset = assetFromId(p.assetId);
+        invalidate(liquidator);
+        const lu = await fetchUser(liquidator);
+        const remaining = new Map<string, AccountMeta>();
+        for (const meta of [...(await marginAccounts(tu)), ...(await marginAccounts(lu, [p.assetId]))]) remaining.set(meta.pubkey.toBase58(), meta);
+        const ix = await program.methods
+          .liquidate(bn(abs(p.baseLots)))
+          .accountsPartial({ liquidatorOwner: keeper.publicKey, config, liquidator, target, perpMarket: perpMarketPda(asset), vault: vaultPda(), insurance: insurancePda(), tokenProgram: TOKEN_PROGRAM })
+          .remainingAccounts([...remaining.values()])
+          .instruction();
+        try {
+          sigs.push(await send([ix], [keeper], 1_000_000));
+        } catch (e) {
+          const msg = e instanceof Error ? e.message : String(e);
+          if (sigs.length && /0x1783|6019|NotLiquidatable/.test(msg)) break; // healthy again
+          throw e;
+        }
+        invalidate(target, liquidator);
+      }
+      if (!sigs.length) throw new Error(`target ${address} has no perp`);
+      if (sigs.length > 1) o.log?.info('liquidation: several perps closed', { target: address, sigs });
+      return sigs[0]!;
     },
 
     async unwindLiquidatorInventory() {
