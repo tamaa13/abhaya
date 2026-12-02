@@ -51,7 +51,7 @@ Every service refuses to run unless the RPC's genesis hash is devnet or a local 
 
 ## Running the devnet services (local supervisor)
 
-The keeper, MM, vol updater and the twins health logger run on this Mac for now (Tama, 2 Dec 2026); a VPS comes later. They run in a dedicated tmux session, `abhaya-svc`, one window per service. Each window runs a restart loop, so the services keep going when the terminal or agent session that started them ends.
+The keeper, MM, vol updater, the twins health logger and a watchdog run on this Mac for now (Tama, 2 Dec 2026); a VPS comes later. They run in a dedicated tmux session, `abhaya-svc`, one window per service. Each window runs a restart loop, so the services keep going when the terminal or agent session that started them ends.
 
 ```sh
 bots/scripts/svc.sh start        # start every service that is not running
@@ -70,6 +70,27 @@ bots/scripts/svc.sh attach       # watch the windows (detach: Ctrl-b d)
 - **Config:** `scripts/svc.env` holds the committed defaults (RPC URL, send rates, tick intervals, health tags). Override in `~/.config/abhaya/bots/svc.env` (or `$ABHAYA_SVC_ENV`). The Helius send URL stays in `~/.config/abhaya/helius-devnet-rpc-url`.
 - **VPS-ready:** bash, tmux and node only, with paths relative to the repo or `$HOME` and configuration from env; nothing macOS-specific.
 - **Auto-roll skip rate:** `node scripts/roll-report.ts bots/logs/keeper.log --from <ISO>` (see Auto-roll below).
+- **Watchdog** (5th window, `src/watchdog/`): every 30 s it reads the state files. On a new incident it appends `HH:MM ALERT <svc> <what> <since>` to the PM inbox (relayed to Tama's WhatsApp) and shows a macOS notification; when the incident clears, it writes `RECOVERED`. Each incident is announced once, also across watchdog restarts. Rules are in the Failure modes table.
+- **A second machine (VPS, later):** run the same `svc.sh start` there with `KEEPER_ROLE=standby` and `MM_ROLE=standby` in `~/.config/abhaya/bots/svc.env`. The standby keeper acts 15–30 s after the primary would; the standby MM quotes only while the primary is silent. See Failure modes.
+
+## Failure modes
+
+What happens when a piece fails, what covers it today, and what is still exposed (PM, 2 Dec 2026). "Today" means one Mac; the standby rows need a second machine (the VPS, later).
+
+| What breaks | What covers it | Residual risk |
+|---|---|---|
+| A service crashes | `scripts/svc-run.sh` restarts it (5 s backoff, doubling to 5 min). The watchdog sends `ALERT <svc> down` after 5 min. | A crash loop is only alerted, not fixed. |
+| A service hangs (alive but idle) | Watchdog: `keeper stale` (no tick for 5 min), `mm stale` (no quote tx for 5 min), `health stale`. | No automatic kill; restart by hand (`svc.sh restart <svc>`). |
+| The Mac sleeps, loses network or shuts down | Nothing on this machine. After a reboot, `svc.sh start`. With a second machine, the standby keeper and MM below cover it. The MM's quotes expire on their own (180 s perps, 600 s outcome books; program v0.5). | Until then: no settlements (they settle on return, with the program's `late` flag, at the price the sponsored account holds then), no liquidations (losses can grow into bad debt, resolved by `resolve_bankruptcy`), no rolls (protection lapses), no alerts (the watchdog runs on the same Mac). |
+| Keeper down, standby keeper on another machine | `--role standby`: the same actions 15–30 s later, so a live primary wins. Every action is idempotent on-chain, and duplicates fail in preflight (`src/lib/txErrors.ts`: logged as "already done", 60 s backoff). Live test: a standby beside the primary for 5.5 min, every duplicate failed in preflight. | A same-slot race can still land two transactions; the second fails on-chain for one fee (5,000 lamports). |
+| MM down, standby MM on another machine | `MM_ROLE=standby` quotes from its own sub-accounts once the primary's perp heartbeat (order ids re-placed at least every 60 s) has been silent for 120 s, and steps down when the primary is back. Localnet kill -9 test: took over at +120 s, stepped down 3 s after the primary restarted. | Up to ~3 min without fresh quotes. Since program v0.5 (2 Dec, 17:29Z) every quote carries `expires_at`, so a dead MM's quotes stop filling on their own: perps after 180 s, outcome books after 600 s. The keeper prunes them every 5 min (`prune_expired`). The standby quotes perps only by default (its own outcome sub-accounts cost rent). |
+| Public RPC rate limits (429) | Cached program scans (one per kind every 2 min, `getMultipleAccounts` in between); idempotent sends that keep polling through 429s; a failed market list ends the tick. | Settlement lag grows: BTC landed 51.6 s after its first update ≥ T on 2 Dec because of 429s. If it passes the next feed update, the settlement uses a later tick (still not `late` within 120 s). |
+| Helius (send RPC) down or rate-limited | Sends fall back to the public RPC. | The public RPC's send limits are tighter. |
+| Sponsored Pyth feed stops | The MM pulls quotes once the price is older than 90 s (SOL) / 120 s (BTC). The keeper logs an error after 30 min; then the admin may pause markets (program side). Settlement waits for the first update ≥ T. | No admin price is ever used, so a long outage delays settlement. |
+| σ not refreshed (vol down, or both candle sources down) | Watchdog `vol stale` when the on-chain σ is older than 5 h. Coinbase falls back to Binance (logged). | At 6 h the program refuses risk-adding orders (`SigmaStale`): no new protection until σ is posted. |
+| Keeper SOL runs out | Watchdog `keeper low-sol` below 0.3 SOL. The rent float (~1.5 SOL peak) comes back as markets close. | Below the fee and rent level, listings and settlements fail. |
+| An auto-roll can't fill or costs more than the cap | The MM rests a roll-close quote at 94% of model; retried every tick until T − 5 min; `RollSkipped` shown in the web; `roll lapsed` logged; skip rate reported. | If the cap is below the new leg's cost, the protection lapses and the old leg settles normally. |
+| Program upgrade changes an interface | Both IDLs are vendored and selected by `ABHAYA_IFACE`. Tested on localnet against the exact build first; flipped and restarted at the upgrade (v0.4: keeper back 29 s after). | Brief gap during the restart. |
 
 ## RPC and credit budget (devnet)
 
@@ -185,6 +206,7 @@ node scripts/localnet/crash.ts SOL                     # admin repoints SOL to t
   - BTC: 0.03 / 0.04 / 0.05 / 0.06 BTC (0.18 BTC ≈ $10.7k), 4 bps apart.
 - The half-spread is the larger of 5 bps (SOL) / 3 bps (BTC) and 1.5× the Pyth confidence (~11 bps for BTC on devnet).
 - Quotes skew against inventory. The side that grows inventory shrinks and switches off at the limit (1,500 SOL / 2 BTC).
+- **Quote expiry (program v0.5):** every quote set is placed with `place_orders_with_expiry`: perps expire after 180 s (re-placed every 60 s anyway, the failover heartbeat), outcome books after 600 s (re-placed 60 s before). If the MM dies, its quotes stop filling on their own; the keeper's `prune_expired` (every 5 min) then cancels them and frees their reservations. Outcome books don't use 120 s: refreshing ~70 books every 2 minutes would need ~0.6 tx/s, above the MM's send budget. `MM_QUOTE_TTL_PERP_SEC`, `MM_QUOTE_TTL_OUTCOME_SEC`.
 - **Price band (program v0.3, C1):** every perp order must sit within 2× the IM buffer of the oracle (SOL 5%, BTC 2.5%); resting orders the oracle has moved away from are cancelled at match time. The worst level, including the full inventory skew and the confidence widening, is ~0.5% from the oracle for SOL and ~0.35% for BTC, and perps are requoted at least every 10 s, so the band leaves wide room. The keeper's liquidator unwind trades at most 2% through the oracle; the scripts at 0.3% past the best price.
 - Resting quotes now add band × resting notional to initial margin: ~$1.1k (SOL, 300 SOL resting) and ~$0.5k (BTC), against the 100k perp sub-accounts.
 - Sub-accounts are topped up in place with devnet test USDC (targets: perp 100k, outcome 2.5k). This adds no new accounts and no extra rent.

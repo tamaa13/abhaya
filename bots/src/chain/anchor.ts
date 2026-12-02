@@ -15,7 +15,7 @@ import { ComputeBudgetProgram, Connection, Keypair, PublicKey, Transaction, Tran
 import type { AccountInfo, AccountMeta, GetProgramAccountsFilter } from '@solana/web3.js';
 import type { Asset } from '@abhaya/shared';
 import { rollCloseTicks } from '../lib/rollPrice.ts';
-import idlJson from './idl/abhaya.json' with { type: 'json' };
+import { ifaceAtLeast, idlJson } from './idl/select.ts';
 import type { Abhaya } from './idl/abhaya.ts';
 import type { AccountSnapshot, BookSnapshot, Engine, Market, NewOutcomeMarket, PerpHolding, QuoteOrder, SettlementPrice, RollResult } from './engine.ts';
 import {
@@ -70,6 +70,8 @@ export interface AnchorEngineOpts {
   keeper?: Keypair;
   mm?: Keypair;
   log?: Logger;
+  /** MM failover: a standby uses its own sub-accounts (perp 11/12, outcomes from 5000). */
+  mmRole?: 'primary' | 'standby';
   /** Called with each signature that was sent successfully (confirmed sends, and fire-and-forget quote sends). */
   onTx?: (sig: string) => void;
   /** USDC to fund each new MM sub-account (devnet faucet ≤ 10_000 per call). */
@@ -288,9 +290,21 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
     user: PublicKey;
     priceTicks: bigint;
     qtyLots: bigint;
+    orderId: bigint;
+    /** v0.5: unix seconds after which the order can no longer fill (0 = good till cancelled). */
+    expiresAt: number;
   }
+  /** v0.5: an order the program no longer fills (its expiry has passed on the cluster clock). */
+  const expired = (x: BookOrder, now = Date.now() / 1000) => x.expiresAt !== 0 && x.expiresAt <= now;
   function bookOf(raw: Rec): { bids: BookOrder[]; asks: BookOrder[] } {
-    const take = (arr: Rec[], n: number) => arr.slice(0, n).map((x) => ({ user: x.user as PublicKey, priceTicks: x.price_ticks as bigint, qtyLots: x.qty_lots as bigint }));
+    const take = (arr: Rec[], n: number) =>
+      arr.slice(0, n).map((x) => ({
+        user: x.user as PublicKey,
+        priceTicks: x.price_ticks as bigint,
+        qtyLots: x.qty_lots as bigint,
+        orderId: BigInt((x.order_id as bigint | number | undefined) ?? 0n),
+        expiresAt: Number((x.expires_at as number | undefined) ?? 0),
+      }));
     return { bids: take(raw.bids as Rec[], raw.bid_count as number), asks: take(raw.asks as Rec[], raw.ask_count as number) };
   }
 
@@ -514,8 +528,12 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
     }
   }
 
-  // MM sub-account allocation
-  const mmSubs = { loaded: false, byMarket: new Map<string, number>(), free: [] as number[], next: 100 };
+  // MM sub-account allocation. A standby MM (PM, failover) never touches the primary's accounts:
+  // perp subs 11/12 instead of 1/2, outcome subs from 5000 instead of 100..4999.
+  const standbyMm = o.mmRole === 'standby';
+  const PERP_SUB = (asset: Asset) => 1 + assetId(asset) + (standbyMm ? 10 : 0);
+  const OUTCOME_SUBS = standbyMm ? { from: 5000, to: 65535 } : { from: 100, to: 5000 };
+  const mmSubs = { loaded: false, byMarket: new Map<string, number>(), free: [] as number[], next: OUTCOME_SUBS.from };
   async function loadMmSubs(): Promise<void> {
     const mm = need(o.mm, 'mm');
     const mine = mm.publicKey.toBuffer();
@@ -524,7 +542,7 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
     mmSubs.free = [];
     for (const a of accs) {
       const u = decodeUserAccount(a.data);
-      if (u.subId < 100) continue;
+      if (u.subId < OUTCOME_SUBS.from || u.subId >= OUTCOME_SUBS.to) continue;
       mmSubs.next = Math.max(mmSubs.next, u.subId + 1);
       if (u.legs.length === 0) mmSubs.free.push(u.subId);
       for (const l of u.legs) mmSubs.byMarket.set(l.market.toBase58(), u.subId);
@@ -534,7 +552,7 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
   async function mmSubFor(m: Market): Promise<{ subId: number; user: PublicKey }> {
     const mm = need(o.mm, 'mm');
     if (m.kind === 'perp') {
-      const subId = 1 + assetId(m.asset);
+      const subId = PERP_SUB(m.asset);
       return { subId, user: await ensureSub(mm, subId, o.mmPerpUsdc ?? 100_000) };
     }
     if (!mmSubs.loaded) await loadMmSubs();
@@ -544,6 +562,38 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
       mmSubs.byMarket.set(m.id, subId);
     }
     return { subId, user: await ensureSub(mm, subId, o.mmOutcomeUsdc ?? 2_500) };
+  }
+
+  /** Both perp markets as writable metas (v0.4 liquidate cancels the target's orders on both). */
+  function withWritablePerps(metas: Map<string, AccountMeta>): AccountMeta[] {
+    const out = new Map(metas);
+    for (const a of ['SOL', 'BTC'] as const) {
+      const pk = perpMarketPda(a);
+      out.set(pk.toBase58(), { pubkey: pk, isSigner: false, isWritable: true });
+    }
+    return [...out.values()];
+  }
+
+  /**
+   * v0.4: after the last liquidation, an account whose cash is short (collateral < locked) and
+   * that holds no perp position or resting perp order is resolved: insurance, then socialized
+   * loss, then bad debt (BankruptcyResolved). Permissionless; the keeper pays the fee.
+   */
+  async function resolveBankruptcyIfShort(target: PublicKey): Promise<string | null> {
+    invalidate(target);
+    const u = await fetchUser(target);
+    if (!u) return null;
+    const flat = u.perps.every((p) => p.baseLots === 0n && p.openBidLots === 0n && p.openAskLots === 0n);
+    if (!flat || u.collateralE6 >= u.lockedE6) return null;
+    const keeper = need(o.keeper, 'keeper');
+    const methods = program.methods as unknown as Record<string, () => { accountsPartial(a: Record<string, PublicKey>): { instruction(): Promise<TransactionInstruction> } }>;
+    const ix = await methods.resolveBankruptcy!()
+      .accountsPartial({ config, target, solPerpMarket: perpMarketPda('SOL'), btcPerpMarket: perpMarketPda('BTC'), vault: vaultPda(), insurance: insurancePda(), tokenProgram: TOKEN_PROGRAM })
+      .instruction();
+    const sig = await send([ix], [keeper], 400_000);
+    invalidate(target);
+    o.log?.warn('bankruptcy resolved (deficit covered by insurance / socialized / bad debt)', { target: target.toBase58(), collateral: fromE6(u.collateralE6), locked: fromE6(u.lockedE6), sig });
+    return sig;
   }
 
   // ---------------- Engine ----------------
@@ -681,11 +731,13 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
         return [...lv.entries()].map(([t, size]) => ({ price: ticksToPrice(t, u), size }));
       };
       const b = bookOf(m.raw);
-      const snap: BookSnapshot = { marketId: id, bids: agg(b.bids), asks: agg(b.asks) };
+      // v0.5: expired orders don't count for the live book (the program skips them too).
+      const live = (os: BookOrder[]) => os.filter((x) => !expired(x));
+      const snap: BookSnapshot = { marketId: id, bids: agg(live(b.bids)), asks: agg(live(b.asks)) };
       return snap;
     },
 
-    async replaceQuotes(id, orders: QuoteOrder[]) {
+    async replaceQuotes(id, orders: QuoteOrder[], opts?: { expiresAt?: number }) {
       const mm = need(o.mm, 'mm');
       const m = await loadMarket(id);
       const { user } = await mmSubFor(m.bot);
@@ -693,7 +745,7 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
       // PostOnly that would cross is rejected (and would revert the whole tx): drop orders
       // that cross other makers' resting orders (ours are cancelled in the same tx).
       const b = bookOf(m.raw);
-      const others = (os: BookOrder[]) => os.filter((x) => !x.user.equals(user));
+      const others = (os: BookOrder[]) => os.filter((x) => !x.user.equals(user) && !expired(x));
       const bestOtherBid = others(b.bids)[0]?.priceTicks ?? null;
       const bestOtherAsk = others(b.asks)[0]?.priceTicks ?? null;
       const maxTicks = m.bot.kind === 'outcome' ? 99n : null;
@@ -710,7 +762,18 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
       const remaining = await marginAccounts(await fetchUser(user), [assetId(m.bot.asset)]);
       const ixs = [await program.methods.cancelAll().accountsPartial({ owner: mm.publicKey, user, market: m.pk }).instruction()];
       if (args.length) {
-        ixs.push(await program.methods.placeOrders(args.slice(0, 8)).accountsPartial({ owner: mm.publicKey, config, user, market: m.pk }).remainingAccounts(remaining).instruction());
+        if (ifaceAtLeast('0.5') && opts?.expiresAt) {
+          // v0.5 time in force: if the MM dies, these quotes stop filling on their own.
+          const methods = program.methods as unknown as Record<string, (...a: unknown[]) => { accountsPartial(a: Record<string, PublicKey>): { remainingAccounts(r: AccountMeta[]): { instruction(): Promise<TransactionInstruction> } } }>;
+          ixs.push(
+            await methods.placeOrdersWithExpiry!(args.slice(0, 8), bn(opts.expiresAt))
+              .accountsPartial({ owner: mm.publicKey, config, user, market: m.pk })
+              .remainingAccounts(remaining)
+              .instruction(),
+          );
+        } else {
+          ixs.push(await program.methods.placeOrders(args.slice(0, 8)).accountsPartial({ owner: mm.publicKey, config, user, market: m.pk }).remainingAccounts(remaining).instruction());
+        }
       }
       const sig = await sendFast(ixs, [mm]);
       invalidate(m.pk, user);
@@ -733,7 +796,7 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
         if (!mmSubs.loaded) await loadMmSubs();
         for (const id of marketIds) {
           const m = markets.get(id)?.bot;
-          const sub = m?.kind === 'perp' ? 1 + assetId(m.asset) : mmSubs.byMarket.get(id);
+          const sub = m?.kind === 'perp' ? PERP_SUB(m.asset) : mmSubs.byMarket.get(id);
           if (sub !== undefined) pks.push(userPda(o.mm.publicKey, sub));
         }
       }
@@ -777,11 +840,20 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
         const lu = await fetchUser(liquidator);
         const remaining = new Map<string, AccountMeta>();
         for (const meta of [...(await marginAccounts(tu)), ...(await marginAccounts(lu, [p.assetId]))]) remaining.set(meta.pubkey.toBase58(), meta);
-        const ix = await program.methods
-          .liquidate(bn(abs(p.baseLots)))
-          .accountsPartial({ liquidatorOwner: keeper.publicKey, config, liquidator, target, perpMarket: perpMarketPda(asset), vault: vaultPda(), insurance: insurancePda(), tokenProgram: TOKEN_PROGRAM })
-          .remainingAccounts([...remaining.values()])
-          .instruction();
+        const ix =
+          ifaceAtLeast('0.4')
+            ? // v0.4: no vault/insurance (deficits go through resolve_bankruptcy); the target's resting
+              // orders are cancelled on BOTH perps, so both perp markets are passed writable.
+              await program.methods
+                .liquidate(bn(abs(p.baseLots)))
+                .accountsPartial({ liquidatorOwner: keeper.publicKey, config, liquidator, target, perpMarket: perpMarketPda(asset) })
+                .remainingAccounts(withWritablePerps(remaining))
+                .instruction()
+            : await program.methods
+                .liquidate(bn(abs(p.baseLots)))
+                .accountsPartial({ liquidatorOwner: keeper.publicKey, config, liquidator, target, perpMarket: perpMarketPda(asset), vault: vaultPda(), insurance: insurancePda(), tokenProgram: TOKEN_PROGRAM })
+                .remainingAccounts([...remaining.values()])
+                .instruction();
         try {
           sigs.push(await send([ix], [keeper], 1_000_000));
         } catch (e) {
@@ -793,7 +865,60 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
       }
       if (!sigs.length) throw new Error(`target ${address} has no perp`);
       if (sigs.length > 1) o.log?.info('liquidation: several perps closed', { target: address, sigs });
+      if (ifaceAtLeast('0.4')) await resolveBankruptcyIfShort(target);
       return sigs[0]!;
+    },
+
+    async pruneExpired(ids?: string[]) {
+      // v0.5 prune_expired (permissionless): cancel expired orders so their reservations are freed
+      // and close_market works on books holding only dead orders. One instruction per market,
+      // the owners of its expired orders passed writable. Returns the markets pruned.
+      if (!ifaceAtLeast('0.5')) return [];
+      const payer = need(o.keeper ?? o.mm, 'keeper');
+      const pks = (ids ?? [...markets.values()].filter((e) => (e.bot.kind === 'perp' || (e.bot.bookOrders ?? 0) > 0)).map((e) => e.pk.toBase58())).map((x) => new PublicKey(x));
+      const now = Date.now() / 1000 - 5; // a few seconds of margin for the cluster clock
+      const ixs: Array<{ market: string; ix: TransactionInstruction }> = [];
+      for (const c of chunks(pks, 50)) {
+        const infos = await conn.getMultipleAccountsInfo(c, 'confirmed');
+        for (let i = 0; i < c.length; i++) {
+          const inf = infos[i];
+          if (!inf) continue;
+          const b = bookOf(decodeAccount<Rec>('Market', inf.data));
+          const owners = new Map<string, AccountMeta>();
+          for (const x of [...b.bids, ...b.asks]) if (expired(x, now)) owners.set(x.user.toBase58(), { pubkey: x.user, isSigner: false, isWritable: true });
+          if (!owners.size) continue;
+          const methods = program.methods as unknown as Record<string, () => { accountsPartial(a: Record<string, PublicKey>): { remainingAccounts(r: AccountMeta[]): { instruction(): Promise<TransactionInstruction> } } }>;
+          ixs.push({ market: c[i]!.toBase58(), ix: await methods.pruneExpired!().accountsPartial({ market: c[i]! }).remainingAccounts([...owners.values()]).instruction() });
+        }
+      }
+      const done: string[] = [];
+      for (const c of chunks(ixs, 4)) {
+        await send(c.map((x) => x.ix), [payer], 400_000);
+        for (const x of c) {
+          done.push(x.market);
+          invalidate(new PublicKey(x.market));
+        }
+      }
+      return done;
+    },
+
+    async primaryHeartbeat() {
+      // The PRIMARY MM's resting perp orders (subs 1/2 of the MM owner), read fresh. Their order
+      // ids change on every requote (the primary requotes perps at least every 60 s).
+      const mm = need(o.mm, 'mm');
+      const mine = new Set(['SOL', 'BTC'].map((a, i) => userPda(mm.publicKey, 1 + i).toBase58()));
+      const infos = await conn.getMultipleAccountsInfo([perpMarketPda('SOL'), perpMarketPda('BTC')], 'confirmed');
+      const ids: string[] = [];
+      for (const inf of infos) {
+        if (!inf) continue;
+        const b = bookOf(decodeAccount<Rec>('Market', inf.data));
+        for (const x of [...b.bids, ...b.asks]) if (mine.has(x.user.toBase58())) ids.push(x.orderId.toString());
+      }
+      return { orderIds: ids.sort() };
+    },
+
+    async resolveBankruptcy(address: string) {
+      return resolveBankruptcyIfShort(new PublicKey(address));
     },
 
     async unwindLiquidatorInventory() {

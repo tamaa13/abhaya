@@ -25,7 +25,7 @@ const alive = (pid?: number) => {
 
 const rows: string[][] = [['service', 'state', 'uptime', 'restarts', 'last tx', 'tx age', 'log age']];
 let keeperSol: { sol?: number; at?: number } = {};
-for (const svc of ['keeper', 'mm', 'vol', 'health']) {
+for (const svc of ['keeper', 'mm', 'vol', 'health', 'watchdog']) {
   const f = join(dir, `${svc}.state.json`);
   const st = existsSync(f) ? (JSON.parse(readFileSync(f, 'utf8')) as Record<string, number | string | undefined>) : {};
   const log = join(dir, `${svc}.log`);
@@ -33,7 +33,14 @@ for (const svc of ['keeper', 'mm', 'vol', 'health']) {
   const restarts = existsSync(join(dir, `${svc}.restarts`)) ? readFileSync(join(dir, `${svc}.restarts`), 'utf8').trim() : '—';
   const up = windows.has(svc) && alive(Number(st.pid));
   const state = up ? 'running' : windows.has(svc) ? 'restarting' : 'stopped';
-  const sig = typeof st.lastTxSig === 'string' ? `${st.lastTxSig.slice(0, 10)}…` : svc === 'health' && st.lastRowAt ? `row ${ago(Number(st.lastRowAt))} ago` : '—';
+  const sig =
+    typeof st.lastTxSig === 'string'
+      ? `${st.lastTxSig.slice(0, 10)}…`
+      : svc === 'health' && st.lastRowAt
+        ? `row ${ago(Number(st.lastRowAt))} ago`
+        : svc === 'watchdog' && st.lastCheckAt
+          ? `${st.openIncidents ?? 0} open alerts`
+          : '—';
   rows.push([svc, state, up ? ago(Number(st.startedAt)) : '—', restarts, sig, ago(Number(st.lastTxAt)), logAge]);
   if (svc === 'keeper') keeperSol = { sol: Number(st.keeperSol), at: Number(st.keeperSolAt) };
 }

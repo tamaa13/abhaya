@@ -1,0 +1,64 @@
+/**
+ * Watchdog rules (PM, 2 Dec 2026): pure, so they are unit-tested. Input: each service's state file
+ * (src/lib/svcState.ts) and whether its process is alive. Output: the conditions that are bad now.
+ *
+ *   <svc> down          process not running (or no state file) for > 5 min
+ *   keeper stale        no keeper tick for > 5 min
+ *   mm stale            no MM quote transaction for > 5 min
+ *   vol stale           on-chain σ older than 5 h (programs refuse risk-adding orders at 6 h)
+ *   health stale        no health row for > 5 min
+ *   keeper low-sol      keeper SOL below the alert threshold
+ */
+export interface SvcStatus {
+  alive: boolean;
+  state: Record<string, number | string | undefined>;
+}
+
+export interface Condition {
+  key: string; // "<svc> <what>", stable per incident
+  svc: string;
+  what: string;
+  /** Unix seconds the condition started (best estimate). */
+  since: number;
+  detail?: string;
+}
+
+export const STALE_SEC = 300;
+export const SIGMA_STALE_ALERT_SEC = 5 * 3600;
+
+export function evaluate(s: Record<string, SvcStatus>, now: number, opts: { downSince?: Record<string, number>; lowSol?: number } = {}): Condition[] {
+  const out: Condition[] = [];
+  const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
+  for (const [svc, st] of Object.entries(s)) {
+    if (!st.alive) {
+      const since = opts.downSince?.[svc] ?? now;
+      if (now - since > STALE_SEC) out.push({ key: `${svc} down`, svc, what: 'down', since });
+      continue;
+    }
+    const field: Record<string, [string, string]> = { keeper: ['lastTickAt', 'no tick'], mm: ['lastTxAt', 'no quote tx'], health: ['lastRowAt', 'no health row'] };
+    const f = field[svc];
+    if (f) {
+      const t = num(st.state[f[0]]) ?? num(st.state.startedAt);
+      if (t !== undefined && now - t > STALE_SEC) out.push({ key: `${svc} stale`, svc, what: 'stale', since: t, detail: f[1] });
+    }
+    if (svc === 'vol') {
+      const minAge = Math.min(...['SOL', 'BTC'].map((a) => num(st.state[`sigmaUpdatedTs_${a}`])).filter((x): x is number => x !== undefined).map((t) => t));
+      if (Number.isFinite(minAge) && now - minAge > SIGMA_STALE_ALERT_SEC) out.push({ key: 'vol stale', svc, what: 'stale', since: minAge, detail: 'σ older than 5 h on-chain' });
+    }
+    if (svc === 'keeper') {
+      const sol = num(st.state.keeperSol);
+      if (sol !== undefined && sol < (opts.lowSol ?? 0.3)) out.push({ key: 'keeper low-sol', svc, what: 'low-sol', since: num(st.state.keeperSolAt) ?? now, detail: `${sol.toFixed(3)} SOL` });
+    }
+  }
+  return out;
+}
+
+/** Incident bookkeeping: which conditions to announce now (ALERT once, RECOVERED once). */
+export function transitions(open: Map<string, Condition>, current: Condition[]): { alerts: Condition[]; recovered: Condition[] } {
+  const now = new Map(current.map((c) => [c.key, c]));
+  const alerts = current.filter((c) => !open.has(c.key));
+  const recovered = [...open.values()].filter((c) => !now.has(c.key));
+  for (const c of alerts) open.set(c.key, c);
+  for (const c of recovered) open.delete(c.key);
+  return { alerts, recovered };
+}

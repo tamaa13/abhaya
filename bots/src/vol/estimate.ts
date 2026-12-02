@@ -17,6 +17,8 @@ export interface SigmaEstimate {
   from: number;
   to: number;
   urls: string[];
+  /** Sources tried first that failed (e.g. Coinbase down → Binance), with their errors. */
+  fellBackFrom?: string[];
 }
 
 export const SIGMA_BOUNDS = { min: 0.2, max: 3.0 } as const;
@@ -60,7 +62,7 @@ export async function estimateSigma(asset: Asset, nowSec = Math.floor(Date.now()
       // Require ≥ 90% of the hourly bars so a partial outage can't produce a noisy σ.
       if (r.closes.length < 0.9 * days * 24) throw new Error(`${r.source}: only ${r.closes.length} bars`);
       const raw = realizedVol(r.closes, 3600);
-      return { asset, sigma: clampSigma(raw), raw, source: r.source, bars: r.closes.length, from, to, urls: r.urls };
+      return { asset, sigma: clampSigma(raw), raw, source: r.source, bars: r.closes.length, from, to, urls: r.urls, ...(errors.length ? { fellBackFrom: [...errors] } : {}) };
     } catch (e) {
       errors.push(e instanceof Error ? e.message : String(e));
     }

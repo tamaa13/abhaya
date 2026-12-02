@@ -8,7 +8,9 @@
  *      MM_SCOPE=all (default) | perps | <comma-separated market ids>  (limit which books are quoted),
  *      MM_MIN_REQUOTE_PERP_SEC (3), MM_MIN_REQUOTE_OUTCOME_SEC (10)
  */
-import { svcStarted } from '../lib/svcState.ts';
+import { svcStarted, svcState } from '../lib/svcState.ts';
+import { HEARTBEAT_SEC, newStandbyState, standbyStep } from './standby.ts';
+import { ifaceAtLeast } from '../chain/idl/select.ts';
 import type { Asset } from '@abhaya/shared';
 import type { Market } from '../chain/engine.ts';
 import { makeEngine } from '../chain/index.ts';
@@ -26,15 +28,19 @@ const MARKETS_REFRESH_MS = 30_000;
 /** Minimum seconds between requotes of one book (perps / outcomes). Raise on rate-limited RPCs. */
 const MIN_REQUOTE = { perp: Number(process.env.MM_MIN_REQUOTE_PERP_SEC ?? 3), outcome: Number(process.env.MM_MIN_REQUOTE_OUTCOME_SEC ?? 10) };
 
+const argRole = process.argv.includes('--role') ? process.argv[process.argv.indexOf('--role') + 1] : undefined;
+const ROLE = (argRole ?? process.env.MM_ROLE ?? 'primary') === 'standby' ? 'standby' : 'primary';
+if (ROLE === 'standby') process.env.MM_ROLE = 'standby'; // makeEngine reads it (own sub-accounts)
 const { conn, cluster, sendConn } = await connectGuarded();
 const engine = await makeEngine('mm', conn, cluster, log, sendConn);
 // Read the price account the program itself reads (Config.assets[a].oracle).
 const oracleOf = async (a: Asset) => new PublicKey(await engine.oracleAccount(a));
 const prices = process.env.PRICE_SOURCE === 'hermes' ? hermesSource() : sponsoredSource(conn, 2000, oracleOf);
 const state = newMmState();
-const scope = (process.env.MM_SCOPE ?? 'all').trim();
+// A standby defaults to perps only: its own outcome sub-accounts would cost ~0.008 SOL rent each.
+const scope = (process.env.MM_SCOPE ?? (ROLE === 'standby' ? 'perps' : 'all')).trim();
 const inScope = (m: Market) => scope === 'all' || (scope === 'perps' ? m.kind === 'perp' : scope.split(',').map((x) => x.trim()).includes(m.id));
-log.info('mm up', { sendRpc: sendConn ? 'separate (redacted)' : 'same', cluster, engine: engine.cluster, tickMs: TICK_MS, scope });
+log.info('mm up', { role: ROLE, quoteTtlSec: ifaceAtLeast('0.5') ? { perp: Number(process.env.MM_QUOTE_TTL_PERP_SEC ?? 180), outcome: Number(process.env.MM_QUOTE_TTL_OUTCOME_SEC ?? 600) } : null, sendRpc: sendConn ? 'separate (redacted)' : 'same', cluster, engine: engine.cluster, tickMs: TICK_MS, scope });
 
 // A long-running bot must survive transient RPC errors (e.g. a 429 inside web3.js confirmation).
 process.on('unhandledRejection', (e) => log.error('unhandled rejection (continuing)', { err: errMsg(e) }));
@@ -43,6 +49,21 @@ process.on('SIGINT', () => (stop = true));
 process.on('SIGTERM', () => (stop = true));
 let markets: Market[] = [];
 let marketsAt = 0;
+// Failover (PM): MM_ROLE=standby quotes from its OWN sub-accounts only while the primary's
+// heartbeat (its perp order ids, re-placed at least every HEARTBEAT_SEC) has been silent for
+// STALE_SEC, and steps down (cancels its quotes) when the primary is back.
+const standby = ROLE === 'standby' ? newStandbyState(Math.floor(Date.now() / 1000)) : null;
+// Program v0.5 order expiry (PM): a dead MM's quotes stop filling on their own. Perps 180 s
+// (re-placed every 60 s anyway), outcome books 600 s: refreshing ~70 books every 2 min would need
+// ~0.6 tx/s, above the MM's send budget.
+const QUOTE_TTL = ifaceAtLeast('0.5') ? { perp: Number(process.env.MM_QUOTE_TTL_PERP_SEC ?? 180), outcome: Number(process.env.MM_QUOTE_TTL_OUTCOME_SEC ?? 600) } : null;
+async function stepDown(): Promise<void> {
+  for (const id of [...state.placed.keys()]) {
+    if (!state.placed.get(id)?.orders.length) continue;
+    await engine.cancelAll(id).catch((e) => log.warn('standby: cancel failed', { market: id, err: errMsg(e) }));
+  }
+  state.placed.clear();
+}
 while (!stop) {
   const started = Date.now();
   try {
@@ -51,7 +72,26 @@ while (!stop) {
       marketsAt = started;
     }
     const wall = Math.floor(started / 1000);
-    const r = await mmTick({ engine, prices, log, assets: ASSETS, clock: () => Math.floor(Date.now() / 1000), minRequoteSec: MIN_REQUOTE }, state, wall, markets);
+    if (standby) {
+      const hb = await engine.primaryHeartbeat!();
+      const ev = standbyStep(standby, hb.orderIds, wall);
+      if (ev === 'take-over') log.warn('standby: primary MM silent, taking over', { silentSec: wall - standby.lastChange });
+      if (ev === 'step-down') {
+        log.warn('standby: primary MM is back, stepping down');
+        await stepDown();
+      }
+      svcState({ standbyActive: standby.active, primaryLastBeat: standby.lastChange });
+      if (!standby.active) {
+        await new Promise((res) => setTimeout(res, Math.max(0, TICK_MS - (Date.now() - started))));
+        continue;
+      }
+    }
+    const r = await mmTick(
+      { engine, prices, log, assets: ASSETS, clock: () => Math.floor(Date.now() / 1000), minRequoteSec: MIN_REQUOTE, ...(standby ? {} : { heartbeatSec: HEARTBEAT_SEC }), ...(QUOTE_TTL ? { quoteTtlSec: QUOTE_TTL } : {}) },
+      state,
+      wall,
+      markets,
+    );
     if (r.requoted || r.pulled || r.errors.length) log.info('tick', { ...r, ms: Date.now() - started });
   } catch (e) {
     log.error('tick crashed', { err: errMsg(e) });

@@ -5,7 +5,7 @@
 # service after a backoff: 5 s, doubling to 5 min; reset once it has run for 5 min. The loop ends
 # when $SVC_LOG_DIR/<svc>.stop exists (scripts/svc.sh stop).
 set -u -o pipefail
-svc=${1:?usage: svc-run.sh keeper|mm|vol|health}
+svc=${1:?usage: svc-run.sh keeper|mm|vol|health|watchdog}
 here=$(cd "$(dirname "$0")/.." && pwd)
 cd "$here"
 
@@ -25,6 +25,7 @@ case $svc in
   mm) cmd=(env SEND_TPS="$MM_SEND_TPS" MM_SCOPE="$MM_SCOPE" MM_TICK_MS="$MM_TICK_MS" MM_MIN_REQUOTE_OUTCOME_SEC="$MM_MIN_REQUOTE_OUTCOME_SEC" MM_MIN_REQUOTE_PERP_SEC="$MM_MIN_REQUOTE_PERP_SEC" node src/mm/main.ts) ;;
   vol) cmd=(env SEND_TPS="$VOL_SEND_TPS" node src/vol/main.ts) ;;
   health) cmd=(node scripts/twins.ts health "$HEALTH_TAGS" --log "$HEALTH_LOG" --every "$HEALTH_EVERY_SEC") ;;
+  watchdog) cmd=(node src/watchdog/main.ts) ;;
   *) echo "unknown service $svc" >&2; exit 2 ;;
 esac
 
