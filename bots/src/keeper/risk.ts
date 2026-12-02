@@ -159,12 +159,21 @@ export function rollStopBefore(start: number, end: number, override?: number): n
 }
 
 /**
- * The program's roll window (INTERFACE v0.2 §5.1): [T − min(1 h, life / 4), T), with
- * life = T − created_ts. Without created_ts the series period stands in for life.
+ * Longest roll window the program allows (seconds): 1 h up to program v0.4; v0.5 widens it to
+ * 6 h (PM: roll at the START of the window). ROLL_WINDOW_MAX_SEC=21600 when devnet runs v0.5;
+ * the keeper's attempts, the roll-target listing (30 min before the window) and the MM's
+ * roll-close quotes (2 min before) all follow this one value.
  */
-export function rollWindow(m: Pick<OutcomeMarket, 'expiry' | 'createdTs' | 'series'>): [number, number] {
+export const ROLL_WINDOW_MAX_SEC = Number(process.env.ROLL_WINDOW_MAX_SEC ?? 3600);
+
+/**
+ * The program's roll window: [T − min(ROLL_WINDOW_MAX_SEC, life / 4), T), with
+ * life = T − created_ts. Without created_ts the series period stands in for life.
+ * Rolls are attempted from the first tick inside it and retried every tick until T − 5 min.
+ */
+export function rollWindow(m: Pick<OutcomeMarket, 'expiry' | 'createdTs' | 'series'>, maxSec = ROLL_WINDOW_MAX_SEC): [number, number] {
   const life = m.createdTs !== undefined ? m.expiry - m.createdTs : seriesPeriodSeconds(m.series);
-  return [m.expiry - Math.min(3600, life / 4), m.expiry];
+  return [m.expiry - Math.min(maxSec, life / 4), m.expiry];
 }
 
 /**
