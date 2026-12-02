@@ -11,7 +11,6 @@ pub const SERIES_HOURLY: u8 = 1;
 pub const SERIES_DAILY: u8 = 2;
 pub const SERIES_WEEKLY: u8 = 3;
 pub const SERIES_DEMO10M: u8 = 4;
-pub const SERIES_REPLAY: u8 = 5;
 
 pub const STATUS_ACTIVE: u8 = 0;
 pub const STATUS_PAUSED: u8 = 1;
@@ -49,7 +48,7 @@ pub struct Order {
 pub struct Market {
     /// Outcome strike (micro-USD). 0 for perps.
     pub strike_e6: u64,
-    /// Outcome expiry T (unix s; replay markets: replay clock). 0 for perps.
+    /// Outcome expiry T (unix s). 0 for perps.
     pub expiry_ts: i64,
     /// ln(strike_e6) in Q32 (outcomes).
     pub ln_strike_q32: i64,
@@ -84,7 +83,7 @@ pub struct Market {
     pub series: u8,
     pub status: u8,
     pub outcome: u8,
-    pub replay: u8,
+    pub _pad0: u8,
     pub settled_late: u8,
     pub bump: u8,
     pub layout_version: u8,

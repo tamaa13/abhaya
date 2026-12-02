@@ -12,8 +12,6 @@ pub const INSURANCE_SEED: &[u8] = b"insurance";
 pub const MARKET_SEED: &[u8] = b"market";
 #[constant]
 pub const USER_SEED: &[u8] = b"user";
-#[constant]
-pub const REPLAY_ORACLE_SEED: &[u8] = b"replay_oracle";
 
 /// USDC decimals (mock USDC on devnet).
 #[constant]

@@ -722,82 +722,6 @@
       ]
     },
     {
-      "name": "init_replay_oracle",
-      "discriminator": [
-        27,
-        219,
-        52,
-        69,
-        151,
-        116,
-        200,
-        99
-      ],
-      "accounts": [
-        {
-          "name": "replay_authority",
-          "signer": true,
-          "relations": [
-            "config"
-          ]
-        },
-        {
-          "name": "payer",
-          "writable": true,
-          "signer": true
-        },
-        {
-          "name": "config",
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  99,
-                  111,
-                  110,
-                  102,
-                  105,
-                  103
-                ]
-              }
-            ]
-          }
-        },
-        {
-          "name": "replay_oracle",
-          "writable": true,
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  114,
-                  101,
-                  112,
-                  108,
-                  97,
-                  121,
-                  95,
-                  111,
-                  114,
-                  97,
-                  99,
-                  108,
-                  101
-                ]
-              }
-            ]
-          }
-        },
-        {
-          "name": "system_program",
-          "address": "11111111111111111111111111111111"
-        }
-      ],
-      "args": []
-    },
-    {
       "name": "init_user",
       "discriminator": [
         14,
@@ -853,10 +777,6 @@
         {
           "name": "sub_id",
           "type": "u16"
-        },
-        {
-          "name": "replay",
-          "type": "bool"
         }
       ]
     },
@@ -1206,86 +1126,6 @@
       ]
     },
     {
-      "name": "push_replay_price",
-      "discriminator": [
-        0,
-        206,
-        127,
-        52,
-        201,
-        121,
-        183,
-        23
-      ],
-      "accounts": [
-        {
-          "name": "replay_authority",
-          "signer": true,
-          "relations": [
-            "config"
-          ]
-        },
-        {
-          "name": "config",
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  99,
-                  111,
-                  110,
-                  102,
-                  105,
-                  103
-                ]
-              }
-            ]
-          }
-        },
-        {
-          "name": "replay_oracle",
-          "writable": true,
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  114,
-                  101,
-                  112,
-                  108,
-                  97,
-                  121,
-                  95,
-                  111,
-                  114,
-                  97,
-                  99,
-                  108,
-                  101
-                ]
-              }
-            ]
-          }
-        }
-      ],
-      "args": [
-        {
-          "name": "args",
-          "type": {
-            "defined": {
-              "name": "ReplayPriceArgs"
-            }
-          }
-        },
-        {
-          "name": "reset",
-          "type": "bool"
-        }
-      ]
-    },
-    {
       "name": "read_oracle",
       "docs": [
         "Read SOL/USD and BTC/USD Pyth prices (Full verification, max age) and log them."
@@ -1623,72 +1463,6 @@
       "args": []
     },
     {
-      "name": "settle_replay_outcome",
-      "docs": [
-        "Replay markets only: settle from the ReplayOracle once replay_ts >= T."
-      ],
-      "discriminator": [
-        223,
-        246,
-        236,
-        92,
-        1,
-        1,
-        137,
-        198
-      ],
-      "accounts": [
-        {
-          "name": "config",
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  99,
-                  111,
-                  110,
-                  102,
-                  105,
-                  103
-                ]
-              }
-            ]
-          }
-        },
-        {
-          "name": "market",
-          "writable": true
-        },
-        {
-          "name": "replay_oracle",
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  114,
-                  101,
-                  112,
-                  108,
-                  97,
-                  121,
-                  95,
-                  111,
-                  114,
-                  97,
-                  99,
-                  108,
-                  101
-                ]
-              }
-            ]
-          }
-        }
-      ],
-      "args": []
-    },
-    {
       "name": "sweep_fees",
       "docs": [
         "Permissionless: move taker fees from the vault to the insurance fund."
@@ -1722,6 +1496,10 @@
               }
             ]
           }
+        },
+        {
+          "name": "market",
+          "writable": true
         },
         {
           "name": "vault",
@@ -1875,19 +1653,6 @@
       ]
     },
     {
-      "name": "ReplayOracle",
-      "discriminator": [
-        58,
-        142,
-        250,
-        45,
-        223,
-        111,
-        248,
-        124
-      ]
-    },
-    {
       "name": "UserAccount",
       "discriminator": [
         211,
@@ -2020,19 +1785,6 @@
       ]
     },
     {
-      "name": "ReplayPriceUpdated",
-      "discriminator": [
-        37,
-        122,
-        48,
-        125,
-        75,
-        109,
-        176,
-        63
-      ]
-    },
-    {
       "name": "Settled",
       "discriminator": [
         232,
@@ -2157,68 +1909,58 @@
     },
     {
       "code": 6019,
-      "name": "ReplayMismatch",
-      "msg": "Live and replay accounts/markets cannot be mixed"
-    },
-    {
-      "code": 6020,
       "name": "NotLiquidatable",
       "msg": "Account is not liquidatable (equity >= maintenance margin)"
     },
     {
-      "code": 6021,
+      "code": 6020,
       "name": "OrderNotFound",
       "msg": "Order not found"
     },
     {
-      "code": 6022,
+      "code": 6021,
       "name": "MarketHasHolders",
       "msg": "Market still has holders or resting orders"
     },
     {
-      "code": 6023,
+      "code": 6022,
       "name": "MathOverflow",
       "msg": "Arithmetic overflow"
     },
     {
-      "code": 6024,
+      "code": 6023,
       "name": "FaucetLimit",
       "msg": "Faucet amount above the per-call cap"
     },
     {
-      "code": 6025,
+      "code": 6024,
       "name": "ReduceOnlyViolation",
       "msg": "Reduce-only order would increase the position"
     },
     {
-      "code": 6026,
+      "code": 6025,
       "name": "WrongMarket",
       "msg": "Wrong market for this instruction"
     },
     {
-      "code": 6027,
+      "code": 6026,
       "name": "TooManyOrders",
       "msg": "Too many orders in one batch"
     },
     {
-      "code": 6028,
+      "code": 6027,
       "name": "OracleNotStale",
       "msg": "Oracle is not stale enough to pause the market"
     },
     {
-      "code": 6029,
+      "code": 6028,
       "name": "FundingTooEarly",
       "msg": "Funding was already cranked for this hour"
     },
     {
-      "code": 6030,
+      "code": 6029,
       "name": "RollNotAllowed",
       "msg": "Auto-roll is off or the premium exceeds the user's limit"
-    },
-    {
-      "code": 6031,
-      "name": "ReplayClockBackwards",
-      "msg": "Replay clock can only move forward"
     }
   ],
   "types": [
@@ -2237,7 +1979,7 @@
           {
             "name": "oracle",
             "docs": [
-              "Live: Pyth PriceUpdateV2 account (devnet sponsored feed). Replay: ReplayOracle PDA."
+              "Pyth PriceUpdateV2 account (devnet: the sponsored feed account)."
             ],
             "type": "pubkey"
           },
@@ -2367,10 +2109,6 @@
             "type": "u8"
           },
           {
-            "name": "replay",
-            "type": "u8"
-          },
-          {
             "name": "enabled",
             "type": "u8"
           },
@@ -2379,7 +2117,7 @@
             "type": {
               "array": [
                 "u8",
-                5
+                6
               ]
             }
           },
@@ -2403,7 +2141,7 @@
           {
             "name": "oracle",
             "docs": [
-              "Pyth PriceUpdateV2 account (live) or ReplayOracle PDA (replay)."
+              "Pyth PriceUpdateV2 account."
             ],
             "type": "pubkey"
           },
@@ -2462,10 +2200,6 @@
               "Odd, 3..=13. Default 13."
             ],
             "type": "u8"
-          },
-          {
-            "name": "replay",
-            "type": "bool"
           }
         ]
       }
@@ -2511,13 +2245,6 @@
             "type": "pubkey"
           },
           {
-            "name": "replay_authority",
-            "docs": [
-              "Writes the ReplayOracle."
-            ],
-            "type": "pubkey"
-          },
-          {
             "name": "usdc_mint",
             "type": "pubkey"
           },
@@ -2536,9 +2263,9 @@
             "type": "pubkey"
           },
           {
-            "name": "pending_fees_e6",
+            "name": "total_fees_swept_e6",
             "docs": [
-              "Taker fees collected in the vault, not yet swept to insurance."
+              "Total taker fees swept from markets to the insurance fund."
             ],
             "type": "u64"
           },
@@ -2604,7 +2331,7 @@
                     "name": "AssetConfig"
                   }
                 },
-                4
+                2
               ]
             }
           }
@@ -2720,10 +2447,6 @@
             "type": "pubkey"
           },
           {
-            "name": "replay_authority",
-            "type": "pubkey"
-          },
-          {
             "name": "taker_fee_bps",
             "type": "u16"
           },
@@ -2760,14 +2483,14 @@
           {
             "name": "expiry_ts",
             "docs": [
-              "Outcome expiry (unix s, replay clock for replay assets); 0 for perp."
+              "Outcome expiry (unix s); 0 for perp."
             ],
             "type": "i64"
           },
           {
             "name": "series",
             "docs": [
-              "0 perp, 1 hourly, 2 daily, 3 weekly, 4 demo10m, 5 replay."
+              "0 perp, 1 hourly, 2 daily, 3 weekly, 4 demo10m."
             ],
             "type": "u8"
           },
@@ -2844,7 +2567,7 @@
           {
             "name": "expiry_ts",
             "docs": [
-              "Outcome expiry T (unix s; replay markets: replay clock). 0 for perps."
+              "Outcome expiry T (unix s). 0 for perps."
             ],
             "type": "i64"
           },
@@ -2971,7 +2694,7 @@
             "type": "u8"
           },
           {
-            "name": "replay",
+            "name": "_pad0",
             "type": "u8"
           },
           {
@@ -2996,11 +2719,18 @@
             }
           },
           {
+            "name": "fees_e6",
+            "docs": [
+              "Perp taker fees accrued in the vault, swept to insurance by `sweep_fees`."
+            ],
+            "type": "u64"
+          },
+          {
             "name": "_reserved",
             "type": {
               "array": [
                 "u8",
-                64
+                56
               ]
             }
           },
@@ -3483,197 +3213,6 @@
       }
     },
     {
-      "name": "ReplayOracle",
-      "docs": [
-        "Prices and clock for replay assets (\"Replay 10 Oct 2025\"). Written only by the",
-        "replay authority from public 1-minute candles (Coinbase primary, Binance cross-check).",
-        "Never read by live markets."
-      ],
-      "serialization": "bytemuck",
-      "repr": {
-        "kind": "c"
-      },
-      "type": {
-        "kind": "struct",
-        "fields": [
-          {
-            "name": "authority",
-            "type": "pubkey"
-          },
-          {
-            "name": "replay_ts",
-            "docs": [
-              "Replay clock: the historical time being replayed (unix s)."
-            ],
-            "type": "i64"
-          },
-          {
-            "name": "last_push_ts",
-            "docs": [
-              "Real time of the last push."
-            ],
-            "type": "i64"
-          },
-          {
-            "name": "prices_e6",
-            "docs": [
-              "Indexed by asset id (only replay assets used)."
-            ],
-            "type": {
-              "array": [
-                "u64",
-                4
-              ]
-            }
-          },
-          {
-            "name": "conf_e6",
-            "type": {
-              "array": [
-                "u64",
-                4
-              ]
-            }
-          },
-          {
-            "name": "source_ts",
-            "docs": [
-              "Historical candle time each price came from."
-            ],
-            "type": {
-              "array": [
-                "i64",
-                4
-              ]
-            }
-          },
-          {
-            "name": "source_hash",
-            "docs": [
-              "sha256 of the candle file the replay feeder reads."
-            ],
-            "type": {
-              "array": [
-                "u8",
-                32
-              ]
-            }
-          },
-          {
-            "name": "speed",
-            "docs": [
-              "Replay seconds per real second (informational)."
-            ],
-            "type": "u32"
-          },
-          {
-            "name": "bump",
-            "type": "u8"
-          },
-          {
-            "name": "_pad",
-            "type": {
-              "array": [
-                "u8",
-                3
-              ]
-            }
-          },
-          {
-            "name": "_reserved",
-            "type": {
-              "array": [
-                "u8",
-                64
-              ]
-            }
-          }
-        ]
-      }
-    },
-    {
-      "name": "ReplayPriceArgs",
-      "type": {
-        "kind": "struct",
-        "fields": [
-          {
-            "name": "replay_ts",
-            "type": "i64"
-          },
-          {
-            "name": "prices_e6",
-            "type": {
-              "array": [
-                "u64",
-                4
-              ]
-            }
-          },
-          {
-            "name": "conf_e6",
-            "type": {
-              "array": [
-                "u64",
-                4
-              ]
-            }
-          },
-          {
-            "name": "source_ts",
-            "type": {
-              "array": [
-                "i64",
-                4
-              ]
-            }
-          },
-          {
-            "name": "source_hash",
-            "type": {
-              "array": [
-                "u8",
-                32
-              ]
-            }
-          },
-          {
-            "name": "speed",
-            "type": "u32"
-          }
-        ]
-      }
-    },
-    {
-      "name": "ReplayPriceUpdated",
-      "type": {
-        "kind": "struct",
-        "fields": [
-          {
-            "name": "replay_ts",
-            "type": "i64"
-          },
-          {
-            "name": "prices_e6",
-            "type": {
-              "array": [
-                "u64",
-                4
-              ]
-            }
-          },
-          {
-            "name": "source_hash",
-            "type": {
-              "array": [
-                "u8",
-                32
-              ]
-            }
-          }
-        ]
-      }
-    },
-    {
       "name": "RollArgs",
       "type": {
         "kind": "struct",
@@ -3755,7 +3294,7 @@
             "type": "u8"
           },
           {
-            "name": "replay",
+            "name": "_pad1",
             "type": "u8"
           },
           {
@@ -3816,7 +3355,7 @@
           {
             "name": "perps",
             "docs": [
-              "Indexed by asset id."
+              "Indexed by asset id (0 SOL, 1 BTC)."
             ],
             "type": {
               "array": [
@@ -3825,7 +3364,7 @@
                     "name": "PerpPosition"
                   }
                 },
-                4
+                2
               ]
             }
           },
@@ -3957,11 +3496,6 @@
       ],
       "type": "i64",
       "value": "1800"
-    },
-    {
-      "name": "REPLAY_ORACLE_SEED",
-      "type": "bytes",
-      "value": "[114, 101, 112, 108, 97, 121, 95, 111, 114, 97, 99, 108, 101]"
     },
     {
       "name": "SOL_USD_FEED_ID",

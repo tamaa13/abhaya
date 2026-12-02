@@ -1,8 +1,6 @@
-//! Oracle reads for margin, funding and liquidation.
-//! Live assets: Pyth PriceUpdateV2 (receiver-owned, matching feed id, Full verification,
-//! age <= max_oracle_age_sec, conf <= 2% of price). Replay assets: the ReplayOracle PDA,
-//! whose replay_ts is that asset's clock.
-use crate::{constants::*, error::AbhayaError, state::*};
+//! Oracle reads for margin, funding and liquidation: Pyth PriceUpdateV2 (receiver-owned,
+//! matching feed id, Full verification, age <= max_oracle_age_sec, conf <= 2% of price).
+use crate::{error::AbhayaError, state::*};
 use anchor_lang::prelude::*;
 use pyth_solana_receiver_sdk::price_update::{PriceUpdateV2, VerificationLevel};
 
@@ -10,7 +8,7 @@ use pyth_solana_receiver_sdk::price_update::{PriceUpdateV2, VerificationLevel};
 pub struct OraclePx {
     pub price_e6: u64,
     pub publish_time: i64,
-    /// The clock for this asset: Clock.unix_timestamp (live) or replay_ts (replay).
+    /// Clock.unix_timestamp at the read.
     pub now: i64,
 }
 
@@ -33,25 +31,15 @@ pub fn read_asset_oracle<'info>(cfg: &Config, asset: usize, info: &'info Account
     let ac = &cfg.assets[asset];
     require!(ac.enabled == 1, AbhayaError::AssetDisabled);
     require!(info.key() == ac.oracle, AbhayaError::BadOracle);
-    if ac.replay == 1 {
-        let (pda, _) = Pubkey::find_program_address(&[REPLAY_ORACLE_SEED], &crate::ID);
-        require!(info.key() == pda, AbhayaError::BadOracle);
-        let loader = AccountLoader::<ReplayOracle>::try_from(info)?;
-        let r = loader.load()?;
-        let px = r.prices_e6[asset];
-        require!(px > 0, AbhayaError::BadOracle);
-        Ok(OraclePx { price_e6: px, publish_time: r.replay_ts, now: r.replay_ts })
-    } else {
-        let pu = Account::<PriceUpdateV2>::try_from(info).map_err(|_| error!(AbhayaError::BadOracle))?;
-        require!(pu.verification_level == VerificationLevel::Full, AbhayaError::BadOracle);
-        let m = &pu.price_message;
-        require!(m.feed_id == ac.feed_id, AbhayaError::BadOracle);
-        require!(m.publish_time + ac.max_oracle_age_sec as i64 >= clock_now, AbhayaError::BadOracle);
-        let px = pyth_to_e6(m.price, m.exponent)?;
-        let conf = pyth_to_e6(m.conf.max(1) as i64, m.exponent).unwrap_or(0);
-        require!(conf <= px / 50, AbhayaError::BadOracle);
-        Ok(OraclePx { price_e6: px, publish_time: m.publish_time, now: clock_now })
-    }
+    let pu = Account::<PriceUpdateV2>::try_from(info).map_err(|_| error!(AbhayaError::BadOracle))?;
+    require!(pu.verification_level == VerificationLevel::Full, AbhayaError::BadOracle);
+    let m = &pu.price_message;
+    require!(m.feed_id == ac.feed_id, AbhayaError::BadOracle);
+    require!(m.publish_time + ac.max_oracle_age_sec as i64 >= clock_now, AbhayaError::BadOracle);
+    let px = pyth_to_e6(m.price, m.exponent)?;
+    let conf = pyth_to_e6(m.conf.max(1) as i64, m.exponent).unwrap_or(0);
+    require!(conf <= px / 50, AbhayaError::BadOracle);
+    Ok(OraclePx { price_e6: px, publish_time: m.publish_time, now: clock_now })
 }
 
 #[cfg(test)]

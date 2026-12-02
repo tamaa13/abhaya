@@ -1,20 +1,18 @@
 use anchor_lang::prelude::*;
 
-pub const MAX_ASSETS: usize = 4;
+pub const MAX_ASSETS: usize = 2;
 /// Max scenario grid points stored per asset.
 pub const MAX_GRID_STORED: usize = 13;
 
-/// Asset ids. 0/1 live (Pyth), 2/3 replay (ReplayOracle).
+/// Asset ids.
 pub const ASSET_SOL: u8 = 0;
 pub const ASSET_BTC: u8 = 1;
-pub const ASSET_SOL_REPLAY: u8 = 2;
-pub const ASSET_BTC_REPLAY: u8 = 3;
 
 /// Per-asset risk and market parameters.
 #[zero_copy]
 #[derive(Debug)]
 pub struct AssetConfig {
-    /// Live: Pyth PriceUpdateV2 account (devnet sponsored feed). Replay: ReplayOracle PDA.
+    /// Pyth PriceUpdateV2 account (devnet: the sponsored feed account).
     pub oracle: Pubkey,
     /// Pyth feed id (live assets).
     pub feed_id: [u8; 32],
@@ -47,9 +45,8 @@ pub struct AssetConfig {
     /// Funding rate cap per hour, parts per million.
     pub funding_cap_ppm: u32,
     pub grid_n: u8,
-    pub replay: u8,
     pub enabled: u8,
-    pub _pad: [u8; 5],
+    pub _pad: [u8; 6],
     pub _reserved: [u8; 32],
 }
 
@@ -59,8 +56,6 @@ pub struct Config {
     pub admin: Pubkey,
     /// Creates/closes markets, updates σ, may run auto-roll.
     pub keeper: Pubkey,
-    /// Writes the ReplayOracle.
-    pub replay_authority: Pubkey,
     pub usdc_mint: Pubkey,
     /// Token account PDA ["vault"]: all user USDC and outcome escrow.
     pub vault: Pubkey,
@@ -79,8 +74,8 @@ pub struct Config {
     pub layout_version: u8,
     pub _pad: [u8; 7],
     pub _reserved: [u8; 64],
-    pub assets: [AssetConfig; 4],
+    pub assets: [AssetConfig; 2],
 }
 
 const _: () = assert!(core::mem::size_of::<AssetConfig>() == 408);
-const _: () = assert!(core::mem::size_of::<Config>() == 1920);
+const _: () = assert!(core::mem::size_of::<Config>() == 160 + 16 + 16 + 64 + 2 * 408); // 1072

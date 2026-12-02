@@ -96,10 +96,3 @@ pub struct ProtectedOpened {
     pub im_without_e6: u64,
     pub im_with_e6: u64,
 }
-
-#[event]
-pub struct ReplayPriceUpdated {
-    pub replay_ts: i64,
-    pub prices_e6: [u64; 4],
-    pub source_hash: [u8; 32],
-}

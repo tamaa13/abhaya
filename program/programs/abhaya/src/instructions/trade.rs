@@ -50,15 +50,6 @@ pub fn settle_funding(u: &mut UserAccount, asset: usize, cum: i64) {
     u.perps[asset].funding_snapshot = cum;
 }
 
-/// The clock for a market: Clock (live) or the replay clock from the context (replay).
-fn market_now(m: &Market, ctx: &MarginCtx, clock_now: i64) -> Result<i64> {
-    if m.replay == 1 {
-        Ok(ctx.oracle(m.asset as usize)?.now)
-    } else {
-        Ok(clock_now)
-    }
-}
-
 /// Validate, match and (optionally) rest one order. `u` is the taker, already borrowed.
 pub fn execute_order<'info>(
     cfg: &Config,
@@ -71,7 +62,6 @@ pub fn execute_order<'info>(
     now: i64,
 ) -> Result<ExecResult> {
     require!(m.status == STATUS_ACTIVE, AbhayaError::MarketNotActive);
-    require!(u.replay == m.replay, AbhayaError::ReplayMismatch);
     require!(args.side <= ORDER_ASK && args.order_type <= ORDER_POST_ONLY, AbhayaError::InvalidParams);
     require!(args.qty_lots > 0 && args.qty_lots <= u32::MAX as u64, AbhayaError::BadQty);
     require!(!args.reduce_only || args.order_type == ORDER_IOC, AbhayaError::InvalidParams);
@@ -266,7 +256,7 @@ fn place_impl<'info>(ctx: Context<'info, PlaceOrder<'info>>, orders: &[OrderArgs
     mctx.load_remaining(ctx.remaining_accounts, &cfg, clock_now, &[market_key])?;
     let mut m = ctx.accounts.market.load_mut()?;
     let mut u = ctx.accounts.user.load_mut()?;
-    let now = market_now(&m, &mctx, clock_now)?;
+    let now = clock_now;
     let mut all_reduce = true;
     for o in orders {
         let r = execute_order(&cfg, market_key, &mut m, user_key, &mut u, *o, ctx.remaining_accounts, now)?;
@@ -367,7 +357,7 @@ pub fn handle_place_protected<'info>(ctx: Context<'info, PlaceProtected<'info>>,
     let mut om = ctx.accounts.outcome_market.load_mut()?;
     require!(pm.is_perp() && !om.is_perp() && pm.asset == om.asset, AbhayaError::WrongMarket);
     let mut u = ctx.accounts.user.load_mut()?;
-    let now = market_now(&om, &mctx, clock_now)?;
+    let now = clock_now;
     let lots_before = u.perps[pm.asset as usize].base_lots;
     let legs_before = u.legs.iter().find(|l| l.market == ok).map(|l| l.qty).unwrap_or(0);
     execute_order(&cfg, ok, &mut om, user_key, &mut u, outcome, ctx.remaining_accounts, now)?;

@@ -1,4 +1,4 @@
-//! Outcome settlement (permissionless, Pyth price at T; replay: ReplayOracle) and claims.
+//! Outcome settlement (permissionless, Pyth price at T) and claims.
 //!
 //! Live: settle with a Full-verified PriceUpdateV2 for the market's feed whose
 //! publish_time >= T. The first valid call settles; nobody can enter a price by hand.
@@ -57,7 +57,7 @@ pub struct SettleOutcome<'info> {
 pub fn handle_settle_outcome(ctx: Context<SettleOutcome>) -> Result<()> {
     let cfg = ctx.accounts.config.load()?;
     let mut m = ctx.accounts.market.load_mut()?;
-    require!(!m.is_perp() && m.replay == 0, AbhayaError::WrongMarket);
+    require!(!m.is_perp(), AbhayaError::WrongMarket);
     require!(m.status != STATUS_SETTLED, AbhayaError::AlreadySettled);
     let now = Clock::get()?.unix_timestamp;
     require!(now >= m.expiry_ts, AbhayaError::MarketNotExpired);
@@ -75,36 +75,6 @@ pub fn handle_settle_outcome(ctx: Context<SettleOutcome>) -> Result<()> {
     m.settled_late = late as u8;
     m.status = STATUS_SETTLED;
     emit!(Settled { market: ctx.accounts.market.key(), price_e6: m.settle_price_e6, publish_time: msg.publish_time, outcome, late });
-    Ok(())
-}
-
-#[derive(Accounts)]
-pub struct SettleReplayOutcome<'info> {
-    #[account(seeds = [CONFIG_SEED], bump)]
-    pub config: AccountLoader<'info, Config>,
-    #[account(mut)]
-    pub market: AccountLoader<'info, Market>,
-    #[account(seeds = [REPLAY_ORACLE_SEED], bump)]
-    pub replay_oracle: AccountLoader<'info, ReplayOracle>,
-}
-
-/// Replay markets only: settle from the ReplayOracle once the replay clock reaches T.
-pub fn handle_settle_replay_outcome(ctx: Context<SettleReplayOutcome>) -> Result<()> {
-    let mut m = ctx.accounts.market.load_mut()?;
-    require!(!m.is_perp() && m.replay == 1, AbhayaError::WrongMarket);
-    require!(m.status != STATUS_SETTLED, AbhayaError::AlreadySettled);
-    let r = ctx.accounts.replay_oracle.load()?;
-    require!(r.replay_ts >= m.expiry_ts, AbhayaError::MarketNotExpired);
-    let px = r.prices_e6[m.asset as usize];
-    require!(px > 0, AbhayaError::BadOracle);
-    let outcome = outcome_of(m.side, px.cmp(&m.strike_e6));
-    let late = r.replay_ts > m.expiry_ts + SETTLE_LATE_SEC;
-    m.settle_price_e6 = px;
-    m.settle_publish_time = r.replay_ts;
-    m.outcome = outcome;
-    m.settled_late = late as u8;
-    m.status = STATUS_SETTLED;
-    emit!(Settled { market: ctx.accounts.market.key(), price_e6: px, publish_time: r.replay_ts, outcome, late });
     Ok(())
 }
 

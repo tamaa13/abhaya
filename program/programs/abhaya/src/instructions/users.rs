@@ -25,11 +25,10 @@ pub struct InitUser<'info> {
     pub system_program: Program<'info, System>,
 }
 
-pub fn handle_init_user(ctx: Context<InitUser>, sub_id: u16, replay: bool) -> Result<()> {
+pub fn handle_init_user(ctx: Context<InitUser>, sub_id: u16) -> Result<()> {
     let mut u = ctx.accounts.user.load_init()?;
     u.owner = ctx.accounts.owner.key();
     u.sub_id = sub_id;
-    u.replay = replay as u8;
     u.bump = ctx.bumps.user;
     Ok(())
 }

@@ -72,8 +72,8 @@ pub mod abhaya {
 
     // ---------- users ----------
 
-    pub fn init_user(ctx: Context<InitUser>, sub_id: u16, replay: bool) -> Result<()> {
-        instructions::users::handle_init_user(ctx, sub_id, replay)
+    pub fn init_user(ctx: Context<InitUser>, sub_id: u16) -> Result<()> {
+        instructions::users::handle_init_user(ctx, sub_id)
     }
 
     /// DEVNET ONLY: mint mock USDC (≤ 10_000 per call) to the owner's ATA.
@@ -138,11 +138,6 @@ pub mod abhaya {
         instructions::outcome::handle_settle_outcome(ctx)
     }
 
-    /// Replay markets only: settle from the ReplayOracle once replay_ts >= T.
-    pub fn settle_replay_outcome(ctx: Context<SettleReplayOutcome>) -> Result<()> {
-        instructions::outcome::handle_settle_replay_outcome(ctx)
-    }
-
     /// Permissionless crank: pay out a settled leg.
     pub fn claim(ctx: Context<Claim>) -> Result<()> {
         instructions::outcome::handle_claim(ctx)
@@ -151,16 +146,6 @@ pub mod abhaya {
     /// Keeper: roll expiring protection for opted-in users (stretch goal).
     pub fn roll_protection<'info>(ctx: Context<'info, RollProtection<'info>>, args: RollArgs) -> Result<()> {
         instructions::roll::handle_roll_protection(ctx, args)
-    }
-
-    // ---------- replay ----------
-
-    pub fn init_replay_oracle(ctx: Context<InitReplayOracle>) -> Result<()> {
-        instructions::replay_ix::handle_init_replay_oracle(ctx)
-    }
-
-    pub fn push_replay_price(ctx: Context<PushReplayPrice>, args: ReplayPriceArgs, reset: bool) -> Result<()> {
-        instructions::replay_ix::handle_push_replay_price(ctx, args, reset)
     }
 
     // ---------- health / spike ----------

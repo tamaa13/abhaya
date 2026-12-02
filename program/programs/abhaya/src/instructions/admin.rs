@@ -33,7 +33,6 @@ pub fn handle_init_config(ctx: Context<InitConfig>, args: InitConfigArgs) -> Res
     let mut c = ctx.accounts.config.load_init()?;
     c.admin = ctx.accounts.admin.key();
     c.keeper = args.keeper;
-    c.replay_authority = args.replay_authority;
     c.usdc_mint = ctx.accounts.usdc_mint.key();
     c.vault = ctx.accounts.vault.key();
     c.insurance = ctx.accounts.insurance.key();
@@ -52,7 +51,7 @@ pub struct SetAsset<'info> {
     pub admin: Signer<'info>,
     #[account(mut, seeds = [CONFIG_SEED], bump, has_one = admin @ AbhayaError::Unauthorized)]
     pub config: AccountLoader<'info, Config>,
-    /// CHECK: validated in the handler: a Pyth PriceUpdateV2 for `feed_id` (live) or the ReplayOracle PDA (replay).
+    /// CHECK: validated in the handler: a Pyth PriceUpdateV2 for `feed_id`.
     pub oracle: UncheckedAccount<'info>,
 }
 
@@ -69,17 +68,8 @@ pub fn handle_set_asset<'info>(ctx: Context<'info, SetAsset<'info>>, asset_id: u
     require!(p.sigma_bps > 0 && p.sigma_bps <= 50_000, AbhayaError::InvalidParams);
     require!(p.strike_eps_bps > 0 && p.strike_eps_bps < 100, AbhayaError::InvalidParams);
     require!(p.max_oracle_age_sec > 0, AbhayaError::InvalidParams);
-    // the replay flag must match the asset id convention (0/1 live, 2/3 replay)
-    require!(p.replay == (asset_id >= ASSET_SOL_REPLAY), AbhayaError::ReplayMismatch);
-
-    let oracle = &ctx.accounts.oracle;
-    if p.replay {
-        let (pda, _) = Pubkey::find_program_address(&[REPLAY_ORACLE_SEED], &crate::ID);
-        require!(oracle.key() == pda, AbhayaError::BadOracle);
-    } else {
-        let pu = Account::<PriceUpdateV2>::try_from(oracle.as_ref()).map_err(|_| error!(AbhayaError::BadOracle))?;
-        require!(pu.price_message.feed_id == p.feed_id, AbhayaError::BadOracle);
-    }
+    let pu = Account::<PriceUpdateV2>::try_from(ctx.accounts.oracle.as_ref()).map_err(|_| error!(AbhayaError::BadOracle))?;
+    require!(pu.price_message.feed_id == p.feed_id, AbhayaError::BadOracle);
 
     let (mult, ln) = build_grid(p.range_bps as u64, grid_n);
     let (up, dn) = strike_eps_ln(p.strike_eps_bps as u64);
@@ -104,7 +94,6 @@ pub fn handle_set_asset<'info>(ctx: Context<'info, SetAsset<'info>>, asset_id: u
     ac.max_oracle_age_sec = p.max_oracle_age_sec;
     ac.funding_cap_ppm = p.funding_cap_ppm;
     ac.grid_n = grid_n as u8;
-    ac.replay = p.replay as u8;
     ac.enabled = 1;
     Ok(())
 }
@@ -137,12 +126,8 @@ pub struct SetMarketStatus<'info> {
 /// Publish time of the asset's oracle, without a staleness check.
 fn oracle_publish_time<'info>(cfg: &Config, asset: usize, info: &'info AccountInfo<'info>) -> Result<i64> {
     require!(info.key() == cfg.assets[asset].oracle, AbhayaError::BadOracle);
-    if cfg.assets[asset].replay == 1 {
-        Ok(AccountLoader::<ReplayOracle>::try_from(info)?.load()?.last_push_ts)
-    } else {
-        let pu = Account::<PriceUpdateV2>::try_from(info).map_err(|_| error!(AbhayaError::BadOracle))?;
-        Ok(pu.price_message.publish_time)
-    }
+    let pu = Account::<PriceUpdateV2>::try_from(info).map_err(|_| error!(AbhayaError::BadOracle))?;
+    Ok(pu.price_message.publish_time)
 }
 
 /// Pause only when the market's oracle has been stale > 30 min. Never sets a price.

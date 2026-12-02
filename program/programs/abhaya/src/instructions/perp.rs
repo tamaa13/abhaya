@@ -25,7 +25,7 @@ pub struct CrankFunding<'info> {
     pub config: AccountLoader<'info, Config>,
     #[account(mut)]
     pub market: AccountLoader<'info, Market>,
-    /// CHECK: must equal config.assets[market.asset].oracle (PriceUpdateV2 or ReplayOracle).
+    /// CHECK: must equal config.assets[market.asset].oracle (Pyth PriceUpdateV2).
     pub oracle: UncheckedAccount<'info>,
 }
 
@@ -108,7 +108,6 @@ pub fn handle_liquidate<'info>(ctx: Context<'info, Liquidate<'info>>, max_lots: 
         let a = pm.asset as usize;
         let mut t = ctx.accounts.target.load_mut()?;
         let mut l = ctx.accounts.liquidator.load_mut()?;
-        require!(t.replay == pm.replay && l.replay == pm.replay, AbhayaError::ReplayMismatch);
 
         cancel_all_of(&mut pm, &pk, &mut t, &tk)?;
         settle_funding(&mut t, a, pm.cum_funding);

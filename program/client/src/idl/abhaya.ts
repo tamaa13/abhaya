@@ -728,82 +728,6 @@ export type Abhaya = {
       ]
     },
     {
-      "name": "initReplayOracle",
-      "discriminator": [
-        27,
-        219,
-        52,
-        69,
-        151,
-        116,
-        200,
-        99
-      ],
-      "accounts": [
-        {
-          "name": "replayAuthority",
-          "signer": true,
-          "relations": [
-            "config"
-          ]
-        },
-        {
-          "name": "payer",
-          "writable": true,
-          "signer": true
-        },
-        {
-          "name": "config",
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  99,
-                  111,
-                  110,
-                  102,
-                  105,
-                  103
-                ]
-              }
-            ]
-          }
-        },
-        {
-          "name": "replayOracle",
-          "writable": true,
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  114,
-                  101,
-                  112,
-                  108,
-                  97,
-                  121,
-                  95,
-                  111,
-                  114,
-                  97,
-                  99,
-                  108,
-                  101
-                ]
-              }
-            ]
-          }
-        },
-        {
-          "name": "systemProgram",
-          "address": "11111111111111111111111111111111"
-        }
-      ],
-      "args": []
-    },
-    {
       "name": "initUser",
       "discriminator": [
         14,
@@ -859,10 +783,6 @@ export type Abhaya = {
         {
           "name": "subId",
           "type": "u16"
-        },
-        {
-          "name": "replay",
-          "type": "bool"
         }
       ]
     },
@@ -1212,86 +1132,6 @@ export type Abhaya = {
       ]
     },
     {
-      "name": "pushReplayPrice",
-      "discriminator": [
-        0,
-        206,
-        127,
-        52,
-        201,
-        121,
-        183,
-        23
-      ],
-      "accounts": [
-        {
-          "name": "replayAuthority",
-          "signer": true,
-          "relations": [
-            "config"
-          ]
-        },
-        {
-          "name": "config",
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  99,
-                  111,
-                  110,
-                  102,
-                  105,
-                  103
-                ]
-              }
-            ]
-          }
-        },
-        {
-          "name": "replayOracle",
-          "writable": true,
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  114,
-                  101,
-                  112,
-                  108,
-                  97,
-                  121,
-                  95,
-                  111,
-                  114,
-                  97,
-                  99,
-                  108,
-                  101
-                ]
-              }
-            ]
-          }
-        }
-      ],
-      "args": [
-        {
-          "name": "args",
-          "type": {
-            "defined": {
-              "name": "replayPriceArgs"
-            }
-          }
-        },
-        {
-          "name": "reset",
-          "type": "bool"
-        }
-      ]
-    },
-    {
       "name": "readOracle",
       "docs": [
         "Read SOL/USD and BTC/USD Pyth prices (Full verification, max age) and log them."
@@ -1629,72 +1469,6 @@ export type Abhaya = {
       "args": []
     },
     {
-      "name": "settleReplayOutcome",
-      "docs": [
-        "Replay markets only: settle from the ReplayOracle once replay_ts >= T."
-      ],
-      "discriminator": [
-        223,
-        246,
-        236,
-        92,
-        1,
-        1,
-        137,
-        198
-      ],
-      "accounts": [
-        {
-          "name": "config",
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  99,
-                  111,
-                  110,
-                  102,
-                  105,
-                  103
-                ]
-              }
-            ]
-          }
-        },
-        {
-          "name": "market",
-          "writable": true
-        },
-        {
-          "name": "replayOracle",
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  114,
-                  101,
-                  112,
-                  108,
-                  97,
-                  121,
-                  95,
-                  111,
-                  114,
-                  97,
-                  99,
-                  108,
-                  101
-                ]
-              }
-            ]
-          }
-        }
-      ],
-      "args": []
-    },
-    {
       "name": "sweepFees",
       "docs": [
         "Permissionless: move taker fees from the vault to the insurance fund."
@@ -1728,6 +1502,10 @@ export type Abhaya = {
               }
             ]
           }
+        },
+        {
+          "name": "market",
+          "writable": true
         },
         {
           "name": "vault",
@@ -1881,19 +1659,6 @@ export type Abhaya = {
       ]
     },
     {
-      "name": "replayOracle",
-      "discriminator": [
-        58,
-        142,
-        250,
-        45,
-        223,
-        111,
-        248,
-        124
-      ]
-    },
-    {
       "name": "userAccount",
       "discriminator": [
         211,
@@ -2026,19 +1791,6 @@ export type Abhaya = {
       ]
     },
     {
-      "name": "replayPriceUpdated",
-      "discriminator": [
-        37,
-        122,
-        48,
-        125,
-        75,
-        109,
-        176,
-        63
-      ]
-    },
-    {
       "name": "settled",
       "discriminator": [
         232,
@@ -2163,68 +1915,58 @@ export type Abhaya = {
     },
     {
       "code": 6019,
-      "name": "replayMismatch",
-      "msg": "Live and replay accounts/markets cannot be mixed"
-    },
-    {
-      "code": 6020,
       "name": "notLiquidatable",
       "msg": "Account is not liquidatable (equity >= maintenance margin)"
     },
     {
-      "code": 6021,
+      "code": 6020,
       "name": "orderNotFound",
       "msg": "Order not found"
     },
     {
-      "code": 6022,
+      "code": 6021,
       "name": "marketHasHolders",
       "msg": "Market still has holders or resting orders"
     },
     {
-      "code": 6023,
+      "code": 6022,
       "name": "mathOverflow",
       "msg": "Arithmetic overflow"
     },
     {
-      "code": 6024,
+      "code": 6023,
       "name": "faucetLimit",
       "msg": "Faucet amount above the per-call cap"
     },
     {
-      "code": 6025,
+      "code": 6024,
       "name": "reduceOnlyViolation",
       "msg": "Reduce-only order would increase the position"
     },
     {
-      "code": 6026,
+      "code": 6025,
       "name": "wrongMarket",
       "msg": "Wrong market for this instruction"
     },
     {
-      "code": 6027,
+      "code": 6026,
       "name": "tooManyOrders",
       "msg": "Too many orders in one batch"
     },
     {
-      "code": 6028,
+      "code": 6027,
       "name": "oracleNotStale",
       "msg": "Oracle is not stale enough to pause the market"
     },
     {
-      "code": 6029,
+      "code": 6028,
       "name": "fundingTooEarly",
       "msg": "Funding was already cranked for this hour"
     },
     {
-      "code": 6030,
+      "code": 6029,
       "name": "rollNotAllowed",
       "msg": "Auto-roll is off or the premium exceeds the user's limit"
-    },
-    {
-      "code": 6031,
-      "name": "replayClockBackwards",
-      "msg": "Replay clock can only move forward"
     }
   ],
   "types": [
@@ -2243,7 +1985,7 @@ export type Abhaya = {
           {
             "name": "oracle",
             "docs": [
-              "Live: Pyth PriceUpdateV2 account (devnet sponsored feed). Replay: ReplayOracle PDA."
+              "Pyth PriceUpdateV2 account (devnet: the sponsored feed account)."
             ],
             "type": "pubkey"
           },
@@ -2373,10 +2115,6 @@ export type Abhaya = {
             "type": "u8"
           },
           {
-            "name": "replay",
-            "type": "u8"
-          },
-          {
             "name": "enabled",
             "type": "u8"
           },
@@ -2385,7 +2123,7 @@ export type Abhaya = {
             "type": {
               "array": [
                 "u8",
-                5
+                6
               ]
             }
           },
@@ -2409,7 +2147,7 @@ export type Abhaya = {
           {
             "name": "oracle",
             "docs": [
-              "Pyth PriceUpdateV2 account (live) or ReplayOracle PDA (replay)."
+              "Pyth PriceUpdateV2 account."
             ],
             "type": "pubkey"
           },
@@ -2468,10 +2206,6 @@ export type Abhaya = {
               "Odd, 3..=13. Default 13."
             ],
             "type": "u8"
-          },
-          {
-            "name": "replay",
-            "type": "bool"
           }
         ]
       }
@@ -2517,13 +2251,6 @@ export type Abhaya = {
             "type": "pubkey"
           },
           {
-            "name": "replayAuthority",
-            "docs": [
-              "Writes the ReplayOracle."
-            ],
-            "type": "pubkey"
-          },
-          {
             "name": "usdcMint",
             "type": "pubkey"
           },
@@ -2542,9 +2269,9 @@ export type Abhaya = {
             "type": "pubkey"
           },
           {
-            "name": "pendingFeesE6",
+            "name": "totalFeesSweptE6",
             "docs": [
-              "Taker fees collected in the vault, not yet swept to insurance."
+              "Total taker fees swept from markets to the insurance fund."
             ],
             "type": "u64"
           },
@@ -2610,7 +2337,7 @@ export type Abhaya = {
                     "name": "assetConfig"
                   }
                 },
-                4
+                2
               ]
             }
           }
@@ -2726,10 +2453,6 @@ export type Abhaya = {
             "type": "pubkey"
           },
           {
-            "name": "replayAuthority",
-            "type": "pubkey"
-          },
-          {
             "name": "takerFeeBps",
             "type": "u16"
           },
@@ -2766,14 +2489,14 @@ export type Abhaya = {
           {
             "name": "expiryTs",
             "docs": [
-              "Outcome expiry (unix s, replay clock for replay assets); 0 for perp."
+              "Outcome expiry (unix s); 0 for perp."
             ],
             "type": "i64"
           },
           {
             "name": "series",
             "docs": [
-              "0 perp, 1 hourly, 2 daily, 3 weekly, 4 demo10m, 5 replay."
+              "0 perp, 1 hourly, 2 daily, 3 weekly, 4 demo10m."
             ],
             "type": "u8"
           },
@@ -2850,7 +2573,7 @@ export type Abhaya = {
           {
             "name": "expiryTs",
             "docs": [
-              "Outcome expiry T (unix s; replay markets: replay clock). 0 for perps."
+              "Outcome expiry T (unix s). 0 for perps."
             ],
             "type": "i64"
           },
@@ -2977,7 +2700,7 @@ export type Abhaya = {
             "type": "u8"
           },
           {
-            "name": "replay",
+            "name": "pad0",
             "type": "u8"
           },
           {
@@ -3002,11 +2725,18 @@ export type Abhaya = {
             }
           },
           {
+            "name": "feesE6",
+            "docs": [
+              "Perp taker fees accrued in the vault, swept to insurance by `sweep_fees`."
+            ],
+            "type": "u64"
+          },
+          {
             "name": "reserved",
             "type": {
               "array": [
                 "u8",
-                64
+                56
               ]
             }
           },
@@ -3489,197 +3219,6 @@ export type Abhaya = {
       }
     },
     {
-      "name": "replayOracle",
-      "docs": [
-        "Prices and clock for replay assets (\"Replay 10 Oct 2025\"). Written only by the",
-        "replay authority from public 1-minute candles (Coinbase primary, Binance cross-check).",
-        "Never read by live markets."
-      ],
-      "serialization": "bytemuck",
-      "repr": {
-        "kind": "c"
-      },
-      "type": {
-        "kind": "struct",
-        "fields": [
-          {
-            "name": "authority",
-            "type": "pubkey"
-          },
-          {
-            "name": "replayTs",
-            "docs": [
-              "Replay clock: the historical time being replayed (unix s)."
-            ],
-            "type": "i64"
-          },
-          {
-            "name": "lastPushTs",
-            "docs": [
-              "Real time of the last push."
-            ],
-            "type": "i64"
-          },
-          {
-            "name": "pricesE6",
-            "docs": [
-              "Indexed by asset id (only replay assets used)."
-            ],
-            "type": {
-              "array": [
-                "u64",
-                4
-              ]
-            }
-          },
-          {
-            "name": "confE6",
-            "type": {
-              "array": [
-                "u64",
-                4
-              ]
-            }
-          },
-          {
-            "name": "sourceTs",
-            "docs": [
-              "Historical candle time each price came from."
-            ],
-            "type": {
-              "array": [
-                "i64",
-                4
-              ]
-            }
-          },
-          {
-            "name": "sourceHash",
-            "docs": [
-              "sha256 of the candle file the replay feeder reads."
-            ],
-            "type": {
-              "array": [
-                "u8",
-                32
-              ]
-            }
-          },
-          {
-            "name": "speed",
-            "docs": [
-              "Replay seconds per real second (informational)."
-            ],
-            "type": "u32"
-          },
-          {
-            "name": "bump",
-            "type": "u8"
-          },
-          {
-            "name": "pad",
-            "type": {
-              "array": [
-                "u8",
-                3
-              ]
-            }
-          },
-          {
-            "name": "reserved",
-            "type": {
-              "array": [
-                "u8",
-                64
-              ]
-            }
-          }
-        ]
-      }
-    },
-    {
-      "name": "replayPriceArgs",
-      "type": {
-        "kind": "struct",
-        "fields": [
-          {
-            "name": "replayTs",
-            "type": "i64"
-          },
-          {
-            "name": "pricesE6",
-            "type": {
-              "array": [
-                "u64",
-                4
-              ]
-            }
-          },
-          {
-            "name": "confE6",
-            "type": {
-              "array": [
-                "u64",
-                4
-              ]
-            }
-          },
-          {
-            "name": "sourceTs",
-            "type": {
-              "array": [
-                "i64",
-                4
-              ]
-            }
-          },
-          {
-            "name": "sourceHash",
-            "type": {
-              "array": [
-                "u8",
-                32
-              ]
-            }
-          },
-          {
-            "name": "speed",
-            "type": "u32"
-          }
-        ]
-      }
-    },
-    {
-      "name": "replayPriceUpdated",
-      "type": {
-        "kind": "struct",
-        "fields": [
-          {
-            "name": "replayTs",
-            "type": "i64"
-          },
-          {
-            "name": "pricesE6",
-            "type": {
-              "array": [
-                "u64",
-                4
-              ]
-            }
-          },
-          {
-            "name": "sourceHash",
-            "type": {
-              "array": [
-                "u8",
-                32
-              ]
-            }
-          }
-        ]
-      }
-    },
-    {
       "name": "rollArgs",
       "type": {
         "kind": "struct",
@@ -3761,7 +3300,7 @@ export type Abhaya = {
             "type": "u8"
           },
           {
-            "name": "replay",
+            "name": "pad1",
             "type": "u8"
           },
           {
@@ -3822,7 +3361,7 @@ export type Abhaya = {
           {
             "name": "perps",
             "docs": [
-              "Indexed by asset id."
+              "Indexed by asset id (0 SOL, 1 BTC)."
             ],
             "type": {
               "array": [
@@ -3831,7 +3370,7 @@ export type Abhaya = {
                     "name": "perpPosition"
                   }
                 },
-                4
+                2
               ]
             }
           },
@@ -3963,11 +3502,6 @@ export type Abhaya = {
       ],
       "type": "i64",
       "value": "1800"
-    },
-    {
-      "name": "replayOracleSeed",
-      "type": "bytes",
-      "value": "[114, 101, 112, 108, 97, 121, 95, 111, 114, 97, 99, 108, 101]"
     },
     {
       "name": "solUsdFeedId",

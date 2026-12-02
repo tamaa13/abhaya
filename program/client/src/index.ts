@@ -10,9 +10,9 @@ export const IDL = idlJson as unknown as Abhaya;
 export const PROGRAM_ID = new PublicKey("VfmiYzf4agsZeQeSLtCNpjyubV7Qbe6fxaiiMkdLxRK");
 
 // ---- assets / sides / series / order enums (u8 on-chain) ----
-export const Asset = { SOL: 0, BTC: 1, SOL_REPLAY: 2, BTC_REPLAY: 3 } as const;
+export const Asset = { SOL: 0, BTC: 1 } as const;
 export const Side = { PERP: 0, ABOVE: 1, BELOW: 2 } as const;
-export const Series = { PERP: 0, HOURLY: 1, DAILY: 2, WEEKLY: 3, DEMO10M: 4, REPLAY: 5 } as const;
+export const Series = { PERP: 0, HOURLY: 1, DAILY: 2, WEEKLY: 3, DEMO10M: 4 } as const;
 export const Status = { ACTIVE: 0, PAUSED: 1, SETTLED: 2 } as const;
 export const Outcome = { UNSET: 0, YES: 1, NO: 2 } as const;
 export const OrderSide = { BID: 0, ASK: 1 } as const;
@@ -29,8 +29,6 @@ export const OUTCOME_MAX_TICKS = 99n;
 export const PERP_PARAMS = {
   [Asset.SOL]: { tickE6: 1_000n, lotsPerUnit: 1_000n }, // $0.001, 0.001 SOL
   [Asset.BTC]: { tickE6: 100_000n, lotsPerUnit: 10_000n }, // $0.10, 0.0001 BTC
-  [Asset.SOL_REPLAY]: { tickE6: 1_000n, lotsPerUnit: 1_000n },
-  [Asset.BTC_REPLAY]: { tickE6: 100_000n, lotsPerUnit: 10_000n },
 } as const;
 
 // ---- Pyth (devnet sponsored PriceUpdateV2 accounts, owner rec5EKMGg6MxZYaMdyBfgwp4d5rB9T1VQH5pJv5LtFJ) ----
@@ -51,7 +49,6 @@ export const configPda = (programId = PROGRAM_ID) => pda([enc("config")], progra
 export const usdcMintPda = (programId = PROGRAM_ID) => pda([enc("usdc_mint")], programId);
 export const vaultPda = (programId = PROGRAM_ID) => pda([enc("vault")], programId);
 export const insurancePda = (programId = PROGRAM_ID) => pda([enc("insurance")], programId);
-export const replayOraclePda = (programId = PROGRAM_ID) => pda([enc("replay_oracle")], programId);
 /** UserAccount (sub-account). Normal users: subId 0. */
 export const userPda = (owner: PublicKey, subId = 0, programId = PROGRAM_ID) =>
   pda([enc("user"), owner.toBytes(), u16le(subId)], programId);
@@ -61,8 +58,9 @@ export const marketPda = (asset: number, side: number, strikeE6: bigint, expiryT
 export const perpMarketPda = (asset: number, programId = PROGRAM_ID) => marketPda(asset, Side.PERP, 0n, 0n, programId);
 
 // ---- UserAccount layout offsets (incl. 8-byte discriminator), for getProgramAccounts memcmp ----
-export const USER_ACCOUNT_SIZE = 1120;
-export const USER_OFFSETS = { owner: 8, subId: 40, hasPerp: 42, replay: 43, collateralE6: 48, lockedE6: 56, perps: 96, legs: 288 } as const;
+export const USER_ACCOUNT_SIZE = 1024;
+/** perps: [PerpPosition; 2] (48 bytes each, by asset id); legs: [OutcomePosition; 8] (96 bytes each). */
+export const USER_OFFSETS = { owner: 8, subId: 40, hasPerp: 42, collateralE6: 48, lockedE6: 56, perps: 96, legs: 192 } as const;
 export const MARKET_SIZE = 8 + 216 + 64 * 2 * 64;
 
 // ---- outcome semantics (matches @abhaya/shared) ----

@@ -1,7 +1,7 @@
 # Abhaya program
 
 Solana program (Anchor) for Abhaya: perps and outcome contracts in one margin account.
-Status: **Day-1 spike**. Only `read_oracle` (spike) is deployed; the trading instructions are being built.
+Status: **building**. Interface: [`INTERFACE.md`](INTERFACE.md) (v0.1). On devnet only the Day-1 spike build (`read_oracle`) is deployed so far.
 
 - Devnet program ID: `VfmiYzf4agsZeQeSLtCNpjyubV7Qbe6fxaiiMkdLxRK`
   ([deploy tx](https://explorer.solana.com/tx/3aq7L8ekX5zNgibw3mzkXATX9AaUc9M4mgPj6rB6cu9aANauMAHrwUd9AzQZLrxxkHZraZt6UtcNUJU4ebYA3pd9?cluster=devnet))
@@ -44,7 +44,7 @@ cargo build-sbf --features bench && cargo test -p abhaya --features bench --test
 ### b) Settlement at an exact timestamp
 
 - **Live markets:** settle with the first Full-verified sponsored update with `publish_time >= T`. The heartbeat means this lands up to ~32 s (SOL) / ~65 s (BTC) after T. This lag is disclosed. An exact-T path (post Hermes `/v2/updates/price/T`, check `prev_publish_time < T <= publish_time`) needs a Pyth API key.
-- **10 Oct 2025 replay cannot be verified on-chain.** The Pyth receiver's Wormhole guardian sets were re-created on 26 Aug 2026, on devnet and mainnet alike: set 0 was created 26 Aug 2026 and expired 5 Sep 2026, and set 1 is the only active set. Updates signed in Oct 2025 can never pass verification again. Replay therefore uses a separate, clearly labelled `ReplayOracle` fed from public exchange candles (see the main README once built).
+- **10 Oct 2025 replay cannot be verified on-chain.** The Pyth receiver's Wormhole guardian sets were re-created on 26 Aug 2026, on devnet and mainnet alike: set 0 was created 26 Aug 2026 and expired 5 Sep 2026, and set 1 is the only active set. Updates signed in Oct 2025 can never pass verification again. The replay feature was then **removed from scope** (product decision, 2 Dec 2026); the program has no replay oracle and no admin-entered prices.
 
 ### c) Compute units of the margin math
 
