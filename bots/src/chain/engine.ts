@@ -164,7 +164,10 @@ export interface Engine {
   /** Optional: batch-read everything a tick will touch for these markets (rate-limited RPCs). */
   prefetch?(marketIds: string[]): Promise<void>;
   /** Cancel all of this bot's orders on the market and place `orders`, atomically. */
-  replaceQuotes(marketId: string, orders: QuoteOrder[]): Promise<string>;
+  /** `expiresAt` (unix s, program v0.5): the quotes stop filling after it. */
+  replaceQuotes(marketId: string, orders: QuoteOrder[], opts?: { expiresAt?: number }): Promise<string>;
+  /** v0.5: cancel expired orders (permissionless); returns the market ids pruned. */
+  pruneExpired?(marketIds?: string[]): Promise<string[]>;
   cancelAll(marketId: string): Promise<string>;
   /**
    * The bot's own (sub-)account for this market: collateral and inventory. The MM uses
@@ -177,6 +180,10 @@ export interface Engine {
   /** The keeper key's SOL balance (rent float + fees), if this engine has one. */
   keeperBalance?(): Promise<number>;
   liquidate(accountAddress: string): Promise<string>;
+  /** MM failover: the primary MM's resting perp order ids (its heartbeat), read fresh. */
+  primaryHeartbeat?(): Promise<{ orderIds: string[] }>;
+  /** v0.4: resolve a liquidated account whose cash is short (no-op otherwise; null). */
+  resolveBankruptcy?(accountAddress: string): Promise<string | null>;
   /** Close perp inventory the keeper's liquidator sub-accounts took over (IOC, reduce-only). */
   unwindLiquidatorInventory(): Promise<string[]>;
   rollProtection(accountAddress: string, fromMarketId: string, toMarketId: string): Promise<RollResult>;

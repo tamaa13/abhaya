@@ -9,7 +9,7 @@ import { AnchorProvider, BN, BorshCoder, EventParser, Program, Wallet } from '@a
 import { ComputeBudgetProgram, PublicKey, Transaction } from '@solana/web3.js';
 import { signAndSendIdempotent } from '../../src/lib/send.ts';
 import type { AccountMeta, Connection, Keypair, TransactionInstruction } from '@solana/web3.js';
-import idlJson from '../../src/chain/idl/abhaya.json' with { type: 'json' };
+import { idlJson } from '../../src/chain/idl/select.ts';
 import type { Abhaya } from '../../src/chain/idl/abhaya.ts';
 import { PROGRAM_ID, configPda, decodeUserAccount, fromE6, perpMarketPda, userPda, vaultPda } from '../../src/chain/layout.ts';
 import { decodeAccount } from '../../src/chain/zc.ts';

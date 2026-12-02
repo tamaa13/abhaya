@@ -384,6 +384,22 @@ impl Env {
         Instruction::new_with_bytes(abhaya::ID, &abhaya::instruction::PlaceOrders { orders }.data(), metas)
     }
 
+    /// v0.5: place_orders_with_expiry (makers passed writable, like order_ix).
+    pub fn orders_exp_ix(&self, owner: &Keypair, market: Pubkey, orders: Vec<OrderArgs>, expires_at: i64, ctx: &[Pubkey], makers: &[Pubkey]) -> Instruction {
+        let mut metas = abhaya::accounts::PlaceOrder { owner: owner.pubkey(), config: config_pda(), user: user_pda(&owner.pubkey(), 0), market }
+            .to_account_metas(None);
+        metas.extend(ctx.iter().map(|k| AccountMeta::new_readonly(*k, false)));
+        metas.extend(makers.iter().map(|k| AccountMeta::new(*k, false)));
+        Instruction::new_with_bytes(abhaya::ID, &abhaya::instruction::PlaceOrdersWithExpiry { orders, expires_at }.data(), metas)
+    }
+
+    /// v0.5: permissionless prune of expired orders whose owners are passed.
+    pub fn prune_ix(&self, market: Pubkey, owners: &[Pubkey]) -> Instruction {
+        let mut metas = abhaya::accounts::PruneExpired { market }.to_account_metas(None);
+        metas.extend(owners.iter().map(|k| AccountMeta::new(*k, false)));
+        Instruction::new_with_bytes(abhaya::ID, &abhaya::instruction::PruneExpired {}.data(), metas)
+    }
+
     pub fn cancel_all_ix(&self, owner: &Keypair, market: Pubkey) -> Instruction {
         Instruction::new_with_bytes(
             abhaya::ID,
@@ -427,20 +443,72 @@ impl Env {
     }
 
     pub fn liquidate_ix(&self, liq_owner: &Keypair, target: Pubkey, perp: Pubkey, max_lots: u64, ctx: &[Pubkey]) -> Instruction {
+        self.liquidate_ix_w(liq_owner, target, perp, max_lots, ctx, &[])
+    }
+
+    /// liquidate with extra WRITABLE accounts (the other perp market when the target rests orders there).
+    pub fn liquidate_ix_w(&self, liq_owner: &Keypair, target: Pubkey, perp: Pubkey, max_lots: u64, ctx: &[Pubkey], writable: &[Pubkey]) -> Instruction {
         let mut metas = abhaya::accounts::Liquidate {
             liquidator_owner: liq_owner.pubkey(),
             config: config_pda(),
             liquidator: user_pda(&liq_owner.pubkey(), 0),
             target,
             perp_market: perp,
-            vault: vault_pda(),
-            insurance: insurance_pda(),
-            token_program: token_program(),
         }
         .to_account_metas(None);
-        metas.extend(ctx.iter().map(|k| AccountMeta::new_readonly(*k, false)));
+        metas.extend(writable.iter().map(|k| AccountMeta::new(*k, false)));
+        metas.extend(ctx.iter().filter(|k| !writable.contains(k)).map(|k| AccountMeta::new_readonly(*k, false)));
         Instruction::new_with_bytes(abhaya::ID, &abhaya::instruction::Liquidate { max_lots }.data(), metas)
     }
+
+    pub fn resolve_ix(&self, target: Pubkey) -> Instruction {
+        Instruction::new_with_bytes(
+            abhaya::ID,
+            &abhaya::instruction::ResolveBankruptcy {}.data(),
+            abhaya::accounts::ResolveBankruptcy {
+                config: config_pda(),
+                target,
+                sol_perp_market: market_pda(0, 0, 0, 0),
+                btc_perp_market: market_pda(1, 0, 0, 0),
+                vault: vault_pda(),
+                insurance: insurance_pda(),
+                token_program: token_program(),
+            }
+            .to_account_metas(None),
+        )
+    }
+
+    pub fn cancel_unbacked_ix(&self, target: Pubkey, market: Pubkey, ctx: &[Pubkey]) -> Instruction {
+        let mut metas = abhaya::accounts::CancelUnbacked { config: config_pda(), target, market }.to_account_metas(None);
+        metas.extend(ctx.iter().map(|k| AccountMeta::new_readonly(*k, false)));
+        Instruction::new_with_bytes(abhaya::ID, &abhaya::instruction::CancelUnbacked {}.data(), metas)
+    }
+
+    /// Stricter solvency (review R5): what positive balances could withdraw at these prices
+    /// (e6 per asset) must not exceed the vault. Negative balances are NOT netted against them.
+    pub fn check_no_shortfall(&self, users: &[Pubkey], markets: &[Pubkey], px_e6: [u64; 2]) -> i128 {
+        let cfg = self.config();
+        let pms: Vec<Market> = (0..2).map(|a| self.market(&cfg.assets[a].perp_market)).collect();
+        let mut positive: i128 = 0;
+        for u in users {
+            let a = self.user(u);
+            let mut v = a.collateral_e6 as i128;
+            for (i, p) in a.perps.iter().enumerate() {
+                v += (p.base_lots as i128 * px_e6[i] as i128).div_euclid(cfg.assets[i].lots_per_unit as i128) + p.quote_e6 as i128;
+                v -= (p.base_lots as i128 * (pms[i].cum_funding as i128 - p.funding_snapshot as i128)) / 1_000_000;
+                v -= abhaya::engine::risk::loss_owed_e12(&a, i, pms[i].cum_loss_long, pms[i].cum_loss_short) / 1_000_000;
+            }
+            positive += v.max(0);
+        }
+        for m in markets {
+            let mk = self.market(m);
+            positive += (mk.escrow_e6 + mk.fees_e6) as i128;
+        }
+        let vault = self.token_balance(&vault_pda()) as i128;
+        assert!(positive <= vault + users.len() as i128, "HIDDEN SHORTFALL: positive claims {positive} > vault {vault}");
+        vault - positive
+    }
+
 
     pub fn close_market_ix(&self, keeper: &Keypair, market: Pubkey, rent_receiver: Pubkey) -> Instruction {
         Instruction::new_with_bytes(

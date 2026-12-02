@@ -36,7 +36,12 @@ test('Market decode round-trip: header fields and book orders at IDL offsets', (
   const user = Keypair.generate().publicKey;
   const bids = fieldOffset('Market', 'bids');
   user.toBuffer().copy(d, bids);
-  d.writeBigUInt64LE(42n, bids + 32);
+  // v0.5 split the 8-byte order id into order_id u32 + expires_at u32 (same 64-byte entry)
+  const v05 = fieldOffset('Market', 'bids') > 0 && (process.env.ABHAYA_IFACE === '0.5');
+  if (v05) {
+    d.writeUInt32LE(42, bids + 32);
+    d.writeUInt32LE(1_796_300_000, bids + 36);
+  } else d.writeBigUInt64LE(42n, bids + 32);
   d.writeBigUInt64LE(7n, bids + 40);
   d.writeBigUInt64LE(37n, bids + 48);
   d.writeBigUInt64LE(50n, bids + 56);
@@ -48,7 +53,10 @@ test('Market decode round-trip: header fields and book orders at IDL offsets', (
   assert.equal(m.status, 2);
   const o = (m.bids as Array<Record<string, unknown>>)[0]!;
   assert.ok((o.user as typeof user).equals(user));
-  assert.equal(o.order_id, 42n);
+  if (v05) {
+    assert.equal(o.order_id, 42);
+    assert.equal(o.expires_at, 1_796_300_000);
+  } else assert.equal(o.order_id, 42n);
   assert.equal(o.client_order_id, 7n);
   assert.equal(o.price_ticks, 37n);
   assert.equal(o.qty_lots, 50n);

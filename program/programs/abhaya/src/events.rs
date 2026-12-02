@@ -9,6 +9,8 @@ pub struct OrderPlaced {
     pub side: u8,
     pub price_ticks: u64,
     pub qty_lots: u64,
+    /// v0.5: unix s after which the order can't fill; 0 = good till cancelled.
+    pub expires_at: i64,
 }
 
 #[event]
@@ -18,7 +20,18 @@ pub struct OrderCancelled {
     pub order_id: u64,
     pub client_order_id: u64,
     pub remaining_lots: u64,
+    /// v0.5: CANCEL_* reason (0 owner, 1 self-trade, 2 out of band, 3 expired, 4 evicted from a
+    /// full book, 5 forced: liquidation / cancel_unbacked, 6 market settled).
+    pub reason: u8,
 }
+
+pub const CANCEL_BY_OWNER: u8 = 0;
+pub const CANCEL_SELF_TRADE: u8 = 1;
+pub const CANCEL_OUT_OF_BAND: u8 = 2;
+pub const CANCEL_EXPIRED: u8 = 3;
+pub const CANCEL_EVICTED: u8 = 4;
+pub const CANCEL_FORCED: u8 = 5;
+pub const CANCEL_SETTLED: u8 = 6;
 
 #[event]
 pub struct Fill {
@@ -100,6 +113,29 @@ pub struct SocializedLoss {
     /// Charged per lot, 1e-12 USDC (rounded up).
     pub per_lot_e12: i64,
     pub open_interest_lots: u64,
+}
+
+/// Bad-debt waterfall, run by resolve_bankruptcy once the account holds no perp and no resting
+/// perp order. deficit = cash shortfall (locked - collateral).
+#[event]
+pub struct BankruptcyResolved {
+    pub user: Pubkey,
+    pub deficit_e6: u64,
+    pub insurance_e6: u64,
+    /// Socialized per asset (0 SOL, 1 BTC) to the side opposite the liquidated position.
+    pub socialized_e6: [u64; 2],
+    pub bad_debt_e6: u64,
+    pub debt_after_e6: u64,
+}
+
+/// A claim credited to an account with debt repays the debt first (into the market fee pool,
+/// swept to the insurance fund).
+#[event]
+pub struct DebtRepaid {
+    pub user: Pubkey,
+    pub market: Pubkey,
+    pub amount_e6: u64,
+    pub debt_after_e6: u64,
 }
 
 #[event]

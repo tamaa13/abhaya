@@ -5,7 +5,7 @@
  * 64-bit integers decode to bigint, pubkeys to PublicKey, arrays to arrays.
  */
 import { PublicKey } from '@solana/web3.js';
-import idlJson from './idl/abhaya.json' with { type: 'json' };
+import { idlJson } from './idl/select.ts';
 
 type IdlType = string | { array: [IdlType, number] } | { defined: { name: string } };
 interface IdlField {

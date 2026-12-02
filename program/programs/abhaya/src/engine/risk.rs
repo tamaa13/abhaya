@@ -215,6 +215,51 @@ pub fn account_risk(u: &UserAccount, cfg: &Config, ctx: &MarginCtx, initial: boo
     })
 }
 
+/// Cash that must back resting perp orders (R2): every resting lot at the UNPROTECTED IM rate
+/// (range + buffer) plus the band, valued at the oracle. Only free cash counts: outcome-leg credit
+/// and unrealized profit can evaporate before a fill, a resting order's backing must not.
+pub fn order_cash_required(u: &UserAccount, cfg: &Config, ctx: &MarginCtx) -> Result<u64> {
+    let mut req: u128 = 0;
+    for a in 0..MAX_ASSETS {
+        let p = &u.perps[a];
+        let lots = p.open_bid_lots as u128 + p.open_ask_lots as u128;
+        if lots == 0 {
+            continue;
+        }
+        let ac = &cfg.assets[a];
+        let px = ctx.oracle(a)?;
+        let bps = ac.range_bps as u128 + ac.buffer_bps as u128 + 2 * ac.buffer_bps as u128;
+        req += (lots * px.price_e6 as u128 * bps).div_ceil(ac.lots_per_unit as u128 * 10_000);
+    }
+    Ok(req.min(u64::MAX as u128) as u64)
+}
+
+/// Does the account pass the initial check (E >= IM with orders, free cash >= 0, resting perp
+/// orders cash-backed)? Errors only on missing/invalid accounts, never on a failed check.
+pub fn initial_ok(u: &UserAccount, cfg: &Config, ctx: &MarginCtx) -> Result<bool> {
+    let free = u.collateral_e6 as i128 - u.locked_e6 as i128;
+    if free < 0 {
+        return Ok(false);
+    }
+    if !has_perp_exposure(u) {
+        return Ok(true);
+    }
+    if free < order_cash_required(u, cfg, ctx)? as i128 {
+        return Ok(false);
+    }
+    // a stale σ means the initial check cannot pass (new risk is paused), not an error here
+    for a in 0..MAX_ASSETS {
+        let has_legs = u.legs.iter().any(|l| l.market != Pubkey::default() && l.qty != 0 && l.asset as usize == a);
+        if has_legs && (u.perps[a].base_lots != 0 || u.perps[a].open_bid_lots != 0 || u.perps[a].open_ask_lots != 0) {
+            if ctx.oracle(a)?.now - cfg.assets[a].sigma_updated_ts > MAX_SIGMA_AGE_SEC {
+                return Ok(false);
+            }
+        }
+    }
+    let r = account_risk(u, cfg, ctx, true, false)?;
+    Ok(r.equity_e6 >= r.im_e6 as i64)
+}
+
 /// Initial-margin check after a risk-changing action: E >= IM (open orders at worst side)
 /// and free cash (collateral - locked) >= 0.
 pub fn require_initial(u: &UserAccount, cfg: &Config, ctx: &MarginCtx) -> Result<AccountRisk> {
@@ -223,6 +268,8 @@ pub fn require_initial(u: &UserAccount, cfg: &Config, ctx: &MarginCtx) -> Result
         // outcomes are fully paid: IM = 0 and leg credit >= 0, so free cash >= 0 is sufficient
         return Ok(AccountRisk { equity_e6: u.collateral_e6 - u.locked_e6 as i64, ..Default::default() });
     }
+    // R2: resting perp orders must be backed by free cash (not leg credit / unrealized profit)
+    require!(u.collateral_e6 - u.locked_e6 as i64 >= order_cash_required(u, cfg, ctx)? as i64, AbhayaError::InsufficientCollateral);
     let r = account_risk(u, cfg, ctx, true, false)?;
     require!(r.equity_e6 >= r.im_e6 as i64, AbhayaError::InsufficientMargin);
     Ok(r)

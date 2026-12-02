@@ -26,9 +26,9 @@ pub const PAUSE_MIN_STALE_SEC: i64 = 1_800;
 /// Maintenance/liquidation keeps using the last σ (never the book).
 #[constant]
 pub const MAX_SIGMA_AGE_SEC: i64 = 6 * 3_600;
-/// Auto-roll window: the keeper may roll only in the last min(1 h, life/4) before expiry.
+/// Auto-roll window: the keeper may roll only in the last min(6 h, life/4) before expiry (v0.5; was 1 h).
 #[constant]
-pub const ROLL_WINDOW_MAX_SEC: i64 = 3_600;
+pub const ROLL_WINDOW_MAX_SEC: i64 = 6 * 3_600;
 /// An unsettled (empty) outcome market cannot be closed in the last 5 minutes before expiry.
 #[constant]
 pub const CLOSE_UNSETTLED_BEFORE_EXPIRY_SEC: i64 = 300;

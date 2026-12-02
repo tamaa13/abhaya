@@ -365,3 +365,17 @@ test('a skipped roll is retried every tick until T − 5 min, each attempt logge
   assert.deepEqual(rollStats.skips, { '1': 20 });
   assert.ok(warns.some(([m, x]) => m.startsWith('roll lapsed') && x.estPremium === 6.1 && x.maxPremium === 5));
 });
+
+test('roll window follows the program maximum: 1 h (v0.4) or 6 h (v0.5); rolls start at the first tick inside it', async () => {
+  const { rollWindow } = await import('../src/keeper/risk.ts');
+  const T = Date.UTC(2026, 11, 3, 8) / 1000;
+  const daily = om({ id: 'd', strike: 64.8, expiry: T, side: 'below', createdTs: T - 86400 });
+  assert.deepEqual(rollWindow(daily, 3600), [T - 3600, T]);
+  assert.deepEqual(rollWindow(daily, 21600), [T - 21600, T], 'v0.5: 6 h (life/4 = 6 h)');
+  const hourly = om({ id: 'h', strike: 72, expiry: T, side: 'above', series: 'predict-hourly', createdTs: T - 3600 });
+  assert.deepEqual(rollWindow(hourly, 21600), [T - 900, T], 'still min(6 h, life/4)');
+  const acct: AccountSnapshot = { address: 'u', owner: 'x', collateral: 100, outcomes: [{ marketId: 'd', yes: 5, no: 0, rollCap: 2 }] };
+  const tgt = om({ id: 'n', strike: 64.8, expiry: T + 86400, side: 'below', series: 'protect-weekly' });
+  assert.equal(planRolls([acct], [daily, tgt], T - 3600).length, 1, 'first second of the (1 h) window');
+  assert.equal(planRolls([acct], [daily, tgt], T - 3601).length, 0);
+});

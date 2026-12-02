@@ -1,4 +1,37 @@
-# Abhaya program interface (v0.3, 2 Dec 2026)
+# Abhaya program interface (v0.5, 3 Dec 2026)
+
+**v0.5 (order time in force, wider roll window; commit `78b546b`; no account size changes, no change to existing instruction arguments):**
+- **New `place_orders_with_expiry(orders: Vec<OrderArgs>, expires_at: i64)`**: same accounts and remaining_accounts as `place_orders`.
+  - Every order in the batch expires at `expires_at` (unix seconds). The batch is refused with `OrderExpired` if it lands at or after `expires_at` (this also protects IOC orders that land late). `expires_at` must be in `1..=u32::MAX`, otherwise `InvalidParams`.
+  - A resting order can fill only while the cluster clock < `expires_at`. Afterwards it is cancelled (reservation released, `OrderCancelled` reason 3) when a taker meets it and passes its owner's UserAccount, or via `prune_expired`. A taker that doesn't pass the owner steps past it.
+  - `place_order`, `place_orders` and `OrderArgs` are **unchanged**: their orders are good till cancelled.
+- **New `prune_expired`** (permissionless). Accounts: market (mut); remaining_accounts: owners' UserAccounts (writable). It cancels every expired order whose owner is passed and fails with `OrderNotFound` if there is none. Suggested for the keeper on each cycle.
+- **`Order` (book entry) layout:** `order_id: u64` became `order_id: u32` + `expires_at: u32` (same 64 bytes; `client_order_id`, `price_ticks`, `qty_lots` unchanged).
+  - Old orders read as `expires_at = 0` (good till cancelled) with the same id.
+  - TS: `order.orderId` and `order.expiresAt` decode as `number`, not `BN`.
+  - With the v0.4 IDL, an expiring order's `orderId` reads as `id + expires_at × 2^32` (price and size stay correct). Switch to the v0.5 IDL before relying on order ids.
+- **Live book:** expired orders don't count as best bid/ask for the outcome credit cap, the funding mid or the post-only cross check. UIs should hide orders with `expires_at != 0 && expires_at <= now`.
+- **Events:** `OrderCancelled.reason` (new last field): 0 owner, 1 self-trade, 2 out of band, 3 expired, 4 evicted from a full book, 5 forced (liquidation, `cancel_unbacked`), 6 market settled. `OrderPlaced.expires_at` (new last field; 0 = good till cancelled).
+- **New error** (appended): `OrderExpired`.
+- **Auto-roll window:** `min(6 h, life/4)` before expiry (was `min(1 h, life/4)`). The new market's expiry must exceed the old one by more than the new leg's window, now up to 6 h. Daily → next daily and weekly → next weekly are fine; hourly-lived legs keep life/4.
+
+**v0.4 (second review, commit `4b53023`; no account size changes):**
+- **Resting perp orders must be backed by free cash:** (collateral − locked) ≥ Σ resting lots × oracle / lots_per_unit × (range + buffer + band) bps. Outcome-leg credit and unrealized profit don't count. Failure → `InsufficientCollateral`. Market makers: keep that much free USDC per perp quote book.
+- **`liquidate`** no longer takes `vault`, `insurance` or `token_program`; `config` is read-only. It cancels the target's resting orders on **every** perp market. If the target has orders on the other perp, pass that Market **writable** in remaining_accounts, otherwise `MissingMarginAccount`. It no longer covers any deficit; it records per-asset liquidation losses (`UserAccount.liq_loss_e6`, `liq_side`).
+- **New `resolve_bankruptcy`** (permissionless). Accounts: config, target, sol_perp_market, btc_perp_market (both mut), vault, insurance, token_program.
+  - Runs when the target holds no perp position and no resting perp order (`StillHasPositions` otherwise) and cash < locked (`NotBankrupt` otherwise).
+  - Waterfall: insurance, then socialized loss per asset weighted by `liq_loss_e6`, then `Config.bad_debt_e6`.
+  - The covered amount becomes `UserAccount.debt_e6`. Emits `BankruptcyResolved` (+ `SocializedLoss`).
+  - Keeper: call it right after the last liquidation of a bankrupt account.
+- **New `cancel_unbacked`** (permissionless). Accounts: config, target (mut), market (mut) + the target's margin context. It cancels the target's resting orders on that market if the target fails the initial check; otherwise `AccountHealthy`.
+- **`claim`** repays `debt_e6` first: the repayment goes to the market fee pool (then `sweep_fees` → insurance); emits `DebtRepaid`.
+- **Reduce-only perp orders** of an account below IM must keep equity ≥ 0 and must not lower E − MM (no dumping at the band edge). Otherwise `InsufficientMargin`.
+- **`roll_protection`:**
+  - The new market's expiry must exceed the old one by more than the new leg's roll window (`min(1 h, life/4)`; from v0.5 `min(6 h, life/4)`); otherwise `WrongMarket`.
+  - The close sells exactly `contracts`; the rest of the old leg is kept to settle.
+- **`Settled`** has a new field `expiry_ts`.
+- **New errors** (appended): `StillHasPositions`, `NotBankrupt`, `AccountHealthy`.
+- **New UserAccount fields** (from reserved): `debt_e6`, `liq_loss_e6[2]`, `liq_side[2]`.
 
 **v0.3 (security fixes, commit `d9fa6e2`; no account size changes, new fields come from reserved bytes):**
 - **Perp price band.** Every perp order must be priced within ±2× the asset's IM buffer of the oracle (SOL ±5%, BTC ±2.5%); otherwise it fails with `BadPrice`. During matching, a resting order outside the band of the current oracle is **cancelled** (`OrderCancelled`), not filled. Pass the oracle in `remaining_accounts` for every perp order.
@@ -267,7 +300,7 @@ Accounts:
 
 Rules:
 1. The new market has the same asset and side, a later expiry, and both markets are active.
-2. The roll happens only inside the window `[T_old − min(1 h, life/4), T_old)`, where life = T_old − created_ts. Otherwise it fails with `RollWindow`.
+2. The roll happens only inside the window `[T_old − min(6 h, life/4), T_old)` (v0.5; it was 1 h), where life = T_old − created_ts. Otherwise it fails with `RollWindow`.
 3. The leg on the old market must hold a position with `roll_max_premium_e6 > 0`. Otherwise it fails with `RollNotAllowed`; this includes a position the user already closed.
 4. `RollArgs` prices are in YES ticks. The order sides follow the held side:
 
