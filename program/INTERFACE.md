@@ -169,8 +169,8 @@ Per asset, for one sub-account:
   - `IM = buffer + max(worst_loss, floor)`, `MM = ceil(IM/2)`.
   - IM is 0 for an asset with no perp (outcomes are fully paid).
 - **Equity:** `E = collateral − locked + Σ perp uPnL at the oracle − unsettled funding + Σ unsettled-leg credit + Σ settled-unclaimed winning legs (1 USDC each)`.
-  - Leg credit = |q| × min(best bid for the held side, model) × (1 − h).
-  - Held-side best bid: YES → best YES bid; NO → 1 − best YES ask.
+  - Leg credit in **initial** checks = |q| × min(best bid for the held side, model) × (1 − h). Held-side best bid: YES → best YES bid; NO → 1 − best YES ask. This blocks extracting book-vs-model value.
+  - Leg credit in **maintenance** (liquidation) = |q| × model × (1 − h), with no book cap. Pulling bids from a thin outcome book can never make a protected account liquidatable.
 - **Initial check** (place order(s), place_protected, withdraw, liquidator after liquidate):
   - Requires E ≥ IM and collateral − locked ≥ 0.
   - Resting perp orders count at the worst side (base + bids, base − asks).
