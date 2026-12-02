@@ -178,9 +178,41 @@ async function fast() {
     const before = state.user;
     set({ oracle, markets, user, wallet, stale: false });
     if (before && user) diff(before, user);
+    helpSettle();
   } catch {
     set({ stale: true });
   }
+}
+
+// ── settling without the keeper ─────────────────────────────────────────────────────────────────────────────────────
+// Settling a market and paying out a position are permissionless. The keeper normally does both within seconds. If it
+// has not, the app asks its own server to (/api/settle: the relay pays): for a market this account holds, 20 s after
+// its time, and the payout 20 s after it is settled; and for one market it is merely looking at, 45 s after its time.
+// One request per market every 30 s from this browser; the server keeps its own short memory too.
+const settleAsked = new Map<string, number>();
+const settledSeen = new Map<string, number>();
+function helpSettle() {
+  const now = Date.now();
+  const nowSec = Math.floor(now / 1000);
+  const ask = (market: string, user: string | null): boolean => {
+    if (now - (settleAsked.get(market) ?? 0) < 30_000) return false;
+    settleAsked.set(market, now);
+    void fetch("/api/settle", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(user ? { market, user } : { market }) })
+      .then(() => fast())
+      .catch(() => {});
+    return true;
+  };
+  const account = state.owner ? userPda(new PublicKey(state.owner)).toBase58() : null;
+  for (const l of state.user?.legs ?? []) {
+    const m = state.markets.get(l.market.id);
+    if (!m?.outcome) continue;
+    if (m.status === "settled") {
+      const seen = settledSeen.get(l.market.id) ?? now;
+      settledSeen.set(l.market.id, seen);
+      if (now - seen >= 20_000) ask(l.market.id, account);
+    } else if (m.status === "active" && nowSec >= m.outcome.expiry + 20) ask(l.market.id, account);
+  }
+  for (const m of state.markets.values()) if (m.outcome && m.status === "active" && nowSec >= m.outcome.expiry + 45 && ask(m.address.toBase58(), null)) break;
 }
 
 /** what changed in the account without this browser doing it: the keeper settled a market or liquidated a perp */

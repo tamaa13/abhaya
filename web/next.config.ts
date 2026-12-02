@@ -19,6 +19,10 @@ const config: NextConfig = {
   // (a second dev server, say one on devnet beside the mock one, needs its own build folder)
   distDir: process.env.ABHAYA_DIST_DIR || ".next",
   outputFileTracingRoot: repo,
+  // (the hero's film is about 230 small frames that only change when the film is rendered again: let browsers keep them)
+  async headers() {
+    return [{ source: "/hero/film/:set/:frame", headers: [{ key: "Cache-Control", value: "public, max-age=604800, stale-while-revalidate=86400" }] }];
+  },
   turbopack: {
     root: repo,
     // (relative alias targets resolve from this folder, not from the root)
