@@ -289,6 +289,94 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
     ...extra,
   ];
 
+  // ---------------- program-account discovery ----------------
+  // The public RPC rate-limits getProgramAccounts per IP and per method (other methods stay
+  // fine). So every scan goes through one cache per kind: a full getProgramAccounts at most every
+  // DISCOVERY_MS, and in between the known accounts are re-read with getMultipleAccounts. If a
+  // scan is refused, the known set keeps working. Only when there is no known set yet (startup)
+  // may one scan go to the send RPC (Helius) instead.
+  const DISCOVERY_MS = Number(process.env.GPA_DISCOVERY_MS ?? 120_000);
+  const SNAPSHOT_MS = 3_000;
+  interface RawAcc {
+    pubkey: PublicKey;
+    data: Buffer;
+  }
+  interface Discovery {
+    at: number;
+    keys: Map<string, PublicKey>;
+    snap?: { at: number; rows: RawAcc[] };
+  }
+  type ScanKind = 'markets' | 'users';
+  const discovery = new Map<ScanKind, Discovery>();
+  const scanSpec: Record<ScanKind, { filters: () => GetProgramAccountsFilter[]; dataSlice?: { offset: number; length: number } }> = {
+    markets: {
+      filters: () => [{ dataSize: accountSize('Market') }, { memcmp: { offset: 0, bytes: bs58.encode(discriminator('Market')) } }],
+      dataSlice: { offset: 0, length: MARKET_HEADER_BYTES },
+    },
+    users: { filters: () => userFilters() },
+  };
+  let lastScanWarn = 0;
+  /** Make a just-created account part of the known set (and drop the short-lived snapshot). */
+  function remember(kind: ScanKind, pk: PublicKey): void {
+    const d = discovery.get(kind);
+    if (d) {
+      d.keys.set(pk.toBase58(), pk);
+      d.snap = undefined;
+    }
+  }
+  function forget(kind: ScanKind): void {
+    const d = discovery.get(kind);
+    if (d) d.snap = undefined;
+  }
+  async function scan(kind: ScanKind): Promise<RawAcc[]> {
+    const spec = scanSpec[kind];
+    const now = Date.now();
+    let d = discovery.get(kind);
+    if (d?.snap && now - d.snap.at < SNAPSHOT_MS) return d.snap.rows;
+    let rows: RawAcc[] | null = null;
+    if (!d || now - d.at >= DISCOVERY_MS) {
+      const run = async (c: Connection) =>
+        (await c.getProgramAccounts(PROGRAM_ID, { commitment: 'confirmed', filters: spec.filters(), ...(spec.dataSlice ? { dataSlice: spec.dataSlice } : {}) })).map((a) => ({
+          pubkey: a.pubkey,
+          data: a.account.data,
+        }));
+      try {
+        rows = await run(conn);
+      } catch (e) {
+        if (!d && o.sendConn && isTransient(e)) {
+          o.log?.warn('program scan refused by the read RPC at startup: one scan via the send RPC', { kind });
+          rows = await run(o.sendConn);
+        } else if (!d) {
+          throw e;
+        } else {
+          d.at = now - DISCOVERY_MS + 30_000; // try discovery again in 30 s
+          if (now - lastScanWarn > 300_000) {
+            lastScanWarn = now;
+            o.log?.warn('program scan refused: using the known accounts', { kind, known: d.keys.size, err: e instanceof Error ? e.message.slice(0, 120) : String(e) });
+          }
+        }
+      }
+      if (rows) {
+        d = { at: now, keys: new Map(rows.map((r) => [r.pubkey.toBase58(), r.pubkey])) };
+        discovery.set(kind, d);
+      }
+    }
+    if (!rows) {
+      const dd = d!;
+      const keys = [...dd.keys.values()];
+      rows = [];
+      for (const c of chunks(keys, 100)) {
+        const infos = await conn.getMultipleAccountsInfo(c, { commitment: 'confirmed', ...(spec.dataSlice ? { dataSlice: spec.dataSlice } : {}) });
+        infos.forEach((inf, i) => {
+          if (inf && inf.owner.equals(PROGRAM_ID)) rows!.push({ pubkey: c[i]!, data: inf.data });
+          else if (!inf) dd.keys.delete(c[i]!.toBase58()); // closed
+        });
+      }
+    }
+    discovery.get(kind)!.snap = { at: now, rows };
+    return rows;
+  }
+
   async function toSnapshot(address: PublicKey, u: UserAccountRaw): Promise<AccountSnapshot> {
     const perps: PerpHolding[] = [];
     for (const p of u.perps) {
@@ -373,6 +461,7 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
       o.log?.info('sub-account created and funded', { owner: owner.publicKey.toBase58(), subId, usdc: first, sig });
       lastTopUpCheck.set(user.toBase58(), 0);
       invalidate(user);
+      remember('users', user);
       if (first < usdc) await topUp(owner, user, usdc, true);
       return user;
     }
@@ -405,11 +494,12 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
   const mmSubs = { loaded: false, byMarket: new Map<string, number>(), free: [] as number[], next: 100 };
   async function loadMmSubs(): Promise<void> {
     const mm = need(o.mm, 'mm');
-    const accs = await conn.getProgramAccounts(PROGRAM_ID, { filters: userFilters([{ memcmp: { offset: USER_OFFSETS.owner, bytes: mm.publicKey.toBase58() } }]) });
+    const mine = mm.publicKey.toBuffer();
+    const accs = (await scan('users')).filter((a) => a.data.subarray(USER_OFFSETS.owner, USER_OFFSETS.owner + 32).equals(mine));
     mmSubs.byMarket.clear();
     mmSubs.free = [];
     for (const a of accs) {
-      const u = decodeUserAccount(a.account.data);
+      const u = decodeUserAccount(a.data);
       if (u.subId < 100) continue;
       mmSubs.next = Math.max(mmSubs.next, u.subId + 1);
       if (u.legs.length === 0) mmSubs.free.push(u.subId);
@@ -437,14 +527,11 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
     cluster: o.cluster,
 
     async listMarkets() {
-      const accs = await conn.getProgramAccounts(PROGRAM_ID, {
-        filters: [{ dataSize: accountSize('Market') }, { memcmp: { offset: 0, bytes: bs58.encode(discriminator('Market')) } }],
-        dataSlice: { offset: 0, length: MARKET_HEADER_BYTES },
-      });
+      const accs = await scan('markets');
       const out: Market[] = [];
       const seen = new Set<string>();
       for (const a of accs) {
-        const raw = decodeAccountPartial<Rec>('Market', a.account.data);
+        const raw = decodeAccountPartial<Rec>('Market', a.data);
         const bot = toBot(a.pubkey, raw);
         const prev = markets.get(bot.id);
         markets.set(bot.id, { pk: a.pubkey, raw: { ...(prev?.raw ?? {}), ...raw }, bot });
@@ -476,6 +563,7 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
       );
       const sigs: string[] = [];
       for (const c of chunks(ixs, 4)) sigs.push(await send(c, [keeper], 400_000));
+      for (const m of list) remember('markets', marketPda(m.asset, m.side, toE6(m.strike), BigInt(m.expiry)));
       return sigs;
     },
 
@@ -484,6 +572,7 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
       const ix = await program.methods.closeMarket().accountsPartial({ keeper: keeper.publicKey, config, market: new PublicKey(id), rentReceiver: keeper.publicKey }).instruction();
       const sig = await send([ix], [keeper], 100_000);
       markets.delete(id);
+      forget('markets');
       return sig;
     },
 
@@ -523,14 +612,18 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
       const payer = need(o.keeper ?? o.mm, 'keeper');
       const market = new PublicKey(id);
       const holders = new Map<string, PublicKey>();
-      // A leg sits in one of the leg slots: memcmp the market key at each slot offset.
-      const slots = (accountSize('UserAccount') - USER_OFFSETS.legs) / LEG_SIZE;
-      for (let i = 0; i < Math.floor(slots); i++) {
-        const accs = await conn.getProgramAccounts(PROGRAM_ID, {
-          filters: userFilters([{ memcmp: { offset: USER_OFFSETS.legs + i * LEG_SIZE, bytes: market.toBase58() } }]),
-          dataSlice: { offset: 0, length: 0 },
-        });
-        for (const a of accs) holders.set(a.pubkey.toBase58(), a.pubkey);
+      // A leg sits in one of the leg slots: compare the market key at each slot offset
+      // (one cached user scan instead of one getProgramAccounts per slot).
+      const slots = Math.floor((accountSize('UserAccount') - USER_OFFSETS.legs) / LEG_SIZE);
+      const key = market.toBuffer();
+      for (const a of await scan('users')) {
+        for (let i = 0; i < slots; i++) {
+          const off = USER_OFFSETS.legs + i * LEG_SIZE;
+          if (a.data.subarray(off, off + 32).equals(key)) {
+            holders.set(a.pubkey.toBase58(), a.pubkey);
+            break;
+          }
+        }
       }
       const ixs = await Promise.all([...holders.values()].map((user) => program.methods.claim().accountsPartial({ market, user }).instruction()));
       for (const c of chunks(ixs, 8)) await send(c, [payer], 400_000);
@@ -625,8 +718,8 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
     },
 
     async listAccounts() {
-      const accs = await conn.getProgramAccounts(PROGRAM_ID, { filters: userFilters([{ memcmp: { offset: USER_OFFSETS.hasPerp, bytes: bs58.encode(Buffer.from([1])) } }]) });
-      return Promise.all(accs.map((a) => toSnapshot(a.pubkey, decodeUserAccount(a.account.data))));
+      const accs = (await scan('users')).filter((a) => a.data[USER_OFFSETS.hasPerp] === 1);
+      return Promise.all(accs.map((a) => toSnapshot(a.pubkey, decodeUserAccount(a.data))));
     },
 
     async liquidate(address) {
