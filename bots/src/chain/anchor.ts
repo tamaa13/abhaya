@@ -103,6 +103,20 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
     tx.feePayer = signers[0]!.publicKey;
     return sendAndConfirmTransaction(conn, tx, signers, { commitment: 'confirmed' });
   }
+  /**
+   * Quote updates: preflight-simulated (program errors still throw here) but not awaited for
+   * confirmation. Confirmation polling was most of the RPC load and made a 42-book tick take ~2 min.
+   * The next tick re-reads the book, so a dropped tx is simply requoted.
+   */
+  let bh: { at: number; value: string } | null = null;
+  async function sendFast(ixs: TransactionInstruction[], signers: Keypair[], cu = o.cuLimit ?? 600_000): Promise<string> {
+    if (!bh || Date.now() - bh.at > 20_000) bh = { at: Date.now(), value: (await conn.getLatestBlockhash('confirmed')).blockhash };
+    const tx = new Transaction().add(ComputeBudgetProgram.setComputeUnitLimit({ units: cu }), ...ixs);
+    tx.feePayer = signers[0]!.publicKey;
+    tx.recentBlockhash = bh.value;
+    tx.sign(...signers);
+    return conn.sendRawTransaction(tx.serialize(), { skipPreflight: false, preflightCommitment: 'confirmed', maxRetries: 3 });
+  }
 
   // ---------------- config ----------------
   async function getConfig(maxAgeMs = 30_000): Promise<Rec> {
@@ -498,7 +512,7 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
       if (args.length) {
         ixs.push(await program.methods.placeOrders(args.slice(0, 8)).accountsPartial({ owner: mm.publicKey, config, user, market: m.pk }).remainingAccounts(remaining).instruction());
       }
-      const sig = await send(ixs, [mm]);
+      const sig = await sendFast(ixs, [mm]);
       invalidate(m.pk, user);
       return sig;
     },
@@ -507,7 +521,7 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
       const mm = need(o.mm, 'mm');
       const m = await cachedMarket(id);
       const { user } = await mmSubFor(m.bot);
-      const sig = await send([await program.methods.cancelAll().accountsPartial({ owner: mm.publicKey, user, market: m.pk }).instruction()], [mm], 200_000);
+      const sig = await sendFast([await program.methods.cancelAll().accountsPartial({ owner: mm.publicKey, user, market: m.pk }).instruction()], [mm], 200_000);
       invalidate(m.pk, user);
       return sig;
     },

@@ -27,6 +27,8 @@ export interface MmDeps {
    */
   maxPriceAge?: Partial<Record<Asset, number>>;
   minRequoteSec?: { perp: number; outcome: number };
+  /** Markets requoted in parallel (default 4). */
+  concurrency?: number;
 }
 
 export interface MmState {
@@ -98,8 +100,8 @@ export async function mmTick(d: MmDeps, s: MmState, wallNow: number, markets: re
   } catch (e) {
     r.errors.push(`prefetch: ${errMsg(e)}`);
   }
-  for (const m of markets) {
-    if (!d.assets.includes(m.asset)) continue;
+  const one = async (m: Market): Promise<void> => {
+    if (!d.assets.includes(m.asset)) return;
     const q = quotes.get(m.asset) ?? null;
     try {
       if (m.kind === 'perp') {
@@ -107,14 +109,14 @@ export async function mmTick(d: MmDeps, s: MmState, wallNow: number, markets: re
         const inv = own.perp?.marketId === m.id ? own.perp.size : 0;
         const cfg = d.perpCfg?.[m.asset] ?? DEFAULT_PERP_QUOTES[m.asset];
         await apply(m.id, q ? perpQuotes(q.price, q.conf, inv, cfg) : [], minReq.perp);
-        continue;
+        return;
       }
       const om = m as OutcomeMarket;
-      if (om.settled) continue;
+      if (om.settled) return;
       const sg = om.sigma ?? sigma.get(om.asset);
       if (!q || sg === undefined) {
         await apply(om.id, [], 0);
-        continue;
+        return;
       }
       const own = await d.engine.ownAccount(om.id);
       const pos = own.outcomes.find((p) => p.marketId === om.id);
@@ -126,6 +128,10 @@ export async function mmTick(d: MmDeps, s: MmState, wallNow: number, markets: re
     } catch (e) {
       r.errors.push(`${m.id}: ${errMsg(e)}`);
     }
-  }
+  };
+  // Perps first, then outcomes nearest expiry first; a few in flight at once.
+  const order = [...markets].sort((a, b) => (a.kind === 'perp' ? -1 : b.kind === 'perp' ? 1 : a.expiry - b.expiry));
+  const conc = Math.max(1, d.concurrency ?? 4);
+  for (let i = 0; i < order.length; i += conc) await Promise.all(order.slice(i, i + conc).map(one));
   return r;
 }
