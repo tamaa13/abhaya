@@ -599,12 +599,15 @@ input[type="number"]::-webkit-outer-spin-button {
   .hero-track {
     height: auto;
   }
+  /* the last frame as a still: the whole object, a little smaller and to the right of the headline (film.ts STILL) */
   .hero-still {
-    transform: translate(-50%, -50%);
+    height: calc(min(100%, calc(100vw / 0.7 / 1.6)) * 0.8);
+    transform: translate(calc(-50% + 18vw), -50%);
   }
 }
 @media (prefers-reduced-motion: reduce) and (max-width: 767px) {
   .hero-still {
+    height: auto;
     transform: translateX(-50%);
   }
 }

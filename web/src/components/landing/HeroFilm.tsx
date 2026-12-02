@@ -112,8 +112,9 @@ export function HeroFilm({ c }: { c: HeroCopy }) {
         if (q && inside) {
           at[k] = q;
           m.style.transform = `translate3d(${q.x.toFixed(1)}px, ${q.y.toFixed(1)}px, 0)`;
-          // the label reads away from the nearer edge (the far end of the blade always reads inward)
-          m.dataset.flip = k === "glassEnd" || q.x > W * 0.62 ? "1" : "0";
+          // the label reads away from the nearer edge. The blade's far end reads outward, into the empty ground beside
+          // the object, whenever there is room for its words there.
+          m.dataset.flip = (k === "glassEnd" ? W - q.x < 270 : q.x > W * 0.62) ? "1" : "0";
         }
       });
       // the clearance between the low and the steel, drawn as a dimension
@@ -125,7 +126,8 @@ export function HeroFilm({ c }: { c: HeroCopy }) {
         g.style.opacity = o.toFixed(3);
         g.style.visibility = o < 0.01 ? "hidden" : "visible";
         if (a && b && o > 0) {
-          g.style.transform = `translate3d(${a.x.toFixed(1)}px, ${a.y.toFixed(1)}px, 0)`;
+          // (drawn beside the pin, not on it)
+          g.style.transform = `translate3d(${(a.x - 16).toFixed(1)}px, ${a.y.toFixed(1)}px, 0)`;
           g.style.height = `${(b.y - a.y).toFixed(1)}px`;
         }
       }
@@ -134,7 +136,7 @@ export function HeroFilm({ c }: { c: HeroCopy }) {
     const paint = () => {
       const i = frameAt(set, shown);
       const k = nearest(images, i);
-      const p = place(set, W, H, shown);
+      const p = place(set, W, H, shown, reduce);
       if (k !== null) {
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         ctx.fillStyle = GROUND;
@@ -143,7 +145,8 @@ export function HeroFilm({ c }: { c: HeroCopy }) {
         if (drawn < 0 && still.current) still.current.style.visibility = "hidden";
         drawn = k;
       }
-      lay(shown, i, p);
+      // (the numbers follow the frame that is actually on screen, which may be a neighbour of the one wanted)
+      lay(shown, k ?? i, p);
     };
 
     const tick = (now: number) => {
@@ -168,8 +171,8 @@ export function HeroFilm({ c }: { c: HeroCopy }) {
     /** fetch the frames in order, a few at a time */
     const fetchFrames = (withIntro: boolean) => {
       const mine = ++token;
-      const order = loadOrder(set, withIntro && !reduce);
-      if (reduce) order.unshift(set.frames - 1);
+      // (under reduced motion only the last frame is ever shown: fetch that one and nothing else)
+      const order = reduce ? [set.frames - 1] : loadOrder(set, withIntro);
       let next = 0;
       const pump = () => {
         if (!alive || mine !== token) return;
@@ -212,7 +215,7 @@ export function HeroFilm({ c }: { c: HeroCopy }) {
     };
 
     size();
-    lay(shown, frameAt(set, shown), place(set, W, H, shown));
+    lay(shown, frameAt(set, shown), place(set, W, H, shown, reduce));
     fetchFrames(document.documentElement.dataset.loader === "run");
     window.addEventListener("scroll", kick, { passive: true });
     window.addEventListener("resize", onResize);
@@ -276,7 +279,7 @@ export function HeroFilm({ c }: { c: HeroCopy }) {
           {/* the numbers, on the object. The film itself carries no text. */}
           <div className="pointer-events-none absolute inset-0 z-[5]" aria-hidden>
             <Mark put={(n) => (marks.current.glass = n)} value={c.bare} label="Liquidation without protection" />
-            <Mark put={(n) => (marks.current.glassEnd = n)} value={c.bare} label="Liquidation without protection" below />
+            <Mark put={(n) => (marks.current.glassEnd = n)} value={c.bare} label="Liquidation without protection" />
             <Mark put={(n) => (marks.current.wick = n)} value={c.wickLow} label={`The wick, ${c.liquidatedAt} UTC`} below far />
             <Mark put={(n) => (marks.current.low = n)} value={c.low} label={`The low, ${c.lowAt} UTC`} level />
             <Mark put={(n) => (marks.current.base = n)} value={c.covered} label="Liquidation with protection" below />

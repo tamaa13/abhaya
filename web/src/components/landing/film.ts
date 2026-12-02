@@ -56,6 +56,9 @@ const SHIFT = [
   [1, 0],
 ] as const;
 
+/** where the last frame sits when it is shown as a still (reduced motion): the same numbers are in globals.css (.hero-still) */
+const STILL = { scale: 0.8, shift: 0.18 } as const;
+
 export type Placement = { x: number; y: number; scale: number };
 
 /**
@@ -64,13 +67,15 @@ export type Placement = { x: number; y: number; scale: number };
  *     frame's width at most) would not fit across; centred, moved right by SHIFT.
  *   tall (phone set): the frame fills the stage's width and sits low, leaving the top for the words.
  */
-export function place(set: FilmSet, W: number, H: number, s: number): Placement {
+export function place(set: FilmSet, W: number, H: number, s: number, still = false): Placement {
   if (set.key === "m") {
     const scale = Math.min(W / set.w, (H * 0.74) / set.h);
     return { x: (W - set.w * scale) / 2, y: H - set.h * scale - H * 0.02, scale };
   }
-  const scale = Math.min(H / set.h, W / (0.7 * set.w));
-  return { x: (W - set.w * scale) / 2 + along(SHIFT, s) * W, y: (H - set.h * scale) / 2, scale };
+  const fit = Math.min(H / set.h, W / (0.7 * set.w));
+  // still (reduced motion): the last frame, the whole object, a little smaller and to the right of the headline
+  if (still) return { x: (W - set.w * fit * STILL.scale) / 2 + STILL.shift * W, y: (H - set.h * fit * STILL.scale) / 2, scale: fit * STILL.scale };
+  return { x: (W - set.w * fit) / 2 + along(SHIFT, s) * W, y: (H - set.h * fit) / 2, scale: fit };
 }
 
 /** a tracked point of frame i, in stage pixels (null when the thing is not in the film yet) */

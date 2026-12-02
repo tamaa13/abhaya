@@ -18,9 +18,11 @@ the picture and the page cannot disagree.
 Monochrome. Studio softboxes only: no emissive material, no bloom, no glare, no compositing. Self-contained: needs
 only Blender (5.x) and this folder.
 
-  blender -b --factory-startup -P candles.py -- --shot final                      one still
-  blender -b --factory-startup -P candles.py -- --shot board                      the five storyboard frames
+  blender -b --factory-startup -P candles.py -- --shot film                       the scroll film, 151 frames, 1600x1000
+  blender -b --factory-startup -P candles.py -- --shot film --portrait            the same film framed for a phone, 720x1080
+  blender -b --factory-startup -P candles.py -- --shot board                      the six storyboard frames
   blender -b --factory-startup -P candles.py -- --shot final --draft              quick look (low samples, half size)
+  (film frames are skipped if they exist: add --overwrite, or --start / --end for a range)
 """
 import argparse
 import json
@@ -53,13 +55,18 @@ def parse_args():
     ap = argparse.ArgumentParser()
     ap.add_argument("--shot", default="final")
     ap.add_argument("--minutes", type=int, default=15, help="candle length")
-    ap.add_argument("--support", default="hang", choices=["hang", "stand"], help="candles hang from twin rails, or stand on pins")
+    ap.add_argument("--support", default="stand", choices=["hang", "stand"], help="candles stand on pins (the version Tama approved), or hang from twin rails")
+    ap.add_argument("--portrait", action="store_true", help="the mobile framing (720x1080 unless --res is given)")
+    ap.add_argument("--frames", type=int, default=151, help="film length; progress = frame / (frames - 1)")
+    ap.add_argument("--start", type=int, default=0)
+    ap.add_argument("--end", type=int, default=-1)
+    ap.add_argument("--overwrite", action="store_true")
     ap.add_argument("--progress", type=float, default=None, help="override the camera progress of the shot (0 front .. 1 tilt)")
-    ap.add_argument("--res", default="1600x1000")
+    ap.add_argument("--res", default="")
     ap.add_argument("--samples", type=int, default=320)
     ap.add_argument("--draft", action="store_true")
     ap.add_argument("--exposure", type=float, default=0.0)
-    ap.add_argument("--fill", type=float, default=0.62, help="share of the frame width the object takes")
+    ap.add_argument("--fill", type=float, default=0.0, help="share of the frame width the whole object takes in the last frame (0 = 0.62 landscape, 0.90 portrait)")
     ap.add_argument("--out", default=os.path.join(HERE, ".render", "candles"))
     ap.add_argument("--tag", default="")
     ap.add_argument("--cpu", action="store_true")
@@ -401,8 +408,9 @@ def build_static(L, M):
                     objs.append(screw(f"fs{s}{ax}{ay}", xp + ax * 0.098, ay * 0.098, 0.022, 0.017, M["black"]))
             inner = s * (L.x_post - ps)
             x0, x1 = sorted((inner - s * 0.17, inner))
-            objs.append(box(f"shelf{s}", (x0, -0.13, zl - t / 2 - 0.034), (x1, 0.13, zl - t / 2), M["black"], 0.006))
-            objs.append(box(f"clamp{s}", (x0, -0.13, zl + t / 2), (x1, 0.13, zl + t / 2 + 0.024), M["black"], 0.006))
+            # (a hair of air between the blade and what clamps it: coincident faces under glass flicker)
+            objs.append(box(f"shelf{s}", (x0, -0.13, zl - t / 2 - 0.034), (x1, 0.13, zl - t / 2 - 0.0008), M["black"], 0.006))
+            objs.append(box(f"clamp{s}", (x0, -0.13, zl + t / 2 + 0.0008), (x1, 0.13, zl + t / 2 + 0.024), M["black"], 0.006))
             for sy in (-1, 1):
                 objs.append(screw(f"cs{s}{sy}", (x0 + x1) / 2, sy * 0.075, zl + t / 2 + 0.024, 0.02, M["wick"]))
 
@@ -514,12 +522,23 @@ def studio(zmin, cz):
 # It opens close on the calm candles and pulls back and up as the crash arrives; the last key frames the whole object
 # (its target and distance are fitted to the finished object's bounding box).
 CAM = [
-    (0.00, 8.0, -9.0, -0.95, 1.80, 3.3),         # calm: close on the first candles under the rails
+    (0.00, 8.0, -9.0, -0.95, 1.80, 3.3),         # calm: close on the first candles
+    (0.12, 8.0, -9.0, -0.95, 1.80, 3.3),         # (held while they arrive)
     (0.20, 10.0, -11.0, -0.55, 1.95, 3.6),       # the first crash candle comes down
     (0.36, 12.0, -14.0, -0.32, 1.52, 3.0),       # 20:59: its wick reaches the glass (close)
     (0.56, 20.0, -18.0, -0.10, 1.32, 5.0),       # the fall goes through the glass
-    (0.74, 27.0, -22.0, 0.02, 1.10, 6.3),        # the low hangs above the steel
+    (0.74, 27.0, -22.0, 0.02, 1.10, 6.3),        # the low stops above the steel
     (1.00, 35.0, -27.0, None, None, None),       # the whole object
+]
+# the same beats framed for a phone held upright: narrower, taller, so the base and the gap are in frame early
+CAM_PORTRAIT = [
+    (0.00, 8.0, -9.0, -0.98, 1.50, 2.35),
+    (0.12, 8.0, -9.0, -0.98, 1.50, 2.35),
+    (0.20, 10.0, -11.0, -0.66, 1.55, 2.35),
+    (0.36, 12.0, -14.0, -0.34, 1.36, 2.05),
+    (0.56, 20.0, -18.0, 0.30, 1.16, 3.0),         # centred on the fall, not on the row: the ends are out of frame
+    (0.74, 27.0, -22.0, 0.38, 1.02, 3.5),
+    (1.00, 35.0, -27.0, None, None, None),
 ]
 TAN_HALF = 18.0 / 110.0                          # 110 mm lens on a 36 mm sensor
 
@@ -563,23 +582,32 @@ def fit(cam, pts, res, fill, el, yaw):
     for _ in range(44):
         m = (a + b) / 2
         w, h, _, _ = place(m)
-        if w > fill or h > 0.70:
+        if w > fill or h > (0.70 if res[0] >= res[1] else 0.80):
             a = m
         else:
             b = m
     _, _, mx, my = place(b)
-    return c, b, mx - 0.5, (my - 0.5) * res[1] / res[0]
+    big = max(res)                                # lens shift is in units of the longer side
+    return c, b, (mx - 0.5) * res[0] / big, (my - 0.5) * res[1] / big
+
+
+_keys = {}
 
 
 def aim(cam, pts, res, fill, progress):
-    """Place the camera for a scroll progress 0..1, easing between the keys."""
-    keys = []
-    for s, el, yaw, tx, tz, wf in CAM:
-        if tx is None:
-            c, dist, sx, sy = fit(cam, pts, res, fill, el, yaw)
-        else:
-            c, dist, sx, sy = Vector((tx, 0.0, tz)), wf / (2 * TAN_HALF), 0.0, 0.0
-        keys.append((s, el, yaw, c, dist, sx, sy))
+    """Place the camera for a scroll progress 0..1, easing between the keys (it comes to rest on each beat)."""
+    portrait = res[0] < res[1]
+    if portrait not in _keys:
+        keys = []
+        across = TAN_HALF * min(1.0, res[0] / res[1])     # half the frame's width per unit of distance
+        for s, el, yaw, tx, tz, wf in (CAM_PORTRAIT if portrait else CAM):
+            if tx is None:
+                c, dist, sx, sy = fit(cam, pts, res, fill, el, yaw)
+            else:
+                c, dist, sx, sy = Vector((tx, 0.0, tz)), wf / (2 * across), 0.0, 0.0
+            keys.append((s, el, yaw, c, dist, sx, sy))
+        _keys[portrait] = keys
+    keys = _keys[portrait]
     progress = min(1.0, max(0.0, progress))
     k = max(i for i in range(len(keys) - 1) if keys[i][0] <= progress)
     a, b = keys[k], keys[k + 1]
@@ -658,9 +686,32 @@ def board(n):
     ]
 
 
+# ----------------------------------------------------------------------------- the film
+# When each candle is lowered onto its pin, in scroll progress (start, in place). The beats sit on the camera keys:
+# 0.12 calm complete, 0.20 the first crash candle on its way, 0.36 its wick at the glass, 0.56 the fall through the
+# glass, 0.66-0.78 the low held above the steel, 1.00 the whole row.
+ARRIVE = [(0.00, 0.06), (0.03, 0.09), (0.06, 0.12), (0.12, 0.36), (0.38, 0.50), (0.46, 0.66), (0.78, 0.88), (0.84, 0.94)]
+DROP = 2.2                                       # how far above its place a candle starts: out of frame
+
+
+def film_state(s, n):
+    assert n == len(ARRIVE), "the film is timed for 15-minute candles"
+    out = []
+    for a, b in ARRIVE:
+        if s < a:
+            out.append(None)
+        elif s >= b:
+            out.append(0.0)
+        else:
+            t = (s - a) / (b - a)
+            out.append(DROP * (1.0 - t) ** 3)    # eases into place: fast at first, slow as it lands
+    return out
+
+
 def main():
     args = parse_args()
-    res = tuple(int(v) for v in args.res.split("x"))
+    res = tuple(int(v) for v in (args.res or ("720x1080" if args.portrait else "1600x1000")).split("x"))
+    fill = args.fill or (0.90 if res[0] < res[1] else 0.62)
     os.makedirs(args.out, exist_ok=True)
     for ob in list(bpy.data.objects):
         bpy.data.objects.remove(ob, do_unlink=True)
@@ -675,18 +726,72 @@ def main():
     zs = [p.z for p in pts]
     studio(-L.base_h - 0.03, (min(zs) + max(zs)) / 2)
     cam = make_camera(res)
-    frames = board(L.n)
-    if args.shot != "board":
-        frames = [f for f in frames if args.shot in f[0]] or [frames[-1]]
-    for name, progress, state in frames:
+
+    def shoot(path, progress, state):
         for i, group in enumerate(candles):
             for ob in group:
                 ob.hide_render = state[i] is None
                 ob.location.z = state[i] or 0.0
-        aim(cam, pts, res, args.fill, progress if args.progress is None else args.progress)
-        bpy.context.scene.render.filepath = os.path.join(args.out, f"{name}{args.tag}.png")
+        aim(cam, pts, res, fill, progress)
+        bpy.context.scene.render.filepath = path
         bpy.ops.render.render(write_still=True)
-        print("[candles] wrote", bpy.context.scene.render.filepath, flush=True)
+        print("[candles] wrote", path, flush=True)
+
+    if args.shot == "track":
+        # No rendering: where the things the page labels sit in every frame, as fractions of the frame (x right, y
+        # down), for the desktop and the phone framing. The page draws its numbers there, so no text is in the film.
+        low, first = L.low, 3
+        zl, b_half = L.z_liq, L.slot / 2 + 0.19
+        sc = bpy.context.scene
+        doc = {}
+        for name, r, n in (("desktop", (1600, 1000), 151), ("mobile", (720, 1080), 76)):
+            sc.render.resolution_x, sc.render.resolution_y, sc.render.resolution_percentage = r[0], r[1], 100
+            f_ = args.fill or (0.90 if r[0] < r[1] else 0.62)
+            pts3 = {"glass": [], "glassEnd": [], "wick": [], "low": [], "steel": [], "base": []}
+            for f in range(n):
+                s_ = f / (n - 1)
+                st = film_state(s_, L.n)
+                aim(cam, pts, r, f_, s_)
+                where = {
+                    # the blade's front edge: beside the first crash candle (for the close frames) and past the last
+                    # candle (for the wide ones), so the figure never sits on a candle
+                    "glass": Vector((L.x[first] + 0.55, -b_half, zl)),
+                    "glassEnd": Vector((L.x[-1] + 0.30, -b_half, zl)),
+                    "wick": None if st[first] is None else Vector((L.x[first], 0.0, L.Z(L.cs[first]["l"]) + st[first])),
+                    "low": None if st[low] is None else Vector((L.x[low], 0.0, L.Z(L.cs[low]["l"]) + st[low])),
+                    "steel": Vector((L.x[low], 0.0, 0.0)),
+                    # under the base's front, below the low: where the steel's own figure is written, on the dark ground
+                    "base": Vector((L.x[low], -L.depth / 2, -L.base_h - 0.03)),
+                }
+                for k, v in where.items():
+                    if v is None:
+                        pts3[k].append(None)
+                    else:
+                        q = world_to_camera_view(sc, cam, v)
+                        pts3[k].append([round(q.x, 4), round(1.0 - q.y, 4)])
+            doc[name] = {"frames": n, "w": r[0], "h": r[1], "points": pts3}
+        doc["note"] = "Written by web/assets/blender/candles.py --shot track. Do not edit by hand."
+        doc["arrive"] = ARRIVE
+        path = os.path.normpath(os.path.join(HERE, "..", "..", "src", "content", "hero-film.json"))
+        json.dump(doc, open(path, "w"), separators=(",", ":"))
+        print("[candles] wrote", path, flush=True)
+        return
+    if args.shot == "film":
+        out = os.path.join(HERE, ".render", "film", "mobile" if res[0] < res[1] else "desktop")
+        os.makedirs(out, exist_ok=True)
+        last = args.frames - 1 if args.end < 0 else args.end
+        for f in range(args.start, last + 1):
+            path = os.path.join(out, f"f{f:03d}.png")
+            if os.path.exists(path) and not args.overwrite:
+                continue
+            s = f / (args.frames - 1)
+            shoot(path, s, film_state(s, L.n))
+        return
+    frames = board(L.n)
+    if args.shot != "board":
+        frames = [f for f in frames if args.shot in f[0]] or [frames[-1]]
+    for name, progress, state in frames:
+        shoot(os.path.join(args.out, f"{name}{args.tag}.png"), progress if args.progress is None else args.progress, state)
 
 
 main()
