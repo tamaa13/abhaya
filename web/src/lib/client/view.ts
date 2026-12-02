@@ -88,6 +88,29 @@ export function summarize(a: AccountState, v: Venue): Summary {
 }
 
 /** the side of an outcome market that protects a perp: a long is hurt below, a short above */
+/** What the chain itself says about the venue's upkeep (no server of ours is asked): see health(). */
+export type Health = {
+  /** assets whose perp book has no quote on one side right now */
+  liquidityPaused: Asset[];
+  /** unix seconds since when the keeper's work has been late (funding not cranked, or a market not settled), or null */
+  keeperDelayedSince: number | null;
+};
+
+/**
+ * Upkeep signals, read from accounts only:
+ *   liquidity paused   a perp book with no bid or no ask (an order may not fill)
+ *   keeper delayed     funding is cranked every hour and a market is settled at its time; either is counted late after
+ *                      a grace of three minutes (funding) or one minute (settlement), since when it was due
+ * Nothing here blocks anything: deposits, closes and withdrawals do not depend on the keeper or the market maker.
+ */
+export function health(perps: readonly { asset: Asset; bids: number; asks: number; lastFundingTs: number }[], outcomes: readonly { expiry: number; active: boolean }[], nowSec: number): Health {
+  const liquidityPaused = perps.filter((p) => p.bids === 0 || p.asks === 0).map((p) => p.asset);
+  const late: number[] = [];
+  for (const p of perps) if (p.lastFundingTs > 0 && nowSec > p.lastFundingTs + 3600 + 180) late.push(p.lastFundingTs + 3600);
+  for (const o of outcomes) if (o.active && nowSec > o.expiry + 60) late.push(o.expiry);
+  return { liquidityPaused, keeperDelayedSince: late.length ? Math.min(...late) : null };
+}
+
 /**
  * Where a held outcome position stands around its expiry: still running, past its time and waiting for the oracle
  * price to settle it, or settled (with the price, how long after the expiry it was published, and what it pays).

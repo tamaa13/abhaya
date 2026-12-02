@@ -81,6 +81,8 @@ export type ChainMarket = {
   asks: ChainOrder[];
   /** perp: cumulative funding per lot (1e-12 USDC) */
   cumFunding: number;
+  /** perp: when funding was last cranked (unix seconds); it is due an hour later */
+  lastFundingTs: number;
   /** a settled outcome market: the oracle price it settled on, when that price was published, and the program's late flag (published more than 120 s after the expiry) */
   settle?: { price: number; publishTime: number; late: boolean };
   /** perp, program v0.3: cumulative socialized loss per lot on each side (1e-12 USDC) */
@@ -105,6 +107,7 @@ export function chainMarket(address: PublicKey, m: MarketData): ChainMarket {
     bids: m.bids.slice(0, num(m.bidCount)).map(order),
     asks: m.asks.slice(0, num(m.askCount)).map(order),
     cumFunding: num(m.cumFunding),
+    lastFundingTs: num(m.lastFundingTs),
     cumLossLong: num(m.cumLossLong),
     cumLossShort: num(m.cumLossShort),
   };

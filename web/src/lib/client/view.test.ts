@@ -1,7 +1,23 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Leg } from "./types";
-import { settleState, skippedLine } from "./view";
+import { health, settleState, skippedLine } from "./view";
+
+test("upkeep, from accounts only: liquidity paused when a perp book has no quote on a side; keeper delayed when funding or a settlement is late", () => {
+  const now = 100_000;
+  const ok = { asset: "SOL" as const, bids: 4, asks: 4, lastFundingTs: now - 1800 };
+  assert.deepEqual(health([ok, { ...ok, asset: "BTC" }], [{ expiry: now + 600, active: true }], now), { liquidityPaused: [], keeperDelayedSince: null });
+  // the market maker has pulled one side of BTC
+  assert.deepEqual(health([ok, { ...ok, asset: "BTC", asks: 0 }], [], now).liquidityPaused, ["BTC"]);
+  // funding is due an hour after the last crank, and counted late three minutes after that: since when it was due
+  assert.equal(health([{ ...ok, lastFundingTs: now - 3600 - 120 }], [], now).keeperDelayedSince, null);
+  assert.equal(health([{ ...ok, lastFundingTs: now - 3600 - 600 }], [], now).keeperDelayedSince, now - 600);
+  // a market a minute past its time and still not settled: since its time. Settled ones do not count.
+  assert.equal(health([ok], [{ expiry: now - 30, active: true }], now).keeperDelayedSince, null);
+  assert.equal(health([ok], [{ expiry: now - 90, active: true }, { expiry: now - 5000, active: false }], now).keeperDelayedSince, now - 90);
+  // the earliest of several
+  assert.equal(health([{ ...ok, lastFundingTs: now - 3600 - 600 }], [{ expiry: now - 900, active: true }], now).keeperDelayedSince, now - 900);
+});
 
 const leg = (side: "above" | "below", strike: number, qty: number, settled?: Leg["settled"]): Leg => ({
   market: { id: "m", asset: "SOL", side, strike, expiry: 1000, series: "predict-hourly" },

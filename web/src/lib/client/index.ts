@@ -12,6 +12,7 @@ import { exclusive } from "./exclusive";
 import { mockClient } from "./mock";
 import { CLIENT_MODE } from "./mode";
 import { EMPTY_ACCOUNT, type AbhayaClient, type AccountState, type Venue } from "./types";
+import type { Health } from "./view";
 
 export { CLIENT_MODE };
 
@@ -56,5 +57,13 @@ export function useChainStale(): boolean {
   return useSyncExternalStore(client.subscribe, stale, () => false);
 }
 
+/** devnet only: upkeep signals read from the chain (liquidity paused, keeper delayed). The mock has neither. */
+export function useHealth(): Health | null {
+  const version = useSyncExternalStore(client.subscribe, chain ? chainVersion : zero, zero);
+  const sec = Math.floor(useNow() / 15_000) * 15;
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- `version` is the dependency: chainHealth reads the store it counts
+  return useMemo(() => (chain && version > 0 ? chain.chainHealth(sec) : null), [version, sec]);
+}
+
 export * from "./types";
-export { summarize, protectionOf, protectiveSide, type Summary, skippedLine, settleState } from "./view";
+export { summarize, protectionOf, protectiveSide, type Summary, skippedLine, settleState, type Health } from "./view";

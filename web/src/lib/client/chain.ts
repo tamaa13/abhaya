@@ -20,7 +20,7 @@ import { getSigner } from "@/lib/session";
 import type { Book, OutcomeMarket } from "@/lib/venue/sim";
 import { EMPTY_ACCOUNT, type AbhayaClient, type AccountEvent, type AccountState, type EventKind, type OpenOrder, type OutcomeOrder, type Receipt, type Venue } from "./types";
 import { rollWindow } from "@/lib/engine/quote";
-import { protectionOf, skippedLine, summarize } from "./view";
+import { health, protectionOf, skippedLine, summarize, type Health } from "./view";
 
 export const FAUCET_AMOUNT = 1000;
 const FAST_MS = 2500;
@@ -182,6 +182,17 @@ async function fast() {
   } catch {
     set({ stale: true });
   }
+}
+
+/** what the accounts say about upkeep right now (view.ts health) */
+export function chainHealth(nowSec: number): Health {
+  const perps = [];
+  const outcomes = [];
+  for (const m of state.markets.values()) {
+    if (m.kind === "perp") perps.push({ asset: m.asset, bids: m.bids.length, asks: m.asks.length, lastFundingTs: m.lastFundingTs });
+    else if (m.outcome) outcomes.push({ expiry: m.outcome.expiry, active: m.status === "active" });
+  }
+  return health(perps, outcomes, nowSec);
 }
 
 // ── settling without the keeper ─────────────────────────────────────────────────────────────────────────────────────
