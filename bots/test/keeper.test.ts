@@ -119,11 +119,11 @@ test('liquidation scan flags under-margined accounts, worst first; protection he
   assert.ok(c.every((x) => x.healthRatio < 1));
 });
 
-test('auto-roll moves expiring protection to the next expiry, nearest strike, only for opted-in open perps', () => {
+test('auto-roll (v0.2): opted-in legs only, inside [T − min(1h, life/4), T), next expiry, nearest strike', () => {
   const T1 = Date.UTC(2026, 11, 3, 8) / 1000;
   const T2 = T1 + 86400;
   const markets: Market[] = [
-    om({ id: 'old', strike: 69, expiry: T1, side: 'below' }),
+    om({ id: 'old', strike: 69, expiry: T1, side: 'below', createdTs: T1 - 86400 }),
     om({ id: 'n68', strike: 68, expiry: T2, side: 'below' }),
     om({ id: 'n70', strike: 70, expiry: T2, side: 'below' }),
     om({ id: 'n72', strike: 72, expiry: T2, side: 'below' }),
@@ -131,14 +131,24 @@ test('auto-roll moves expiring protection to the next expiry, nearest strike, on
   ];
   const perp = { marketId: 'SOL-PERP', asset: 'SOL' as const, size: 5, entry: 72, fundingOwed: 0 };
   const accounts: AccountSnapshot[] = [
-    { address: 'opt', owner: 'x', collateral: 100, perp, outcomes: [{ marketId: 'old', yes: 40, no: 0 }], autoRoll: { enabled: true, maxPremiumPerRoll: 0.3 } },
-    { address: 'off', owner: 'x', collateral: 100, perp, outcomes: [{ marketId: 'old', yes: 40, no: 0 }], autoRoll: { enabled: false, maxPremiumPerRoll: 0.3 } },
-    { address: 'flat', owner: 'x', collateral: 100, outcomes: [{ marketId: 'old', yes: 40, no: 0 }], autoRoll: { enabled: true, maxPremiumPerRoll: 0.3 } },
+    { address: 'opt', owner: 'x', collateral: 100, perp, outcomes: [{ marketId: 'old', yes: 40, no: 0, rollCap: 3 }] },
+    { address: 'off', owner: 'x', collateral: 100, perp, outcomes: [{ marketId: 'old', yes: 40, no: 0 }] },
+    { address: 'no', owner: 'x', collateral: 100, outcomes: [{ marketId: 'old', yes: 0, no: 25, rollCap: 2 }] },
   ];
-  assert.deepEqual(planRolls(accounts, markets, T1 - 3 * 3600), [], 'outside the window');
+  // life = 1 day → window = [T − 1h, T); the last 20 s are left out so the tx lands in time
+  assert.deepEqual(planRolls(accounts, markets, T1 - 3601), [], 'before the window');
+  assert.deepEqual(planRolls(accounts, markets, T1 - 10), [], 'too close to T');
   const r = planRolls(accounts, markets, T1 - 600);
-  // 68 and 70 tie at distance 1 from 69; "below" prefers the lower strike
-  assert.deepEqual(r, [{ account: 'opt', from: 'old', to: 'n68', contracts: 40 }]);
+  // 68 and 70 tie at distance 1 from 69; "below" prefers the lower strike. NO holders roll too.
+  assert.deepEqual(r, [
+    { account: 'opt', from: 'old', to: 'n68', contracts: 40 },
+    { account: 'no', from: 'old', to: 'n68', contracts: 25 },
+  ]);
+  // short-lived market: life 40 min → window = last 10 min
+  const short = [om({ id: 'h', strike: 69, expiry: T1, side: 'below', createdTs: T1 - 2400 }), om({ id: 'h2', strike: 69, expiry: T2, side: 'below' })];
+  const acc = [{ address: 'p', owner: 'x', collateral: 1, outcomes: [{ marketId: 'h', yes: 1, no: 0, rollCap: 1 }] }];
+  assert.deepEqual(planRolls(acc, short, T1 - 601), []);
+  assert.equal(planRolls(acc, short, T1 - 599).length, 1);
 });
 
 test('settlement classification: wait before T, ready in window, late after (never an admin price)', async () => {
@@ -203,8 +213,7 @@ test('auto-roll crosses daily → weekly label for continuous cover, never into 
   const acct: AccountSnapshot = {
     address: 'a', owner: 'x', collateral: 100,
     perp: { marketId: 'SOL-PERP', asset: 'SOL', size: 2, entry: 72, fundingOwed: 0 },
-    outcomes: [{ marketId: 'thu', yes: 10, no: 0 }],
-    autoRoll: { enabled: true, maxPremiumPerRoll: 0.5 },
+    outcomes: [{ marketId: 'thu', yes: 10, no: 0, rollCap: 0.5 }],
   };
   assert.deepEqual(planRolls([acct], markets, thu - 300), [{ account: 'a', from: 'thu', to: 'fri', contracts: 10 }]);
 });

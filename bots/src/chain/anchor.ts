@@ -10,7 +10,7 @@
  *   sub ≥ 100           one outcome market each, reused after the market is claimed
  * Sub-accounts are created and funded (devnet `faucet` + `deposit`) on first use.
  */
-import { AnchorProvider, BN, Program, Wallet, utils } from '@anchor-lang/core';
+import { AnchorProvider, BN, BorshCoder, EventParser, Program, Wallet, utils } from '@anchor-lang/core';
 import { ComputeBudgetProgram, Connection, Keypair, PublicKey, Transaction, TransactionInstruction, sendAndConfirmTransaction } from '@solana/web3.js';
 import type { AccountInfo, AccountMeta, GetProgramAccountsFilter } from '@solana/web3.js';
 import type { Asset } from '@abhaya/shared';
@@ -198,6 +198,7 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
       ...(settled ? { settlementPrice: fromE6(m.settle_price_e6 as bigint), settledLate: (m.settled_late as number) === 1 } : {}),
       holders,
       closable: settled && holders === 0,
+      ...(m.created_ts !== undefined ? { createdTs: Number(m.created_ts) } : {}),
     };
   }
 
@@ -282,8 +283,12 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
       locked: fromE6(u.lockedE6),
       ...(perps[0] ? { perp: perps[0] } : {}),
       ...(perps.length > 1 ? { extraPerps: perps.slice(1) } : {}),
-      outcomes: u.legs.map((l) => ({ marketId: l.market.toBase58(), yes: l.qty > 0n ? Number(l.qty) : 0, no: l.qty < 0n ? Number(-l.qty) : 0 })),
-      autoRoll: { enabled: u.rollMaxPremiumE6 > 0n, maxPremiumPerRoll: fromE6(u.rollMaxPremiumE6) },
+      outcomes: u.legs.map((l) => ({
+        marketId: l.market.toBase58(),
+        yes: l.qty > 0n ? Number(l.qty) : 0,
+        no: l.qty < 0n ? Number(-l.qty) : 0,
+        ...(l.rollMaxPremiumE6 > 0n ? { rollCap: fromE6(l.rollMaxPremiumE6) } : {}),
+      })),
     };
   }
 
@@ -643,8 +648,50 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
       return sigs;
     },
 
-    async rollProtection() {
-      throw new Error('roll_protection is a stub in the program (INTERFACE v0.1); auto-roll is not live');
+    /**
+     * roll_protection (INTERFACE v0.2 §5.1): keeper-signed; the user's per-leg cap authorizes it.
+     * Market limits (YES held: close ≥ 1 tick, open ≤ 99; NO held: the mirror). The program
+     * estimates the premium and emits RollSkipped instead of trading if it exceeds the cap,
+     * can't fill, or would leave free cash < 0.
+     */
+    async rollProtection(account, fromId, toId) {
+      const keeper = need(o.keeper, 'keeper');
+      const user = new PublicKey(account);
+      invalidate(user);
+      const u = await fetchUser(user);
+      if (!u) throw new Error(`user ${account} missing`);
+      const leg = u.legs.find((l) => l.market.toBase58() === fromId);
+      if (!leg || leg.qty === 0n) throw new Error(`no leg on ${fromId}`);
+      const yesHeld = leg.qty > 0n;
+      const mo = await loadMarket(fromId);
+      const mn = await loadMarket(toId);
+      const makers = new Map<string, AccountMeta>();
+      for (const m of [mo, mn]) {
+        const b = bookOf(m.raw);
+        for (const x of [...b.bids, ...b.asks]) if (!x.user.equals(user)) makers.set(x.user.toBase58(), { pubkey: x.user, isSigner: false, isWritable: true });
+      }
+      const remaining = new Map<string, AccountMeta>();
+      for (const meta of await marginAccounts(u, [assetId(mo.bot.asset)])) remaining.set(meta.pubkey.toBase58(), meta);
+      remaining.set(toId, { pubkey: mn.pk, isSigner: false, isWritable: false });
+      const ix = await program.methods
+        .rollProtection({ closePriceTicks: bn(yesHeld ? 1 : 99), openPriceTicks: bn(yesHeld ? 99 : 1), contracts: bn(0) })
+        .accountsPartial({ keeper: keeper.publicKey, config, user, oldMarket: mo.pk, newMarket: mn.pk })
+        .remainingAccounts([...remaining.values(), ...makers.values()])
+        .instruction();
+      const sig = await send([ix], [keeper], 600_000);
+      invalidate(user, mo.pk, mn.pk);
+      try {
+        const tx = await conn.getTransaction(sig, { commitment: 'confirmed', maxSupportedTransactionVersion: 0 });
+        const parser = new EventParser(PROGRAM_ID, new BorshCoder(idlJson as unknown as Abhaya));
+        for (const ev of parser.parseLogs(tx?.meta?.logMessages ?? [])) {
+          if (ev.name !== 'protectionRolled' && ev.name !== 'rollSkipped' && ev.name !== 'ProtectionRolled' && ev.name !== 'RollSkipped') continue;
+          const data = Object.fromEntries(Object.entries(ev.data as Rec).map(([k, v]) => [k, v instanceof PublicKey ? v.toBase58() : BN.isBN(v) ? (v as BN).toString() : v]));
+          (ev.name.toLowerCase().includes('skipped') ? o.log?.warn : o.log?.info)?.(`roll: ${ev.name}`, { sig, ...data });
+        }
+      } catch (e) {
+        o.log?.warn('roll: could not read events', { sig, err: e instanceof Error ? e.message : String(e) });
+      }
+      return sig;
     },
   };
   return engine;

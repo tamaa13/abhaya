@@ -6,7 +6,7 @@
  *   pnpm keeper            (ENGINE=anchor, needs the deployed program)
  *   pnpm keeper --dry-run  (SimEngine, real devnet prices)
  * Env: SOLANA_RPC_URL, KEEPER_TICK_MS (5000), DEMO_MODE=1 (10-minute expiries), PRICE_SOURCE=sponsored|hermes,
- *      AUTO_ROLL=1 (only once the program implements roll_protection)
+ *      AUTO_ROLL=0 to disable auto-roll (on by default; program v0.2)
  */
 import type { Asset } from '@abhaya/shared';
 import { makeEngine } from '../chain/index.ts';
@@ -39,13 +39,14 @@ log.info('keeper up', { sendRpc: sendConn ? 'separate (redacted)' : 'same', clus
 
 // A long-running bot must survive transient RPC errors (e.g. a 429 inside web3.js confirmation).
 process.on('unhandledRejection', (e) => log.error('unhandled rejection (continuing)', { err: errMsg(e) }));
+const rollMemo = new Map<string, number>();
 let stop = false;
 process.on('SIGINT', () => (stop = true));
 process.on('SIGTERM', () => (stop = true));
 while (!stop) {
   const started = Date.now();
   try {
-    const r = await keeperTick({ engine, prices, settlement, log, assets: ASSETS, series, autoRoll: process.env.AUTO_ROLL === '1' }, Math.floor(started / 1000));
+    const r = await keeperTick({ engine, prices, settlement, log, assets: ASSETS, series, autoRoll: process.env.AUTO_ROLL !== '0', rollMemo }, Math.floor(started / 1000));
     if (r.listed || r.settledGroups || r.funded || r.liquidated || r.rolled || r.claimed || r.closed || r.unwound) log.info('tick', { ...r, ms: Date.now() - started });
   } catch (e) {
     log.error('tick crashed', { err: errMsg(e) });

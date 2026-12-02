@@ -25,8 +25,10 @@ export interface KeeperDeps {
   maxSpotAgeForListing?: number;
   /** Cap per pass so one bad pass cannot flood the cluster. */
   maxLiquidationsPerTick?: number;
-  /** Send roll_protection (off until the program implements it; INTERFACE v0.1 has a stub). */
+  /** Send roll_protection for opted-in legs (program v0.2). Default on. */
   autoRoll?: boolean;
+  /** Remembers (account, market) rolls already attempted, so a RollSkipped is retried at most every 5 min. */
+  rollMemo?: Map<string, number>;
 }
 
 export interface TickReport {
@@ -116,7 +118,10 @@ export async function keeperTick(d: KeeperDeps, now: number): Promise<TickReport
         d.log.warn('liquidation sent', { account: c.address, asset: c.asset, equity: c.equity, maintenance: c.maintenance, health: c.healthRatio, sig });
       });
     }
-    for (const a of d.autoRoll ? planRolls(accounts, markets, now) : []) {
+    for (const a of d.autoRoll === false ? [] : planRolls(accounts, markets, now)) {
+      const k = `${a.account}:${a.from}`;
+      if (d.rollMemo && now - (d.rollMemo.get(k) ?? 0) < 300) continue;
+      d.rollMemo?.set(k, now);
       await step(`roll ${a.account}`, async () => {
         const sig = await d.engine.rollProtection(a.account, a.from, a.to);
         r.rolled++;
