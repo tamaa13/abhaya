@@ -1,0 +1,39 @@
+import type { Metadata, Viewport } from "next";
+import localFont from "next/font/local";
+import type { ReactNode } from "react";
+import "./globals.css";
+
+// Type: Apfel Grotezk (text, UI and the heavy headlines; SIL OFL, self-hosted: src/fonts/OFL.txt), Erode (the quiet
+// display voice; ITF Free Font License, served by Fontshare, never self-hosted), the system monospace for labels.
+const apfel = localFont({
+  src: [
+    { path: "../fonts/ApfelGrotezk-Regular.woff2", weight: "400", style: "normal" },
+    { path: "../fonts/ApfelGrotezk-Mittel.woff2", weight: "500", style: "normal" },
+    { path: "../fonts/ApfelGrotezk-Fett.woff2", weight: "700", style: "normal" },
+  ],
+  variable: "--font-apfel",
+  display: "swap",
+  fallback: ["Avenir Next", "system-ui", "sans-serif"],
+});
+
+export const metadata: Metadata = {
+  title: { default: "Abhaya: perps that don't get liquidated by a sudden wick", template: "%s · Abhaya" },
+  description:
+    "Open a SOL or BTC perp on Solana and add protection in the same margin account. The protection lowers your margin and moves your liquidation price away. Devnet.",
+};
+
+export const viewport: Viewport = { themeColor: "#121214", colorScheme: "dark" };
+
+export default function RootLayout({ children }: { children: ReactNode }) {
+  return (
+    <html lang="en" className={apfel.variable} data-theme="dark">
+      <head>
+        <link rel="preconnect" href="https://api.fontshare.com" />
+        <link rel="preconnect" href="https://cdn.fontshare.com" crossOrigin="" />
+        {/* eslint-disable-next-line @next/next/no-page-custom-font -- Erode's licence requires Fontshare to serve it */}
+        <link rel="stylesheet" href="https://api.fontshare.com/v2/css?f[]=erode@300,400,500&display=swap" />
+      </head>
+      <body>{children}</body>
+    </html>
+  );
+}
