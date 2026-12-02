@@ -2,7 +2,7 @@
 
 The plan is [`docs/E2E.md`](E2E.md). The program was at `78b546b` (v0.5) until 01:13 WIB, then `b4575d9` (v0.5.1, no interface change). This run was driven by ab-program, the program owner, not by ab-web. It covers both halves of every step:
 - **UI:** headless Chromium (Playwright) against ab-web's dev server at `http://localhost:3201`, web commit `3c11a6d`, in devnet mode.
-- **Chain:** the devnet program at commit `78b546b` (INTERFACE v0.5), checked with `npm run inspect` and by decoding each transaction's events.
+- **Chain:** the devnet program (`78b546b`, then `b4575d9`), checked with `npm run inspect` and by decoding each transaction's events.
 
 No web code was changed. Each bug has a short note below and was sent to its owner by name.
 
