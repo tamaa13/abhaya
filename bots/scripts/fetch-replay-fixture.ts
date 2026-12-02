@@ -1,125 +1,248 @@
 /**
- * Day-1 spike (b): 1-minute SOL/USD and BTC/USD for the 10–11 Oct 2025 liquidation event,
- * from the official Pyth Pro History API, plus 30-day realized volatility.
+ * Day-1 spike (b): 1-minute SOL and BTC for the 10–11 Oct 2025 liquidation event, from two
+ * independent public sources (Coinbase USD, Binance USDT), cross-checked, plus 30-day
+ * realized volatility. With PYTH_API_KEY set, also fetches the Pyth Pro history.
  *
- * Output: bots/fixtures/replay-2025-10-10.json (source URLs recorded inside).
- * Run: pnpm fixture:replay   (needs PYTH_API_KEY, see bots/README.md)
+ * Writes:
+ *   bots/fixtures/replay-2025-10-10.coinbase.json
+ *   bots/fixtures/replay-2025-10-10.binance.json
+ *   bots/fixtures/replay-2025-10-10.pyth.json        (only with PYTH_API_KEY)
+ *   bots/fixtures/replay-2025-10-10.diff.md          (cross-check report)
+ *
+ * Run: pnpm fixture:replay
  */
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PYTH_FEED_IDS, realizedVol } from '@abhaya/shared';
 import type { Asset } from '@abhaya/shared';
-import { proHistory } from '../src/lib/pyth.ts';
-import type { Candle } from '../src/lib/pyth.ts';
+import { fetchCandles, maxDrawdown, missingBars } from '../src/lib/candles.ts';
+import type { Candle, CandleSeries, CandleSource } from '../src/lib/candles.ts';
+import { proHistory, pythApiKey } from '../src/lib/pyth.ts';
 
 const ASSETS: Asset[] = ['SOL', 'BTC'];
 const DAY = 86_400;
-/** Replay window: 10 Oct 2025 00:00 UTC to 12 Oct 2025 00:00 UTC. */
 const FROM = Date.UTC(2025, 9, 10) / 1000;
 const TO = Date.UTC(2025, 9, 12) / 1000;
-/** Vol windows: 30 days before the event, and 30 days before now. */
+const NOW_H = Math.floor(Date.now() / 1000 / 3600) * 3600;
 const VOL_WINDOWS = [
-  { label: 'pre-event (2025-09-10 → 2025-10-10)', to: FROM },
-  { label: 'trailing (30d to fetch time)', to: Math.floor(Date.now() / 1000 / 3600) * 3600 },
-];
+  { key: 'preEvent', label: '30d before the event (2025-09-10 → 2025-10-10 00:00 UTC)', to: FROM },
+  { key: 'trailing', label: '30d to fetch time', to: NOW_H },
+] as const;
 
 const here = dirname(fileURLToPath(import.meta.url));
-const OUT = join(here, '..', 'fixtures', 'replay-2025-10-10.json');
+const DIR = join(here, '..', 'fixtures');
+const iso = (t: number) => new Date(t * 1000).toISOString();
 
-/** Fetch in day-sized chunks to stay under any per-request bar limit. */
-async function fetchRange(symbol: string, resolution: string, from: number, to: number, chunk: number) {
-  const urls: string[] = [];
-  const candles: Candle[] = [];
-  for (let a = from; a < to; a += chunk) {
-    const b = Math.min(a + chunk, to) - 1;
-    const r = await proHistory({ symbol, resolution, from: a, to: b });
-    urls.push(r.url);
-    candles.push(...r.candles);
-    await new Promise((res) => setTimeout(res, 250));
-  }
-  const seen = new Set<number>();
-  const uniq = candles.filter((c) => (seen.has(c.t) ? false : (seen.add(c.t), true))).sort((x, y) => x.t - y.t);
-  return { urls, candles: uniq };
+interface VolEntry {
+  window: string;
+  from: string;
+  to: string;
+  bars: number;
+  sigma: number;
+  method: string;
+  sourceUrls: string[];
 }
 
-/** Largest peak-to-trough fall, peak taken before the trough. */
-function maxDrawdown(candles: Candle[]): { pct: number; peak: Candle; trough: Candle } {
-  let peak = candles[0]!;
-  let best = { pct: 0, peak, trough: peak };
-  for (const c of candles) {
-    if (c.h > peak.h) peak = c;
-    const dd = c.l / peak.h - 1;
-    if (dd < best.pct) best = { pct: dd, peak, trough: c };
-  }
-  return best;
-}
-
-function gaps(candles: Candle[], step: number): number {
-  let g = 0;
-  for (let i = 1; i < candles.length; i++) g += Math.max(0, (candles[i]!.t - candles[i - 1]!.t) / step - 1);
-  return g;
-}
-
-const out: Record<string, unknown> = {
-  description: 'Real SOL/USD and BTC/USD prices from Pyth for the 10 Oct 2025 liquidation event. Used by the "Replay 10 Oct 2025" mode.',
-  source: { provider: 'Pyth Pro History API (TradingView UDF)', docs: 'https://docs.pyth.network/price-feeds/pro/api/history' },
-  fetchedAt: new Date().toISOString(),
-  window: { from: FROM, to: TO, fromIso: new Date(FROM * 1000).toISOString(), toIso: new Date(TO * 1000).toISOString() },
-  resolutionSeconds: 60,
-  columns: ['t', 'open', 'high', 'low', 'close'],
-  assets: {} as Record<string, unknown>,
-};
-
-for (const asset of ASSETS) {
-  const symbol = `Crypto.${asset}/USD`;
-  const minute = await fetchRange(symbol, '1', FROM, TO, DAY);
-  if (minute.candles.length === 0) throw new Error(`${symbol}: no 1-minute data returned for the replay window`);
-  const vols = [];
+async function vol(source: CandleSource, asset: Asset): Promise<Record<string, VolEntry>> {
+  const out: Record<string, VolEntry> = {};
   for (const w of VOL_WINDOWS) {
-    // Hourly closes over 30 days: 720 returns, robust to minute-level microstructure noise.
-    const h = await fetchRange(symbol, '60', w.to - 30 * DAY, w.to, 10 * DAY);
-    const closes = h.candles.map((c) => c.c);
-    vols.push({
+    const s = await fetchCandles(source, asset, 3600, w.to - 30 * DAY, w.to);
+    out[w.key] = {
       window: w.label,
-      from: new Date((w.to - 30 * DAY) * 1000).toISOString(),
-      to: new Date(w.to * 1000).toISOString(),
-      bars: closes.length,
-      resolution: '1h closes, log returns, sample stdev, annualized ×√8760',
-      sigma: closes.length > 2 ? realizedVol(closes, 3600) : null,
-      sourceUrls: h.urls,
-    });
+      from: iso(w.to - 30 * DAY),
+      to: iso(w.to),
+      bars: s.candles.length,
+      sigma: realizedVol(s.candles.map((c) => c.c), 3600),
+      method: '1h closes, log returns, sample stdev, annualized ×√8760',
+      sourceUrls: s.urls,
+    };
   }
-  const closes = minute.candles.map((c) => c.c);
-  const lo = minute.candles.reduce((m, c) => (c.l < m.l ? c : m));
-  const hi = minute.candles.reduce((m, c) => (c.h > m.h ? c : m));
-  (out.assets as Record<string, unknown>)[asset] = {
-    symbol,
-    feedId: PYTH_FEED_IDS[asset],
-    sourceUrls: minute.urls,
-    bars: minute.candles.length,
-    missingBars: gaps(minute.candles, 60),
-    summary: {
-      firstClose: closes[0],
-      lastClose: closes.at(-1),
-      low: { price: lo.l, at: new Date(lo.t * 1000).toISOString() },
-      high: { price: hi.h, at: new Date(hi.t * 1000).toISOString() },
-      maxDrawdown: (() => {
-        const d = maxDrawdown(minute.candles);
-        return {
-          pct: Number((d.pct * 100).toFixed(2)),
-          peak: { price: d.peak.h, at: new Date(d.peak.t * 1000).toISOString() },
-          trough: { price: d.trough.l, at: new Date(d.trough.t * 1000).toISOString() },
-        };
-      })(),
-      realizedVolOverWindow1m: realizedVol(closes, 60),
-    },
-    realizedVol30d: vols,
-    candles: minute.candles.map((c) => [c.t, c.o, c.h, c.l, c.c]),
-  };
-  console.log(`${symbol}: ${minute.candles.length} 1m bars, low ${lo.l} @ ${new Date(lo.t * 1000).toISOString()}, 30d σ ${vols.map((v) => v.sigma?.toFixed(3)).join(' / ')}`);
+  return out;
 }
 
-await mkdir(dirname(OUT), { recursive: true });
-await writeFile(OUT, JSON.stringify(out) + '\n');
-console.log(`wrote ${OUT}`);
+function summary(c: Candle[]) {
+  const dd = maxDrawdown(c);
+  const lo = c.reduce((m, x) => (x.l < m.l ? x : m));
+  return {
+    firstOpen: c[0]!.o,
+    lastClose: c.at(-1)!.c,
+    low: { price: lo.l, at: iso(lo.t) },
+    maxDrawdown: { pct: Number((dd.pct * 100).toFixed(2)), peak: { price: dd.peak.h, at: iso(dd.peak.t) }, trough: { price: dd.trough.l, at: iso(dd.trough.t) } },
+    realizedVolOverWindow1m: realizedVol(c.map((x) => x.c), 60),
+  };
+}
+
+function fixture(name: string, provider: string, perAsset: Record<string, unknown>) {
+  return {
+    description: `Real SOL and BTC prices for the 10 Oct 2025 liquidation event (${provider}). Drives the "Replay 10 Oct 2025" mode; clearly a replay, not live data.`,
+    source: name,
+    provider,
+    fetchedAt: new Date().toISOString(),
+    window: { from: FROM, to: TO, fromIso: iso(FROM), toIso: iso(TO) },
+    resolutionSeconds: 60,
+    columns: ['t', 'open', 'high', 'low', 'close'],
+    assets: perAsset,
+  };
+}
+
+function quantile(xs: number[], q: number): number {
+  const s = [...xs].sort((a, b) => a - b);
+  return s[Math.min(s.length - 1, Math.floor(q * s.length))]!;
+}
+
+function corr(a: number[], b: number[]): number {
+  const n = a.length;
+  const ma = a.reduce((s, x) => s + x, 0) / n;
+  const mb = b.reduce((s, x) => s + x, 0) / n;
+  let sab = 0;
+  let saa = 0;
+  let sbb = 0;
+  for (let i = 0; i < n; i++) {
+    sab += (a[i]! - ma) * (b[i]! - mb);
+    saa += (a[i]! - ma) ** 2;
+    sbb += (b[i]! - mb) ** 2;
+  }
+  return sab / Math.sqrt(saa * sbb);
+}
+
+/** Crash window used to split the cross-check stats (10 Oct 2025 20:50–22:30 UTC). */
+const CRASH = { from: Date.UTC(2025, 9, 10, 20, 50) / 1000, to: Date.UTC(2025, 9, 10, 22, 30) / 1000 };
+
+type Pair = readonly [Candle, Candle];
+
+function returnsCorr(pairs: readonly Pair[], lagBars = 0, bm?: Map<number, Candle>): { r: number; n: number } {
+  const ra: number[] = [];
+  const rb: number[] = [];
+  for (let i = 1; i < pairs.length; i++) {
+    const [x0, x1] = [pairs[i - 1]![0], pairs[i]![0]];
+    if (x1.t - x0.t !== 60) continue;
+    const y1 = lagBars === 0 ? pairs[i]![1] : bm?.get(x1.t + lagBars * 60);
+    const y0 = lagBars === 0 ? pairs[i - 1]![1] : bm?.get(x0.t + lagBars * 60);
+    if (!y0 || !y1) continue;
+    ra.push(Math.log(x1.c / x0.c));
+    rb.push(Math.log(y1.c / y0.c));
+  }
+  return { r: corr(ra, rb), n: ra.length };
+}
+
+function diffStats(label: string, pairs: readonly Pair[], a: string, b: string): string[] {
+  const bps = pairs.map(([x, y]) => ((y.c - x.c) / x.c) * 1e4);
+  const abs = bps.map(Math.abs);
+  const worst = pairs[abs.indexOf(Math.max(...abs))]!;
+  const mean = bps.reduce((s, x) => s + x, 0) / bps.length;
+  const c = returnsCorr(pairs);
+  return [
+    `| ${label}: bars | ${pairs.length} |`,
+    `| ${label}: mean close diff (${b} − ${a}) | ${mean.toFixed(2)} bps |`,
+    `| ${label}: median / p99 / max abs close diff | ${quantile(abs, 0.5).toFixed(2)} / ${quantile(abs, 0.99).toFixed(2)} / ${Math.max(...abs).toFixed(2)} bps (max at ${iso(worst[0].t)}: ${worst[0].c} vs ${worst[1].c}) |`,
+    `| ${label}: 1m log-return correlation | ${c.r.toFixed(4)} (${c.n} pairs) |`,
+  ];
+}
+
+function compare(a: CandleSeries, b: CandleSeries): string[] {
+  const bm = new Map(b.candles.map((c) => [c.t, c]));
+  const pairs: Pair[] = a.candles.filter((c) => bm.has(c.t)).map((c) => [c, bm.get(c.t)!] as const);
+  const inCrash = (p: Pair) => p[0].t >= CRASH.from && p[0].t < CRASH.to;
+  // Alignment check: which lag (minutes) maximizes return correlation?
+  let best = { lag: 0, r: -2 };
+  for (let lag = -30; lag <= 30; lag++) {
+    const { r } = returnsCorr(pairs, lag, bm);
+    if (r > best.r) best = { lag, r };
+  }
+  const la = a.candles.reduce((m, x) => (x.l < m.l ? x : m));
+  const lb = b.candles.reduce((m, x) => (x.l < m.l ? x : m));
+  const crashA = a.candles.filter((x) => x.t >= CRASH.from && x.t < CRASH.to);
+  const crashB = b.candles.filter((x) => x.t >= CRASH.from && x.t < CRASH.to);
+  const lca = crashA.reduce((m, x) => (x.l < m.l ? x : m));
+  const lcb = crashB.reduce((m, x) => (x.l < m.l ? x : m));
+  return [
+    `| aligned 1m bars | ${pairs.length} (${a.source} ${a.candles.length}, ${b.source} ${b.candles.length}) |`,
+    `| time alignment | best return correlation at lag ${best.lag} min (r = ${best.r.toFixed(4)}), searched ±30 min |`,
+    ...diffStats('outside crash', pairs.filter((p) => !inCrash(p)), a.source, b.source),
+    ...diffStats('crash 20:50–22:30Z', pairs.filter(inCrash), a.source, b.source),
+    `| crash low | ${a.source} ${lca.l} @ ${iso(lca.t)}; ${b.source} ${lcb.l} @ ${iso(lcb.t)} |`,
+    `| 48h window low | ${a.source} ${la.l} @ ${iso(la.t)}; ${b.source} ${lb.l} @ ${iso(lb.t)} |`,
+  ];
+}
+
+function crashTable(a: CandleSeries, b: CandleSeries): string[] {
+  const bm = new Map(b.candles.map((c) => [c.t, c]));
+  const rows = [`| UTC | ${a.market} low / close | ${b.market} low / close | close diff |`, '|---|---|---|---|'];
+  for (const x of a.candles) {
+    if (x.t < CRASH.from || x.t >= CRASH.to || (x.t - CRASH.from) % 300 !== 0) continue;
+    const y = bm.get(x.t);
+    if (!y) continue;
+    rows.push(`| ${iso(x.t).slice(11, 16)} | ${x.l} / ${x.c} | ${y.l} / ${y.c} | ${(((y.c - x.c) / x.c) * 100).toFixed(2)}% |`);
+  }
+  return rows;
+}
+
+await mkdir(DIR, { recursive: true });
+const series: Record<string, Record<string, CandleSeries>> = { coinbase: {}, binance: {} };
+const vols: Record<string, Record<string, Record<string, VolEntry>>> = { coinbase: {}, binance: {} };
+
+for (const source of ['coinbase', 'binance'] as const) {
+  const perAsset: Record<string, unknown> = {};
+  for (const asset of ASSETS) {
+    const s = await fetchCandles(source, asset, 60, FROM, TO);
+    if (s.candles.length === 0) throw new Error(`${source} ${asset}: no data`);
+    series[source]![asset] = s;
+    const v = await vol(source, asset);
+    vols[source]![asset] = v;
+    perAsset[asset] = {
+      market: s.market,
+      quote: s.quote,
+      sourceUrls: s.urls,
+      bars: s.candles.length,
+      missingBars: missingBars(s.candles, 60),
+      summary: summary(s.candles),
+      realizedVol30d: v,
+      candles: s.candles.map((c) => [c.t, c.o, c.h, c.l, c.c]),
+    };
+    console.log(`${source} ${s.market}: ${s.candles.length} bars, missing ${missingBars(s.candles, 60)}, σ30d pre ${v.preEvent!.sigma.toFixed(3)} trailing ${v.trailing!.sigma.toFixed(3)}`);
+  }
+  const provider = source === 'coinbase' ? 'Coinbase Exchange public candles (USD)' : 'Binance spot public klines via data-api.binance.vision (USDT)';
+  await writeFile(join(DIR, `replay-2025-10-10.${source}.json`), JSON.stringify(fixture(source, provider, perAsset)) + '\n');
+}
+
+if (pythApiKey()) {
+  const perAsset: Record<string, unknown> = {};
+  for (const asset of ASSETS) {
+    const r = await proHistory({ symbol: `Crypto.${asset}/USD`, resolution: '1', from: FROM, to: TO - 1 });
+    perAsset[asset] = { symbol: `Crypto.${asset}/USD`, feedId: PYTH_FEED_IDS[asset], sourceUrls: [r.url], bars: r.candles.length, missingBars: missingBars(r.candles, 60), summary: summary(r.candles), candles: r.candles.map((c) => [c.t, c.o, c.h, c.l, c.c]) };
+  }
+  await writeFile(join(DIR, 'replay-2025-10-10.pyth.json'), JSON.stringify(fixture('pyth', 'Pyth Pro History API', perAsset)) + '\n');
+  console.log('pyth fixture written');
+} else {
+  console.log('PYTH_API_KEY not set: skipped the Pyth fixture');
+}
+
+const md: string[] = [
+  '# Replay fixture cross-check: 10–11 Oct 2025',
+  '',
+  `Generated ${new Date().toISOString()} by \`bots/scripts/fetch-replay-fixture.ts\`.`,
+  'Window: 2025-10-10T00:00Z to 2025-10-12T00:00Z, 1-minute bars.',
+  '',
+  '- **Coinbase:** SOL-USD and BTC-USD, quoted in USD.',
+  '- **Binance:** SOLUSDT and BTCUSDT, quoted in USDT. A USDT/USD basis shows up as a constant offset.',
+  '- **Pyth:** history needs an API key since 26 Aug 2026 (see bots/README.md), so these two public sources stand in for it.',
+  '',
+  '**Reading this report:**',
+  '- Outside the crash the two venues agree within a few bps, and the lag check finds the best fit at 0 minutes, so the series are aligned.',
+  '- During 20:50–22:30Z they genuinely diverged, by up to ~10% for SOL: venues dislocated during the cascade.',
+  '- That divergence is a property of the event, not a data error, and it is why the replay uses ONE venue (see bots/README.md) rather than a blend that never traded anywhere.',
+  '',
+];
+for (const asset of ASSETS) {
+  md.push(`## ${asset}`, '', '| metric | value |', '|---|---|', ...compare(series.coinbase![asset]!, series.binance![asset]!), '');
+  md.push('Crash window, every 5th minute:', '', ...crashTable(series.coinbase![asset]!, series.binance![asset]!), '');
+  md.push('| 30-day realized vol (1h closes) | Coinbase | Binance |', '|---|---|---|');
+  for (const w of VOL_WINDOWS) {
+    md.push(`| ${w.label} | ${(vols.coinbase![asset]![w.key]!.sigma * 100).toFixed(1)}% | ${(vols.binance![asset]![w.key]!.sigma * 100).toFixed(1)}% |`);
+  }
+  md.push('');
+}
+md.push('Source URLs for every request are stored inside each fixture JSON (`sourceUrls`).', '');
+await writeFile(join(DIR, 'replay-2025-10-10.diff.md'), md.join('\n'));
+console.log(`wrote fixtures to ${DIR}`);

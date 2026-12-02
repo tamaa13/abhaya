@@ -11,6 +11,7 @@
 import { HermesClient } from '@pythnetwork/hermes-client';
 import type { Asset } from '@abhaya/shared';
 import { PYTH_FEED_IDS } from '@abhaya/shared';
+import type { Candle } from './candles.ts';
 
 export const HERMES_URL = process.env.HERMES_URL ?? 'https://hermes.pyth.network';
 export const PYTH_PRO_URL = process.env.PYTH_PRO_URL ?? 'https://pyth.dourolabs.app';
@@ -101,15 +102,6 @@ export async function lookupFeeds(query: string): Promise<Array<{ id: string; sy
   if (!r.ok) throw new Error(`${url}: HTTP ${r.status}`);
   const body = (await r.json()) as Array<{ id: string; attributes: { symbol?: string } }>;
   return body.map((x) => ({ id: `0x${x.id}`, symbol: x.attributes.symbol ?? '' }));
-}
-
-export interface Candle {
-  /** Bar open time, unix seconds. */
-  t: number;
-  o: number;
-  h: number;
-  l: number;
-  c: number;
 }
 
 /**
