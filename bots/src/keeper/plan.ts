@@ -122,7 +122,10 @@ export function closable(markets: readonly Market[]): OutcomeMarket[] {
   return markets.filter((m): m is OutcomeMarket => m.kind === 'outcome' && m.settled && m.closable === true);
 }
 
-/** Funding is due when the current hour boundary has passed since the last crank. */
+/**
+ * Funding is due a full interval after the last crank: the program requires
+ * now ≥ last_funding_ts + FUNDING_INTERVAL_SEC (3600), else FundingTooEarly (perp.rs).
+ */
 export function fundingDue(lastFundingTs: number, now: number, periodSeconds = 3600): boolean {
-  return Math.floor(now / periodSeconds) > Math.floor(lastFundingTs / periodSeconds);
+  return now >= lastFundingTs + periodSeconds;
 }

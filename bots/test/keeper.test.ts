@@ -67,11 +67,11 @@ test('settlement groups by asset+expiry after the grace period', () => {
   assert.equal(closable([{ ...ms[3]!, closable: true } as Market]).length, 1);
 });
 
-test('funding is due once per hour boundary', () => {
+test('funding is due a full hour after the last crank (program: now >= last + 3600)', () => {
   const h = Date.UTC(2026, 11, 2, 14) / 1000;
-  assert.equal(fundingDue(h - 10, h - 1), false);
-  assert.equal(fundingDue(h - 10, h), true);
-  assert.equal(fundingDue(h, h + 3599), false);
+  assert.equal(fundingDue(h - 10, h), false, 'an hour boundary alone is not enough');
+  assert.equal(fundingDue(h - 10, h + 3589), false);
+  assert.equal(fundingDue(h - 10, h + 3590), true);
 });
 
 test('liquidation scan flags under-margined accounts, worst first; protection helps', () => {
@@ -147,7 +147,7 @@ test('keeper tick on SimEngine: lists, settles after T (late flagged), cranks fu
   const r2 = await keeperTick(deps, clock);
   assert.equal(r2.settledGroups, 2);
   assert.equal(r2.late, 0);
-  assert.equal(r2.funded, 2, 'hour boundary crossed → SOL-PERP and BTC-PERP cranked');
+  assert.equal(r2.funded, 0, 'perps were cranked at 13:44; not due until 14:44');
   const r3 = await keeperTick(deps, clock + 5);
   assert.equal(r3.closed, 10, 'settled markets are closed for rent');
   assert.equal(r3.funded, 0);
@@ -156,6 +156,7 @@ test('keeper tick on SimEngine: lists, settles after T (late flagged), cranks fu
   publish = clock - 60;
   const r4 = await keeperTick(deps, clock);
   assert.equal(r4.late, r4.settledGroups);
+  assert.equal(r4.funded, 2, 'a full hour since the 13:44 crank → SOL-PERP and BTC-PERP cranked');
   assert.ok(r4.settledGroups >= 2);
   assert.ok(engine.events.some((e) => e.kind === 'settleOutcomes' && e.late === true));
 });
