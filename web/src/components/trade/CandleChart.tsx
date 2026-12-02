@@ -51,7 +51,7 @@ export function CandleChart({ asset, candles, levels = [], band, height = 380, u
   const clockOf = (ms: number) => (utc ? new Date(ms).toISOString().slice(11, 16) : new Date(ms).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }));
 
   const g = useMemo(() => {
-    if (!w || candles.length < 2) return null;
+    if (!w || candles.length < 1) return null;
     const padR = levels.length ? 146 : 56;
     const padT = 18;
     const padB = 28;
@@ -84,7 +84,8 @@ export function CandleChart({ asset, candles, levels = [], band, height = 380, u
     const body = Math.max(1, Math.min(14, slot - 2));
     const x = (i: number) => (i + 0.5) * slot;
     const y = (p: number) => padT + (1 - (p - lo) / (hi - lo)) * (H - padT - padB);
-    const ticks = [0, 1, 2, 3].map((k) => Math.min(cs.length - 1, Math.round((k * (cs.length - 1)) / 3)));
+    // (four time labels across the plot; fewer when there are fewer candles than labels)
+    const ticks = [...new Set([0, 1, 2, 3].map((k) => Math.min(cs.length - 1, Math.round((k * (cs.length - 1)) / 3))))];
     // (prices beyond the scale clamp to the plot's edge: the band runs off the chart there)
     const yc = (p: number) => Math.max(padT, Math.min(H - padB, y(p)));
     return { cs, n, slot, body, x, y, yc, plotW, ticks, inScale, pinned, bottom: H - padB, top: padT };
@@ -134,7 +135,7 @@ export function CandleChart({ asset, candles, levels = [], band, height = 380, u
               </defs>
               <line x1="0" x2={g.plotW} y1={H - 28} y2={H - 28} stroke="var(--rule)" />
               {g.ticks.map((i, k) => (
-                <text key={k} x={g.x(i)} y={H - 8} className="fill-[var(--fg-3)] font-mono text-[11px]" textAnchor={k === 0 ? "start" : k === 3 ? "end" : "middle"}>
+                <text key={k} x={g.x(i)} y={H - 8} className="fill-[var(--fg-3)] font-mono text-[11px]" textAnchor={g.ticks.length < 4 ? "middle" : k === 0 ? "start" : k === 3 ? "end" : "middle"}>
                   {clockOf(g.cs[i][0])}
                 </text>
               ))}
