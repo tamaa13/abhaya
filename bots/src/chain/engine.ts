@@ -177,6 +177,8 @@ export interface Engine {
   /** The keeper key's SOL balance (rent float + fees), if this engine has one. */
   keeperBalance?(): Promise<number>;
   liquidate(accountAddress: string): Promise<string>;
+  /** v0.4: resolve a liquidated account whose cash is short (no-op otherwise; null). */
+  resolveBankruptcy?(accountAddress: string): Promise<string | null>;
   /** Close perp inventory the keeper's liquidator sub-accounts took over (IOC, reduce-only). */
   unwindLiquidatorInventory(): Promise<string[]>;
   rollProtection(accountAddress: string, fromMarketId: string, toMarketId: string): Promise<RollResult>;

@@ -19,7 +19,7 @@ import { ComputeBudgetProgram, LAMPORTS_PER_SOL, PublicKey, SystemProgram, Trans
 import { signAndSendIdempotent } from '../src/lib/send.ts';
 import { DEFAULT_MARGIN_PARAMS, margin } from '@abhaya/shared';
 import type { Asset } from '@abhaya/shared';
-import idlJson from '../src/chain/idl/abhaya.json' with { type: 'json' };
+import { idlJson } from '../src/chain/idl/select.ts';
 import type { Abhaya } from '../src/chain/idl/abhaya.ts';
 import { anchorEngine } from '../src/chain/anchor.ts';
 import { configPda, decodeUserAccount, fromE6, userPda, vaultPda } from '../src/chain/layout.ts';

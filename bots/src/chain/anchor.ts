@@ -15,7 +15,7 @@ import { ComputeBudgetProgram, Connection, Keypair, PublicKey, Transaction, Tran
 import type { AccountInfo, AccountMeta, GetProgramAccountsFilter } from '@solana/web3.js';
 import type { Asset } from '@abhaya/shared';
 import { rollCloseTicks } from '../lib/rollPrice.ts';
-import idlJson from './idl/abhaya.json' with { type: 'json' };
+import { IFACE, idlJson } from './idl/select.ts';
 import type { Abhaya } from './idl/abhaya.ts';
 import type { AccountSnapshot, BookSnapshot, Engine, Market, NewOutcomeMarket, PerpHolding, QuoteOrder, SettlementPrice, RollResult } from './engine.ts';
 import {
@@ -546,6 +546,38 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
     return { subId, user: await ensureSub(mm, subId, o.mmOutcomeUsdc ?? 2_500) };
   }
 
+  /** Both perp markets as writable metas (v0.4 liquidate cancels the target's orders on both). */
+  function withWritablePerps(metas: Map<string, AccountMeta>): AccountMeta[] {
+    const out = new Map(metas);
+    for (const a of ['SOL', 'BTC'] as const) {
+      const pk = perpMarketPda(a);
+      out.set(pk.toBase58(), { pubkey: pk, isSigner: false, isWritable: true });
+    }
+    return [...out.values()];
+  }
+
+  /**
+   * v0.4: after the last liquidation, an account whose cash is short (collateral < locked) and
+   * that holds no perp position or resting perp order is resolved: insurance, then socialized
+   * loss, then bad debt (BankruptcyResolved). Permissionless; the keeper pays the fee.
+   */
+  async function resolveBankruptcyIfShort(target: PublicKey): Promise<string | null> {
+    invalidate(target);
+    const u = await fetchUser(target);
+    if (!u) return null;
+    const flat = u.perps.every((p) => p.baseLots === 0n && p.openBidLots === 0n && p.openAskLots === 0n);
+    if (!flat || u.collateralE6 >= u.lockedE6) return null;
+    const keeper = need(o.keeper, 'keeper');
+    const methods = program.methods as unknown as Record<string, () => { accountsPartial(a: Record<string, PublicKey>): { instruction(): Promise<TransactionInstruction> } }>;
+    const ix = await methods.resolveBankruptcy!()
+      .accountsPartial({ config, target, solPerpMarket: perpMarketPda('SOL'), btcPerpMarket: perpMarketPda('BTC'), vault: vaultPda(), insurance: insurancePda(), tokenProgram: TOKEN_PROGRAM })
+      .instruction();
+    const sig = await send([ix], [keeper], 400_000);
+    invalidate(target);
+    o.log?.warn('bankruptcy resolved (deficit covered by insurance / socialized / bad debt)', { target: target.toBase58(), collateral: fromE6(u.collateralE6), locked: fromE6(u.lockedE6), sig });
+    return sig;
+  }
+
   // ---------------- Engine ----------------
   const engine: Engine = {
     cluster: o.cluster,
@@ -777,11 +809,20 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
         const lu = await fetchUser(liquidator);
         const remaining = new Map<string, AccountMeta>();
         for (const meta of [...(await marginAccounts(tu)), ...(await marginAccounts(lu, [p.assetId]))]) remaining.set(meta.pubkey.toBase58(), meta);
-        const ix = await program.methods
-          .liquidate(bn(abs(p.baseLots)))
-          .accountsPartial({ liquidatorOwner: keeper.publicKey, config, liquidator, target, perpMarket: perpMarketPda(asset), vault: vaultPda(), insurance: insurancePda(), tokenProgram: TOKEN_PROGRAM })
-          .remainingAccounts([...remaining.values()])
-          .instruction();
+        const ix =
+          IFACE === '0.4'
+            ? // v0.4: no vault/insurance (deficits go through resolve_bankruptcy); the target's resting
+              // orders are cancelled on BOTH perps, so both perp markets are passed writable.
+              await program.methods
+                .liquidate(bn(abs(p.baseLots)))
+                .accountsPartial({ liquidatorOwner: keeper.publicKey, config, liquidator, target, perpMarket: perpMarketPda(asset) })
+                .remainingAccounts(withWritablePerps(remaining))
+                .instruction()
+            : await program.methods
+                .liquidate(bn(abs(p.baseLots)))
+                .accountsPartial({ liquidatorOwner: keeper.publicKey, config, liquidator, target, perpMarket: perpMarketPda(asset), vault: vaultPda(), insurance: insurancePda(), tokenProgram: TOKEN_PROGRAM })
+                .remainingAccounts([...remaining.values()])
+                .instruction();
         try {
           sigs.push(await send([ix], [keeper], 1_000_000));
         } catch (e) {
@@ -793,7 +834,12 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
       }
       if (!sigs.length) throw new Error(`target ${address} has no perp`);
       if (sigs.length > 1) o.log?.info('liquidation: several perps closed', { target: address, sigs });
+      if (IFACE === '0.4') await resolveBankruptcyIfShort(target);
       return sigs[0]!;
+    },
+
+    async resolveBankruptcy(address: string) {
+      return resolveBankruptcyIfShort(new PublicKey(address));
     },
 
     async unwindLiquidatorInventory() {
