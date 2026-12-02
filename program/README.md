@@ -1,7 +1,7 @@
 # Abhaya program
 
 Solana program (Anchor) for Abhaya: perps and outcome contracts in one margin account.
-Status: **live on devnet** (commit `27b24ce`). Interface: [`INTERFACE.md`](INTERFACE.md) (v0.1).
+Status: **live on devnet** (commit `178f1fe`, INTERFACE v0.2). Interface: [`INTERFACE.md`](INTERFACE.md) (v0.1).
 
 - Devnet program ID: `VfmiYzf4agsZeQeSLtCNpjyubV7Qbe6fxaiiMkdLxRK`
   ([deploy tx](https://explorer.solana.com/tx/3aq7L8ekX5zNgibw3mzkXATX9AaUc9M4mgPj6rB6cu9aANauMAHrwUd9AzQZLrxxkHZraZt6UtcNUJU4ebYA3pd9?cluster=devnet))
@@ -103,6 +103,34 @@ Smoke test (`scripts/devnet/smoke.ts`). The test owner holds **0 SOL** throughou
 | `withdraw` 100 | [31VfWD…](https://explorer.solana.com/tx/31VfWD9WfX5Pj8v8K8CVdnBU9p2VaT9ujsk6HhwnZfx1phyjmm6VvtherGeJis9vZpqWDuNeDhmDZ9SwzmkgjU95?cluster=devnet) |
 
 On-chain IDL: program-metadata account `F6iavihMXxGeAgL49G8kC1NZDgmC9qrnQDDZYcwkVhaf` (seed `idl`, zlib). It decompresses byte-for-byte to `client/src/idl/abhaya.json`, so explorers can decode Abhaya transactions. The first three upload attempts hit HTTP 429 on the public RPC; their partial accounts were closed and the rent reclaimed. The upload then succeeded through a rate-limited private RPC.
+
+### Upgrade to v0.2 (auto-roll), 2 Dec 2026 22:2x WIB
+
+Commit `178f1fe`; `.so` is 516,504 bytes, sha256 `a591b4af8874cd45165faa2657fa648a80c7b6449d85033a698f89f866651270`.
+- Upgrade: [3mSwiP…](https://explorer.solana.com/tx/3mSwiP1GiTYYFnzAURRFaf8Fp1YFwxa2Wd5LdMQ3MRCi5d4i79S9UDHDAtbfWHmuoqHbmxnTdQFRFfhawGnb5UjX?cluster=devnet). Programdata auto-extended to 516,504 bytes; no buffers left.
+- On-chain IDL `F6iavihMXxGeAgL49G8kC1NZDgmC9qrnQDDZYcwkVhaf` updated; it decompresses byte-for-byte to `client/src/idl/abhaya.json`.
+- Smoke test re-run against the live ab-bots market maker (perp IOC crosses its quotes).
+- First devnet auto-roll cycle:
+  - A user with 0 SOL buys 10 YES "SOL above $72.00" on an hourly market and opts in with a 5 USDC cap.
+  - In the window before expiry, the ab-bots keeper signs `roll_protection`.
+  - It closes 10 @ $0.14, opens 10 @ $0.46 on the next hourly, premium 3.2 USDC ≤ cap, 11,462 CU.
+  - The opt-in moved to the new leg.
+
+| Step | Transaction |
+|---|---|
+| `smoke_init_user` | [3ybYAN…](https://explorer.solana.com/tx/3ybYAN4sSe9zfJi6qiX1TW6rkcTjHF8BjSNCMNjLw9RiuibYcVh9bw8e3nsPWKeAYHTxRpXPfWzEsjuCy58uwVJp?cluster=devnet) |
+| `smoke_faucet_1000_usdc` | [2zpDFu…](https://explorer.solana.com/tx/2zpDFuuw31DDeneUVT1MA13TrbTnBMiF4Ys1fDYqcuNDGZxpq9eDXr14LzPLYG99Ud6nE1TSDrjEpjti6DZw5Tbt?cluster=devnet) |
+| `smoke_deposit_500_usdc` | [upJ6WN…](https://explorer.solana.com/tx/upJ6WNBpdBzBKYX9JtY2zQGhcnRDrJtfE4MpC9ENdiq3ctbnS7iPECgq4KfWcGMeKWvP6vDif1GCSwcHNSviwyc?cluster=devnet) |
+| `smoke_place_postonly_bid` | [2dbKau…](https://explorer.solana.com/tx/2dbKauGb2cgKc9JcN35mjmwya4Lpiwx4CAD74B8DHKVhc8XemoUXTrwDzzZiY3AZB2YRAxQTpr3YeyRUm5vtKbKD?cluster=devnet) |
+| `smoke_cancel_all` | [5UAY4z…](https://explorer.solana.com/tx/5UAY4zekctv6DMCGt57xtzDDm4vHD75CLeqU9ghBHz8XSPS9Er547h9XyukjZqhrBnCdgu1jFqgz5cPF36tRRMSt?cluster=devnet) |
+| `smoke_open_0.01_sol_long` | [2Fj9xa…](https://explorer.solana.com/tx/2Fj9xavKbVxXNrRFERaWv4JWs85JFe81vkXamgfWAWKfMJ4LR6yCMc8MUUNFPKkKeoMFm9kGupdur4mzTcA5y2Vn?cluster=devnet) |
+| `smoke_close_reduce_only` | [3YBaMF…](https://explorer.solana.com/tx/3YBaMFedfg11JT6G12w6Qc4GuHtstDTWMXYGupE7mV5LBP5nmCxeeYSAcoMmTncWyFxJS9qdaHVWUCAuYtbXaYcr?cluster=devnet) |
+| `smoke_withdraw_100_usdc` | [31A6XE…](https://explorer.solana.com/tx/31A6XEFuNYjCUcwkqybZRuU3VJufvTnchSiSFzRFMJEyGTjs9WtVkDwc9egt7LRsu81gdrUZhJrTbkJnZZHZYHJW?cluster=devnet) |
+| `roll_user_init` | [3DGCfq…](https://explorer.solana.com/tx/3DGCfqpVW7LW7jcpX3qMXauTgQZQJ8ckQ1ph6i6JesNJZtZXbBDqvkpahF4VwfzZkR4tz4wTnJ7KXdLT85T4Adoq?cluster=devnet) |
+| `roll_user_deposit_100` | [4EpHz7…](https://explorer.solana.com/tx/4EpHz7vQXTvvTTYjmzwdMGwGrRHJ3tLi16pawcD3Sf6XL86wKkXWqGcTWY8yHJJoV1naV8aqkfzcYKf6SEuHJj6J?cluster=devnet) |
+| `roll_user_buy_protection` | [NBvrqy…](https://explorer.solana.com/tx/NBvrqyjAe4PXeoLpwojDoNik1v1cVs2KUkUfh1HMCv42AADP2c4TxcJDSiz4TpVLxaJ1UicmYaXy85tMeJxp49c?cluster=devnet) |
+| `roll_user_set_auto_roll` | [4QoN2K…](https://explorer.solana.com/tx/4QoN2KgHbtyAK1dCH83eKNmKpGEmMbG6U3G4fNv3VjUdySj5EbKPx6RHongWcPaCJhnyS1EJK2koBv6pP5z9x5to?cluster=devnet) |
+| `roll_protection` | [5UhnNo…](https://explorer.solana.com/tx/5UhnNoFeZzF57LyYDfHGfm8FuCANUDBTgN1B1zMg9zX9GVzXUrtVDJKuxPQ43c1gcaegnyy19VjeYdwyYtmYSWiM?cluster=devnet) |
 
 ### Disclosures (mocks and fallbacks)
 

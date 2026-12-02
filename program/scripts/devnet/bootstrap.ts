@@ -70,3 +70,6 @@ if (process.env.SKIP_SET_KEEPER !== "1" && !cfg2.keeper.equals(BOTS_KEEPER)) {
   record("set_keeper", sig, { keeper: BOTS_KEEPER.toBase58() });
 }
 console.log("bootstrap done; config", configPda().toBase58());
+
+// web3.js keeps a websocket open; exit explicitly
+process.exit(0);
