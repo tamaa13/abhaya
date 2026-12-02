@@ -1,0 +1,471 @@
+//! LiteSVM harness for end-to-end tests: real program .so, SPL token, Pyth PriceUpdateV2
+//! accounts built from devnet fixtures (price/publish_time rewritten per test).
+#![allow(dead_code)]
+
+use {
+    abhaya::{args::*, state::*},
+    anchor_lang::{
+        prelude::Pubkey, solana_program::instruction::{AccountMeta, Instruction}, AnchorDeserialize, Discriminator,
+        InstructionData, ToAccountMetas,
+    },
+    base64::Engine,
+    litesvm::{
+        types::{FailedTransactionMetadata, TransactionMetadata},
+        LiteSVM,
+    },
+    solana_account::Account,
+    solana_clock::Clock,
+    solana_compute_budget_interface::ComputeBudgetInstruction,
+    solana_keypair::Keypair,
+    solana_message::{Message, VersionedMessage},
+    solana_signer::Signer,
+    solana_transaction::versioned::VersionedTransaction,
+    std::str::FromStr,
+};
+
+pub const SYSTEM: Pubkey = anchor_lang::solana_program::system_program::ID;
+pub fn token_program() -> Pubkey {
+    anchor_spl::token::ID
+}
+pub fn ata_program() -> Pubkey {
+    anchor_spl::associated_token::ID
+}
+pub fn pyth_receiver() -> Pubkey {
+    pyth_solana_receiver_sdk::ID
+}
+
+pub fn pda(seeds: &[&[u8]]) -> Pubkey {
+    Pubkey::find_program_address(seeds, &abhaya::ID).0
+}
+pub fn config_pda() -> Pubkey {
+    pda(&[b"config"])
+}
+pub fn mint_pda() -> Pubkey {
+    pda(&[b"usdc_mint"])
+}
+pub fn vault_pda() -> Pubkey {
+    pda(&[b"vault"])
+}
+pub fn insurance_pda() -> Pubkey {
+    pda(&[b"insurance"])
+}
+pub fn user_pda(owner: &Pubkey, sub: u16) -> Pubkey {
+    pda(&[b"user", owner.as_ref(), &sub.to_le_bytes()])
+}
+pub fn market_pda(asset: u8, side: u8, strike: u64, expiry: i64) -> Pubkey {
+    pda(&[b"market", &[asset], &[side], &strike.to_le_bytes(), &expiry.to_le_bytes()])
+}
+pub fn ata(owner: &Pubkey) -> Pubkey {
+    Pubkey::find_program_address(&[owner.as_ref(), token_program().as_ref(), mint_pda().as_ref()], &ata_program()).0
+}
+
+pub fn err_code(e: abhaya::error::AbhayaError) -> u32 {
+    e as u32 + anchor_lang::error::ERROR_CODE_OFFSET
+}
+
+pub struct Fixture {
+    pub key: Pubkey,
+    pub data: Vec<u8>,
+    pub lamports: u64,
+}
+
+pub fn load_fixture(name: &str) -> Fixture {
+    let path = format!("{}/tests/fixtures/{name}.json", env!("CARGO_MANIFEST_DIR"));
+    let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    Fixture {
+        key: Pubkey::from_str(v["pubkey"].as_str().unwrap()).unwrap(),
+        data: base64::engine::general_purpose::STANDARD.decode(v["data_base64"].as_str().unwrap()).unwrap(),
+        lamports: v["lamports"].as_u64().unwrap(),
+    }
+}
+
+pub struct Env {
+    pub svm: LiteSVM,
+    pub admin: Keypair,
+    pub keeper: Keypair,
+    /// Fee payer / relayer (separate from every owner).
+    pub payer: Keypair,
+    pub sol_oracle: Pubkey,
+    pub btc_oracle: Pubkey,
+    sol_fixture: Vec<u8>,
+    btc_fixture: Vec<u8>,
+    pub now: i64,
+    pub last_logs: Vec<String>,
+    pub last_cu: u64,
+}
+
+impl Env {
+    pub fn new() -> Self {
+        let mut svm = LiteSVM::new();
+        let bytes = include_bytes!(concat!(env!("CARGO_TARGET_TMPDIR"), "/../deploy/abhaya.so"));
+        svm.add_program(abhaya::ID, bytes).unwrap();
+        let admin = Keypair::new();
+        let keeper = Keypair::new();
+        let payer = Keypair::new();
+        for k in [&admin, &keeper, &payer] {
+            svm.airdrop(&k.pubkey(), 100_000_000_000).unwrap();
+        }
+        let sol = load_fixture("pyth_sol_usd_devnet");
+        let btc = load_fixture("pyth_btc_usd_devnet");
+        let mut e = Env {
+            svm,
+            admin,
+            keeper,
+            payer,
+            sol_oracle: sol.key,
+            btc_oracle: btc.key,
+            sol_fixture: sol.data,
+            btc_fixture: btc.data,
+            now: 1_796_300_000,
+            last_logs: vec![],
+            last_cu: 0,
+        };
+        e.set_time(e.now);
+        e.set_price(0, 7_200_000_000, e.now); // $72.00 (expo -8)
+        e.set_price(1, 60_000_000_000_000 / 10, e.now); // $60,000
+        e
+    }
+
+    pub fn set_time(&mut self, t: i64) {
+        self.now = t;
+        let mut c: Clock = self.svm.get_sysvar();
+        c.unix_timestamp = t;
+        c.slot += 1;
+        self.svm.set_sysvar(&c);
+    }
+
+    /// Set a Pyth price (raw, expo -8) and publish_time for asset 0 (SOL) or 1 (BTC).
+    pub fn set_price(&mut self, asset: u8, raw_e8: i64, publish_time: i64) {
+        let (key, mut data) = if asset == 0 { (self.sol_oracle, self.sol_fixture.clone()) } else { (self.btc_oracle, self.btc_fixture.clone()) };
+        // disc 8 | write_authority 32 | verification Full (1 byte) | feed 32 | price | conf | expo | publish | prev
+        assert_eq!(data[40], 1, "fixture must be Full verification");
+        let o = 8 + 32 + 1 + 32;
+        data[o..o + 8].copy_from_slice(&raw_e8.to_le_bytes());
+        data[o + 8..o + 16].copy_from_slice(&((raw_e8 / 5000) as u64).to_le_bytes()); // conf 0.02%
+        data[o + 16..o + 20].copy_from_slice(&(-8i32).to_le_bytes());
+        data[o + 20..o + 28].copy_from_slice(&publish_time.to_le_bytes());
+        data[o + 28..o + 36].copy_from_slice(&(publish_time - 1).to_le_bytes());
+        self.svm
+            .set_account(key, Account { lamports: 10_000_000, data, owner: pyth_receiver(), executable: false, rent_epoch: 0 })
+            .unwrap();
+    }
+
+    pub fn send(&mut self, ixs: &[Instruction], signers: &[&Keypair]) -> Result<TransactionMetadata, FailedTransactionMetadata> {
+        let mut all = vec![ComputeBudgetInstruction::set_compute_unit_limit(1_400_000)];
+        all.extend_from_slice(ixs);
+        let fee_payer = signers[0].pubkey();
+        let msg = Message::new_with_blockhash(&all, Some(&fee_payer), &self.svm.latest_blockhash());
+        let tx = VersionedTransaction::try_new(VersionedMessage::Legacy(msg), signers).unwrap();
+        let r = self.svm.send_transaction(tx);
+        self.svm.expire_blockhash();
+        match &r {
+            Ok(m) => {
+                self.last_logs = m.logs.clone();
+                self.last_cu = m.compute_units_consumed;
+            }
+            Err(f) => self.last_logs = f.meta.logs.clone(),
+        }
+        r
+    }
+
+    pub fn ok(&mut self, ixs: &[Instruction], signers: &[&Keypair]) -> TransactionMetadata {
+        match self.send(ixs, signers) {
+            Ok(m) => m,
+            Err(f) => panic!("tx failed: {:?}\n{}", f.err, f.meta.logs.join("\n")),
+        }
+    }
+
+    /// Expect failure with a specific Anchor error.
+    pub fn fails_with(&mut self, ixs: &[Instruction], signers: &[&Keypair], e: abhaya::error::AbhayaError) {
+        match self.send(ixs, signers) {
+            Ok(m) => panic!("expected {:?}, tx succeeded\n{}", e, m.logs.join("\n")),
+            Err(f) => {
+                let s = format!("{:?}", f.err);
+                let want = format!("Custom({})", err_code(e));
+                assert!(s.contains(&want), "expected {:?} ({want}), got {s}\n{}", e, f.meta.logs.join("\n"));
+            }
+        }
+    }
+
+    // ---------- account readers ----------
+    pub fn user(&self, key: &Pubkey) -> UserAccount {
+        let a = self.svm.get_account(key).expect("user account");
+        assert_eq!(&a.data[..8], UserAccount::DISCRIMINATOR);
+        bytemuck::pod_read_unaligned::<UserAccount>(&a.data[8..8 + core::mem::size_of::<UserAccount>()])
+    }
+    pub fn market(&self, key: &Pubkey) -> Market {
+        let a = self.svm.get_account(key).expect("market account");
+        bytemuck::pod_read_unaligned::<Market>(&a.data[8..8 + core::mem::size_of::<Market>()])
+    }
+    pub fn config(&self) -> Config {
+        let a = self.svm.get_account(&config_pda()).unwrap();
+        bytemuck::pod_read_unaligned::<Config>(&a.data[8..8 + core::mem::size_of::<Config>()])
+    }
+    pub fn token_balance(&self, key: &Pubkey) -> u64 {
+        let a = self.svm.get_account(key).unwrap();
+        u64::from_le_bytes(a.data[64..72].try_into().unwrap())
+    }
+
+    /// Decode Anchor events of type T from the last transaction's logs.
+    pub fn events<T: AnchorDeserialize + Discriminator>(&self) -> Vec<T> {
+        self.last_logs
+            .iter()
+            .filter_map(|l| l.strip_prefix("Program data: "))
+            .filter_map(|b| base64::engine::general_purpose::STANDARD.decode(b).ok())
+            .filter(|d| d.len() >= 8 && &d[..8] == T::DISCRIMINATOR)
+            .filter_map(|d| T::try_from_slice(&d[8..]).ok())
+            .collect()
+    }
+
+    // ---------- setup ----------
+    pub fn init_protocol(&mut self) {
+        let ix = Instruction::new_with_bytes(
+            abhaya::ID,
+            &abhaya::instruction::InitConfig { args: InitConfigArgs { keeper: self.keeper.pubkey(), taker_fee_bps: 5, liq_fee_bps: 100 } }.data(),
+            abhaya::accounts::InitConfig {
+                admin: self.admin.pubkey(),
+                payer: self.payer.pubkey(),
+                config: config_pda(),
+                usdc_mint: mint_pda(),
+                vault: vault_pda(),
+                insurance: insurance_pda(),
+                token_program: token_program(),
+                system_program: SYSTEM,
+            }
+            .to_account_metas(None),
+        );
+        let (p, a) = (self.payer.insecure_clone(), self.admin.insecure_clone());
+        self.ok(&[ix], &[&p, &a]);
+        for (asset, oracle, feed, lots, tick, sigma, range, buf, age) in [
+            (0u8, self.sol_oracle, abhaya::SOL_USD_FEED_ID, 1_000u64, 1_000u64, 6000u32, 750u32, 250u32, 90u32),
+            (1u8, self.btc_oracle, abhaya::BTC_USD_FEED_ID, 10_000, 100_000, 4000, 375, 125, 120),
+        ] {
+            let params = AssetParams {
+                oracle,
+                feed_id: feed,
+                lots_per_unit: lots,
+                tick_e6: tick,
+                sigma_bps: sigma,
+                range_bps: range,
+                buffer_bps: buf,
+                floor_bps: buf,
+                haircut_bps: 1000,
+                strike_eps_bps: 5,
+                max_oracle_age_sec: age,
+                funding_cap_ppm: 500,
+                grid_n: 13,
+            };
+            let ix = Instruction::new_with_bytes(
+                abhaya::ID,
+                &abhaya::instruction::SetAsset { asset_id: asset, params }.data(),
+                abhaya::accounts::SetAsset { admin: self.admin.pubkey(), config: config_pda(), oracle }.to_account_metas(None),
+            );
+            self.ok(&[ix], &[&a]);
+            self.init_market(asset, 0, 0, 0, 0);
+        }
+    }
+
+    pub fn init_market(&mut self, asset: u8, side: u8, strike: u64, expiry: i64, series: u8) -> Pubkey {
+        let key = market_pda(asset, side, strike, expiry);
+        let ix = Instruction::new_with_bytes(
+            abhaya::ID,
+            &abhaya::instruction::InitMarket { args: InitMarketArgs { asset, side, strike_e6: strike, expiry_ts: expiry, series, sigma_override_bps: 0 } }.data(),
+            abhaya::accounts::InitMarket { keeper: self.keeper.pubkey(), payer: self.payer.pubkey(), config: config_pda(), market: key, system_program: SYSTEM }
+                .to_account_metas(None),
+        );
+        let (p, k) = (self.payer.insecure_clone(), self.keeper.insecure_clone());
+        self.ok(&[ix], &[&p, &k]);
+        key
+    }
+
+    /// New owner with sub-account 0, faucet + deposit `deposit_e6`.
+    pub fn new_user(&mut self, deposit_e6: u64) -> (Keypair, Pubkey) {
+        let owner = Keypair::new();
+        let user = user_pda(&owner.pubkey(), 0);
+        let p = self.payer.insecure_clone();
+        let init = Instruction::new_with_bytes(
+            abhaya::ID,
+            &abhaya::instruction::InitUser { sub_id: 0 }.data(),
+            abhaya::accounts::InitUser { owner: owner.pubkey(), payer: p.pubkey(), user, system_program: SYSTEM }.to_account_metas(None),
+        );
+        let n_faucet = (deposit_e6.div_ceil(10_000_000_000)).max(1);
+        let faucet = Instruction::new_with_bytes(
+            abhaya::ID,
+            &abhaya::instruction::Faucet { amount_e6: 10_000_000_000 }.data(),
+            abhaya::accounts::Faucet {
+                owner: owner.pubkey(),
+                payer: p.pubkey(),
+                config: config_pda(),
+                usdc_mint: mint_pda(),
+                owner_usdc: ata(&owner.pubkey()),
+                token_program: token_program(),
+                associated_token_program: ata_program(),
+                system_program: SYSTEM,
+            }
+            .to_account_metas(None),
+        );
+        // payer signs first (fee payer); the owner holds 0 SOL
+        self.ok(&[init, faucet.clone()], &[&p, &owner]);
+        for _ in 1..n_faucet {
+            self.ok(&[faucet.clone()], &[&p, &owner]);
+        }
+        if deposit_e6 > 0 {
+            let d = self.deposit_ix(&owner, deposit_e6);
+            self.ok(&[d], &[&p, &owner]);
+        }
+        (owner, user)
+    }
+
+    pub fn deposit_ix(&self, owner: &Keypair, amount_e6: u64) -> Instruction {
+        Instruction::new_with_bytes(
+            abhaya::ID,
+            &abhaya::instruction::Deposit { amount_e6 }.data(),
+            abhaya::accounts::Deposit {
+                owner: owner.pubkey(),
+                config: config_pda(),
+                user: user_pda(&owner.pubkey(), 0),
+                owner_usdc: ata(&owner.pubkey()),
+                vault: vault_pda(),
+                token_program: token_program(),
+            }
+            .to_account_metas(None),
+        )
+    }
+
+    pub fn withdraw_ix(&self, owner: &Keypair, amount_e6: u64, remaining: &[Pubkey]) -> Instruction {
+        let mut metas = abhaya::accounts::Withdraw {
+            owner: owner.pubkey(),
+            config: config_pda(),
+            user: user_pda(&owner.pubkey(), 0),
+            owner_usdc: ata(&owner.pubkey()),
+            vault: vault_pda(),
+            token_program: token_program(),
+        }
+        .to_account_metas(None);
+        metas.extend(remaining.iter().map(|k| AccountMeta::new_readonly(*k, false)));
+        Instruction::new_with_bytes(abhaya::ID, &abhaya::instruction::Withdraw { amount_e6 }.data(), metas)
+    }
+
+    /// place_order; `ctx` = read-only margin context (markets/oracles), `makers` = writable UserAccounts.
+    pub fn order_ix(&self, owner: &Keypair, market: Pubkey, args: OrderArgs, ctx: &[Pubkey], makers: &[Pubkey]) -> Instruction {
+        let mut metas = abhaya::accounts::PlaceOrder { owner: owner.pubkey(), config: config_pda(), user: user_pda(&owner.pubkey(), 0), market }
+            .to_account_metas(None);
+        metas.extend(ctx.iter().map(|k| AccountMeta::new_readonly(*k, false)));
+        metas.extend(makers.iter().map(|k| AccountMeta::new(*k, false)));
+        Instruction::new_with_bytes(abhaya::ID, &abhaya::instruction::PlaceOrder { args }.data(), metas)
+    }
+
+    pub fn orders_ix(&self, owner: &Keypair, market: Pubkey, orders: Vec<OrderArgs>, ctx: &[Pubkey]) -> Instruction {
+        let mut metas = abhaya::accounts::PlaceOrder { owner: owner.pubkey(), config: config_pda(), user: user_pda(&owner.pubkey(), 0), market }
+            .to_account_metas(None);
+        metas.extend(ctx.iter().map(|k| AccountMeta::new_readonly(*k, false)));
+        Instruction::new_with_bytes(abhaya::ID, &abhaya::instruction::PlaceOrders { orders }.data(), metas)
+    }
+
+    pub fn cancel_all_ix(&self, owner: &Keypair, market: Pubkey) -> Instruction {
+        Instruction::new_with_bytes(
+            abhaya::ID,
+            &abhaya::instruction::CancelAll {}.data(),
+            abhaya::accounts::CancelOrder { owner: owner.pubkey(), user: user_pda(&owner.pubkey(), 0), market }.to_account_metas(None),
+        )
+    }
+
+    pub fn protected_ix(&self, owner: &Keypair, perp: Pubkey, outcome: Pubkey, p: OrderArgs, o: OrderArgs, ctx: &[Pubkey], makers: &[Pubkey]) -> Instruction {
+        let mut metas = abhaya::accounts::PlaceProtected {
+            owner: owner.pubkey(),
+            config: config_pda(),
+            user: user_pda(&owner.pubkey(), 0),
+            perp_market: perp,
+            outcome_market: outcome,
+        }
+        .to_account_metas(None);
+        metas.extend(ctx.iter().map(|k| AccountMeta::new_readonly(*k, false)));
+        metas.extend(makers.iter().map(|k| AccountMeta::new(*k, false)));
+        Instruction::new_with_bytes(abhaya::ID, &abhaya::instruction::PlaceProtected { perp: p, outcome: o }.data(), metas)
+    }
+
+    pub fn settle_ix(&self, market: Pubkey, oracle: Pubkey) -> Instruction {
+        Instruction::new_with_bytes(
+            abhaya::ID,
+            &abhaya::instruction::SettleOutcome {}.data(),
+            abhaya::accounts::SettleOutcome { config: config_pda(), market, price_update: oracle }.to_account_metas(None),
+        )
+    }
+
+    pub fn claim_ix(&self, market: Pubkey, user: Pubkey) -> Instruction {
+        Instruction::new_with_bytes(abhaya::ID, &abhaya::instruction::Claim {}.data(), abhaya::accounts::Claim { market, user }.to_account_metas(None))
+    }
+
+    pub fn funding_ix(&self, market: Pubkey, oracle: Pubkey) -> Instruction {
+        Instruction::new_with_bytes(
+            abhaya::ID,
+            &abhaya::instruction::CrankFunding {}.data(),
+            abhaya::accounts::CrankFunding { config: config_pda(), market, oracle }.to_account_metas(None),
+        )
+    }
+
+    pub fn liquidate_ix(&self, liq_owner: &Keypair, target: Pubkey, perp: Pubkey, max_lots: u64, ctx: &[Pubkey]) -> Instruction {
+        let mut metas = abhaya::accounts::Liquidate {
+            liquidator_owner: liq_owner.pubkey(),
+            config: config_pda(),
+            liquidator: user_pda(&liq_owner.pubkey(), 0),
+            target,
+            perp_market: perp,
+            vault: vault_pda(),
+            insurance: insurance_pda(),
+            token_program: token_program(),
+        }
+        .to_account_metas(None);
+        metas.extend(ctx.iter().map(|k| AccountMeta::new_readonly(*k, false)));
+        Instruction::new_with_bytes(abhaya::ID, &abhaya::instruction::Liquidate { max_lots }.data(), metas)
+    }
+
+    pub fn fund_insurance(&mut self, funder: &Keypair, amount_e6: u64) {
+        let ix = Instruction::new_with_bytes(
+            abhaya::ID,
+            &abhaya::instruction::FundInsurance { amount_e6 }.data(),
+            abhaya::accounts::FundInsurance {
+                funder: funder.pubkey(),
+                config: config_pda(),
+                funder_usdc: ata(&funder.pubkey()),
+                insurance: insurance_pda(),
+                token_program: token_program(),
+            }
+            .to_account_metas(None),
+        );
+        let p = self.payer.insecure_clone();
+        self.ok(&[ix], &[&p, funder]);
+    }
+
+    /// Conservation check: the vault holds at least everything owed, with only rounding dust over.
+    /// owed = Σ collateral + Σ perp quote (Σ base = 0, so Σ uPnL = Σ quote exactly)
+    ///      - Σ unsettled funding + Σ escrow + Σ fees. Computed exactly in 1e-12 USDC.
+    pub fn check_conservation(&self, users: &[Pubkey], markets: &[Pubkey]) -> i128 {
+        let cfg = self.config();
+        let cums: Vec<i64> = (0..2).map(|a| self.market(&cfg.assets[a].perp_market).cum_funding).collect();
+        let mut owed_pico: i128 = 0;
+        let mut base_sum = [0i128; 2];
+        for u in users {
+            let a = self.user(u);
+            owed_pico += a.collateral_e6 as i128 * 1_000_000;
+            for (i, p) in a.perps.iter().enumerate() {
+                owed_pico += p.quote_e6 as i128 * 1_000_000;
+                owed_pico -= p.base_lots as i128 * (cums[i] as i128 - p.funding_snapshot as i128);
+                base_sum[i] += p.base_lots as i128;
+            }
+        }
+        for m in markets {
+            let mk = self.market(m);
+            owed_pico += (mk.escrow_e6 as i128 + mk.fees_e6 as i128) * 1_000_000;
+        }
+        assert_eq!(base_sum, [0, 0], "perp positions must net to zero");
+        let vault_pico = self.token_balance(&vault_pda()) as i128 * 1_000_000;
+        let dust = vault_pico - owed_pico;
+        assert!(dust >= 0, "VALUE CREATED: vault {vault_pico} < owed {owed_pico} (pico-USDC)");
+        dust
+    }
+}
+
+pub fn order(side: u8, price_ticks: u64, qty_lots: u64, order_type: u8) -> OrderArgs {
+    OrderArgs { side, price_ticks, qty_lots, order_type, client_order_id: 0, reduce_only: false }
+}

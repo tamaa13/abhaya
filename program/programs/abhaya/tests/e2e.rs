@@ -1,0 +1,392 @@
+//! End-to-end tests on LiteSVM against the real program binary (target/deploy/abhaya.so).
+//! Run: cargo build-sbf && cargo test --test e2e -- --nocapture
+mod common;
+
+use abhaya::{args::*, error::AbhayaError as E, events::*, state::*};
+use anchor_lang::prelude::Pubkey;
+use common::*;
+use solana_signer::Signer;
+
+const SOL: u8 = 0;
+const USDC: u64 = 1_000_000;
+/// SOL-PERP price ticks for a dollar price with 3 decimals.
+fn sol_ticks(usd_milli: u64) -> u64 {
+    usd_milli
+}
+/// Pyth raw (expo -8) for a SOL price in milli-dollars.
+fn raw(usd_milli: i64) -> i64 {
+    usd_milli * 100_000
+}
+
+#[test]
+fn perp_trade_margin_withdraw() {
+    let mut env = Env::new();
+    env.init_protocol();
+    let perp = market_pda(SOL, 0, 0, 0);
+    let ctx = [perp, env.sol_oracle];
+    let (alice, ua) = env.new_user(1_000 * USDC);
+    let (bob, ub) = env.new_user(5_000 * USDC);
+    let p = env.payer.insecure_clone();
+
+    // bob rests 10 SOL ask @ 72.100
+    let ix = env.order_ix(&bob, perp, order(ORDER_ASK, sol_ticks(72_100), 10_000, ORDER_LIMIT), &ctx, &[]);
+    env.ok(&[ix], &[&p, &bob]);
+    let m = env.market(&perp);
+    assert_eq!((m.ask_count, m.asks[0].qty_lots, m.asks[0].user), (1, 10_000, ub));
+
+    // alice IOC buys 5 SOL up to 72.200 -> fills at the maker price 72.100
+    let ix = env.order_ix(&alice, perp, order(ORDER_BID, sol_ticks(72_200), 5_000, ORDER_IOC), &ctx, &[ub]);
+    env.ok(&[ix], &[&p, &alice]);
+    println!("place_order (1 fill) CU = {}", env.last_cu);
+    let fills = env.events::<Fill>();
+    assert_eq!(fills.len(), 1);
+    assert_eq!((fills[0].price_ticks, fills[0].qty_lots), (72_100, 5_000));
+    let notional: u64 = 5_000 * 72_100; // micro-USDC (1 micro per lot per tick)
+    let fee = (notional * 5).div_ceil(10_000);
+    assert_eq!(fills[0].taker_fee_e6, fee);
+    let a = env.user(&ua);
+    let b = env.user(&ub);
+    assert_eq!((a.perps[0].base_lots, a.perps[0].quote_e6), (5_000, -(notional as i64)));
+    assert_eq!((b.perps[0].base_lots, b.perps[0].quote_e6), (-5_000, notional as i64));
+    assert_eq!(a.collateral_e6, (1_000 * USDC - fee) as i64);
+    assert_eq!((a.has_perp, b.has_perp), (1, 1));
+    assert_eq!(env.market(&perp).open_interest_lots, 5_000);
+    env.check_conservation(&[ua, ub], &[perp]);
+
+    // a resting bid that would need far more margin than alice has
+    let ix = env.order_ix(&alice, perp, order(ORDER_BID, sol_ticks(70_000), 1_000_000, ORDER_LIMIT), &ctx, &[]);
+    env.fails_with(&[ix], &[&p, &alice], E::InsufficientMargin);
+    // a margin check without the oracle fails closed
+    let ix = env.order_ix(&alice, perp, order(ORDER_BID, sol_ticks(70_000), 10, ORDER_LIMIT), &[perp], &[]);
+    env.fails_with(&[ix], &[&p, &alice], E::MissingMarginAccount);
+    // limit order crossing a maker that wasn't passed
+    let ix = env.order_ix(&alice, perp, order(ORDER_BID, sol_ticks(72_100), 10, ORDER_LIMIT), &ctx, &[]);
+    env.fails_with(&[ix], &[&p, &alice], E::MakerAccountMissing);
+
+    // withdraw: 5 SOL @72 needs IM = 10% = ~36 USDC
+    let ix = env.withdraw_ix(&alice, 990 * USDC, &ctx);
+    env.fails_with(&[ix], &[&p, &alice], E::InsufficientMargin);
+    let before = env.token_balance(&ata(&alice.pubkey()));
+    let ix = env.withdraw_ix(&alice, 900 * USDC, &ctx);
+    env.ok(&[ix], &[&p, &alice]);
+    assert_eq!(env.token_balance(&ata(&alice.pubkey())), before + 900 * USDC);
+    env.check_conservation(&[ua, ub], &[perp]);
+
+    // reduce-only close is always allowed, even below IM
+    env.set_price(SOL, raw(66_000), env.now); // alice now deep under water vs IM
+    let ix = env.order_ix(&bob, perp, order(ORDER_BID, sol_ticks(66_000), 5_000, ORDER_LIMIT), &ctx, &[]);
+    env.ok(&[ix], &[&p, &bob]);
+    let close = OrderArgs { reduce_only: true, ..order(ORDER_ASK, sol_ticks(66_000), 99_999, ORDER_IOC) };
+    let ix = env.order_ix(&alice, perp, close, &ctx, &[ub]);
+    env.ok(&[ix], &[&p, &alice]);
+    let a = env.user(&ua);
+    assert_eq!((a.perps[0].base_lots, a.perps[0].quote_e6, a.has_perp), (0, 0, 0));
+    assert_eq!(env.market(&perp).open_interest_lots, 0);
+    env.check_conservation(&[ua, ub], &[perp]);
+}
+
+#[test]
+fn leverage_caps_are_10x_without_protection() {
+    let mut env = Env::new();
+    env.init_protocol();
+    let perp = market_pda(SOL, 0, 0, 0);
+    let ctx = [perp, env.sol_oracle];
+    let p = env.payer.insecure_clone();
+    let (bob, ub) = env.new_user(50_000 * USDC);
+    let ix = env.order_ix(&bob, perp, order(ORDER_ASK, sol_ticks(72_000), 1_000_000, ORDER_LIMIT), &ctx, &[]);
+    env.ok(&[ix], &[&p, &bob]);
+    // 100 USDC at 10x: 13.8 SOL ~ $994 (+ fee) passes, 14 SOL ($1008) fails
+    let (alice, _) = env.new_user(100 * USDC);
+    let ix = env.order_ix(&alice, perp, order(ORDER_BID, sol_ticks(72_000), 14_000, ORDER_IOC), &ctx, &[ub]);
+    env.fails_with(&[ix], &[&p, &alice], E::InsufficientMargin);
+    let ix = env.order_ix(&alice, perp, order(ORDER_BID, sol_ticks(72_000), 13_800, ORDER_IOC), &ctx, &[ub]);
+    env.ok(&[ix], &[&p, &alice]);
+}
+
+#[test]
+fn liquidation_and_insurance() {
+    let mut env = Env::new();
+    env.init_protocol();
+    let perp = market_pda(SOL, 0, 0, 0);
+    let ctx = [perp, env.sol_oracle];
+    let p = env.payer.insecure_clone();
+    let (bob, ub) = env.new_user(50_000 * USDC);
+    let (liq, ul) = env.new_user(20_000 * USDC);
+    let (funder, _) = env.new_user(0);
+    env.fund_insurance(&funder, 1_000 * USDC);
+    let ix = env.order_ix(&bob, perp, order(ORDER_ASK, sol_ticks(72_000), 100_000, ORDER_LIMIT), &ctx, &[]);
+    env.ok(&[ix], &[&p, &bob]);
+
+    let (alice, ua) = env.new_user(100 * USDC);
+    let ix = env.order_ix(&alice, perp, order(ORDER_BID, sol_ticks(72_000), 13_000, ORDER_IOC), &ctx, &[ub]);
+    env.ok(&[ix], &[&p, &alice]);
+    let (carol, uc) = env.new_user(100 * USDC);
+    let ix = env.order_ix(&carol, perp, order(ORDER_BID, sol_ticks(72_000), 13_000, ORDER_IOC), &ctx, &[ub]);
+    env.ok(&[ix], &[&p, &carol]);
+    let users = [ua, ub, ul, uc];
+    env.check_conservation(&users, &[perp]);
+
+    // -5.5%: alice still above MM
+    env.set_time(env.now + 10);
+    env.set_price(SOL, raw(68_000), env.now);
+    let ix = env.liquidate_ix(&liq, ua, perp, 13_000, &ctx);
+    env.fails_with(&[ix], &[&p, &liq], E::NotLiquidatable);
+
+    // -7.6%: alice below MM, equity still positive -> no insurance
+    env.set_price(SOL, raw(66_500), env.now);
+    let ix = env.liquidate_ix(&liq, ua, perp, 13_000, &ctx);
+    env.ok(&[ix], &[&p, &liq]);
+    println!("liquidate CU = {}", env.last_cu);
+    let ev = &env.events::<Liquidated>()[0];
+    assert!(ev.equity_before_e6 < ev.mm_e6 as i64 && ev.equity_before_e6 > 0);
+    assert_eq!((ev.lots, ev.insurance_used_e6), (13_000, 0));
+    let a = env.user(&ua);
+    assert_eq!(a.perps[0].base_lots, 0);
+    assert!(a.collateral_e6 > 0);
+    assert_eq!(env.user(&ul).perps[0].base_lots, 13_000);
+    env.check_conservation(&users, &[perp]);
+
+    // carol: -13.9% crash, negative equity -> insurance covers it
+    env.set_price(SOL, raw(62_000), env.now);
+    let ins_before = env.token_balance(&insurance_pda());
+    let ix = env.liquidate_ix(&liq, uc, perp, 13_000, &ctx);
+    env.ok(&[ix], &[&p, &liq]);
+    let ev = &env.events::<Liquidated>()[0];
+    assert!(ev.equity_before_e6 < 0, "expected negative equity, got {}", ev.equity_before_e6);
+    assert!(ev.insurance_used_e6 > 0);
+    assert_eq!(env.token_balance(&insurance_pda()), ins_before - ev.insurance_used_e6);
+    assert_eq!(env.user(&uc).collateral_e6, 0, "insurance tops equity up to exactly zero");
+    assert_eq!(env.config().total_insurance_paid_e6, ev.insurance_used_e6);
+    env.check_conservation(&users, &[perp]);
+}
+
+#[test]
+fn protection_opens_and_saves_the_position() {
+    let mut env = Env::new();
+    env.init_protocol();
+    let perp = market_pda(SOL, 0, 0, 0);
+    let t = env.now + 3_600;
+    let strike = 70_000_000; // "SOL below $70 at T"
+    let out = env.init_market(SOL, SIDE_BELOW, strike, t, SERIES_HOURLY);
+    let ctx = [perp, out, env.sol_oracle];
+    let p = env.payer.insecure_clone();
+    let (bob, ub) = env.new_user(50_000 * USDC);
+    let (mm, umm) = env.new_user(5_000 * USDC);
+    let (liq, _) = env.new_user(20_000 * USDC);
+    let ix = env.order_ix(&bob, perp, order(ORDER_ASK, sol_ticks(72_000), 100_000, ORDER_LIMIT), &[perp, env.sol_oracle], &[]);
+    env.ok(&[ix], &[&p, &bob]);
+    // MM quotes the protection: bid 0.15 x 300, ask 0.20 x 500 (YES of "below 70")
+    let ix = env.orders_ix(&mm, out, vec![order(ORDER_BID, 15, 300, ORDER_POST_ONLY), order(ORDER_ASK, 20, 500, ORDER_POST_ONLY)], &[out, env.sol_oracle]);
+    env.ok(&[ix], &[&p, &mm]);
+    assert_eq!(env.user(&umm).locked_e6, 300 * 150_000 + 500 * 800_000);
+
+    // 100 USDC: 15 SOL ($1080) is over 10x without protection...
+    let (alice, ua) = env.new_user(100 * USDC);
+    let perp_buy = order(ORDER_BID, sol_ticks(72_000), 15_000, ORDER_IOC);
+    let ix = env.order_ix(&alice, perp, perp_buy, &ctx, &[ub]);
+    env.fails_with(&[ix], &[&p, &alice], E::InsufficientMargin);
+    // ...but works with 100 contracts of protection in the same instruction
+    let prot = order(ORDER_BID, 20, 100, ORDER_IOC);
+    let ix = env.protected_ix(&alice, perp, out, perp_buy, prot, &ctx, &[ub, umm]);
+    env.ok(&[ix], &[&p, &alice]);
+    println!("place_protected CU = {}", env.last_cu);
+    let ev = &env.events::<ProtectedOpened>()[0];
+    println!("IM without protection {} vs with {} (micro-USDC)", ev.im_without_e6, ev.im_with_e6);
+    assert_eq!((ev.perp_lots, ev.contracts), (15_000, 100));
+    assert!(ev.im_without_e6 >= 108_000_000 && ev.im_with_e6 < ev.im_without_e6 * 6 / 10);
+    let a = env.user(&ua);
+    assert_eq!((a.legs.iter().find(|l| l.market == out).unwrap().qty, a.leg_count), (100, 1));
+    let m = env.market(&out);
+    assert_eq!((m.open_pairs, m.escrow_e6, m.holders), (100, 100 * USDC, 2));
+    let users = [ua, ub, umm];
+    env.check_conservation(&users, &[perp, out]);
+
+    // a dip to $69: unprotected this account would be liquidatable, protected it is not --
+    // even though the MM's bid (0.15) is now stale vs the model (~0.99): maintenance values the
+    // escrowed protection by the model, so pulling or leaving stale bids cannot trigger it.
+    env.set_time(env.now + 60);
+    env.set_price(SOL, raw(69_000), env.now);
+    let ix = env.liquidate_ix(&liq, ua, perp, 15_000, &ctx);
+    env.fails_with(&[ix], &[&p, &liq], E::NotLiquidatable);
+    // ...while initial checks still use min(bid, model): alice cannot withdraw the model value
+    let ix = env.withdraw_ix(&alice, 60 * USDC, &ctx);
+    env.fails_with(&[ix], &[&p, &alice], E::InsufficientMargin);
+    // same account without the protection leg would be liquidatable: E < MM
+    {
+        use abhaya::engine::{ctx::{MarginCtx, MarketSnap}, oracle::OraclePx, risk::account_risk};
+        let cfg = env.config();
+        let mut mctx = MarginCtx::default();
+        mctx.put_market(MarketSnap::of(perp, &env.market(&perp))).unwrap();
+        mctx.put_market(MarketSnap::of(out, &env.market(&out))).unwrap();
+        mctx.oracles[0] = Some(OraclePx { price_e6: 69_000_000, publish_time: env.now, now: env.now });
+        let u = env.user(&ua);
+        let with = account_risk(&u, &cfg, &mctx, false, false).unwrap();
+        let mut bare = u;
+        bare.legs = Default::default();
+        let without = account_risk(&bare, &cfg, &mctx, false, false).unwrap();
+        println!("at $69: E/MM with protection {}/{}, without {}/{}", with.equity_e6, with.mm_e6, without.equity_e6, without.mm_e6);
+        assert!(with.equity_e6 >= with.mm_e6 as i64);
+        assert!(without.equity_e6 < without.mm_e6 as i64, "the protection must be what saves it");
+    }
+
+    // settlement at T: Pyth publish_time >= T; $69 < $70 -> YES (below) wins
+    let ix = env.settle_ix(out, env.sol_oracle);
+    env.fails_with(&[ix], &[&p], E::MarketNotExpired);
+    env.set_time(t + 20);
+    env.set_price(SOL, raw(69_000), t - 1);
+    let ix = env.settle_ix(out, env.sol_oracle);
+    env.fails_with(&[ix], &[&p], E::BadOracle); // publish_time < T
+    env.set_price(SOL, raw(69_000), t + 3);
+    let ix = env.settle_ix(out, env.sol_oracle);
+    env.ok(&[ix], &[&p]);
+    let s = &env.events::<Settled>()[0];
+    assert_eq!((s.outcome, s.late, s.price_e6), (OUTCOME_YES, false, 69_000_000));
+    let ix = env.settle_ix(out, env.sol_oracle);
+    env.fails_with(&[ix], &[&p], E::AlreadySettled);
+
+    // equity now counts the settled leg at exactly 1 USDC per contract
+    let coll_before = env.user(&ua).collateral_e6;
+    for u in [ua, umm] {
+        let ix = env.claim_ix(out, u);
+        env.ok(&[ix], &[&p]);
+    }
+    assert_eq!(env.user(&ua).collateral_e6, coll_before + 100 * USDC as i64);
+    let mmu = env.user(&umm);
+    assert_eq!((mmu.locked_e6, mmu.leg_count), (0, 0), "claim releases the MM's resting orders");
+    let m = env.market(&out);
+    assert_eq!((m.escrow_e6, m.open_pairs, m.holders, m.bid_count, m.ask_count), (0, 0, 0, 0, 0));
+    env.check_conservation(&users, &[perp, out]);
+
+    // keeper closes the market and reclaims rent
+    let k = env.keeper.insecure_clone();
+    let close = anchor_lang::solana_program::instruction::Instruction::new_with_bytes(
+        abhaya::ID,
+        &anchor_lang::InstructionData::data(&abhaya::instruction::CloseMarket {}),
+        anchor_lang::ToAccountMetas::to_account_metas(
+            &abhaya::accounts::CloseMarket { keeper: k.pubkey(), config: config_pda(), market: out, rent_receiver: p.pubkey() },
+            None,
+        ),
+    );
+    env.ok(&[close], &[&p, &k]);
+    assert!(env.svm.get_account(&out).map(|a| a.lamports == 0).unwrap_or(true));
+}
+
+#[test]
+fn settlement_rules_late_wrong_feed_and_ties() {
+    let mut env = Env::new();
+    env.init_protocol();
+    let t = env.now + 600;
+    let above = env.init_market(SOL, SIDE_ABOVE, 72_000_000, t, SERIES_DEMO10M);
+    let below = env.init_market(SOL, SIDE_BELOW, 72_000_000, t, SERIES_DEMO10M);
+    let late = env.init_market(SOL, SIDE_ABOVE, 71_000_000, t, SERIES_DEMO10M);
+    let p = env.payer.insecure_clone();
+    env.set_time(t + 500);
+    // wrong feed
+    env.set_price(1, 6_000_000_000_000, t + 1);
+    let ix = env.settle_ix(above, env.btc_oracle);
+    env.fails_with(&[ix], &[&p], E::BadOracle);
+    // exact tie at $72.00000000: both YES lose
+    env.set_price(SOL, 7_200_000_000, t + 30);
+    for m in [above, below] {
+        let ix = env.settle_ix(m, env.sol_oracle);
+        env.ok(&[ix], &[&p]);
+        assert_eq!(env.market(&m).outcome, OUTCOME_NO);
+    }
+    // one unit above the strike at full precision: above-YES wins even though e6 rounding ties
+    let t2 = env.now + 600;
+    let above2 = env.init_market(SOL, SIDE_ABOVE, 72_000_000, t2, SERIES_DEMO10M);
+    env.set_time(t2 + 10);
+    env.set_price(SOL, 7_200_000_001, t2 + 1);
+    let ix = env.settle_ix(above2, env.sol_oracle);
+    env.ok(&[ix], &[&p]);
+    assert_eq!(env.market(&above2).outcome, OUTCOME_YES);
+    // late: publish_time > T + 120 is accepted but flagged
+    env.set_price(SOL, 7_300_000_000, t + 200);
+    env.set_time(t + 205);
+    let ix = env.settle_ix(late, env.sol_oracle);
+    env.ok(&[ix], &[&p]);
+    let s = &env.events::<Settled>()[0];
+    assert!(s.late && env.market(&late).settled_late == 1);
+    assert_eq!(s.outcome, OUTCOME_YES);
+}
+
+#[test]
+fn funding_accrues_and_settles_without_creating_value() {
+    let mut env = Env::new();
+    env.init_protocol();
+    let perp = market_pda(SOL, 0, 0, 0);
+    let ctx = [perp, env.sol_oracle];
+    let p = env.payer.insecure_clone();
+    let (bob, ub) = env.new_user(10_000 * USDC);
+    let (alice, ua) = env.new_user(1_000 * USDC);
+    let ix = env.order_ix(&bob, perp, order(ORDER_ASK, sol_ticks(72_400), 50_000, ORDER_LIMIT), &ctx, &[]);
+    env.ok(&[ix], &[&p, &bob]);
+    let ix = env.order_ix(&alice, perp, order(ORDER_BID, sol_ticks(72_400), 5_000, ORDER_IOC), &ctx, &[ub]);
+    env.ok(&[ix], &[&p, &alice]);
+    // book: bid 72.300 (bob) / ask 72.400 -> mid 72.350 > oracle 72.000: longs pay
+    let ix = env.order_ix(&bob, perp, order(ORDER_BID, sol_ticks(72_300), 1_000, ORDER_LIMIT), &ctx, &[]);
+    env.ok(&[ix], &[&p, &bob]);
+    let f = env.funding_ix(perp, env.sol_oracle);
+    env.fails_with(&[f.clone()], &[&p], E::FundingTooEarly);
+    env.set_time(env.now + 3_600);
+    env.set_price(SOL, raw(72_000), env.now);
+    env.ok(&[f], &[&p]);
+    let ev = &env.events::<FundingUpdated>()[0];
+    // premium = 350/72000 = 4861 ppm; /8 = 607 -> capped at 500 ppm per hour
+    assert_eq!(ev.rate_ppm, 500);
+    assert!(env.market(&perp).cum_funding > 0);
+    env.check_conservation(&[ua, ub], &[perp]);
+    // alice's next action settles her funding: 5 SOL * $72 * 0.05% = $0.18
+    let c0 = env.user(&ua).collateral_e6;
+    let ix = env.withdraw_ix(&alice, 1 * USDC, &ctx);
+    env.ok(&[ix], &[&p, &alice]);
+    assert_eq!(c0 - env.user(&ua).collateral_e6, (1 * USDC + 180_000) as i64);
+    env.check_conservation(&[ua, ub], &[perp]);
+}
+
+#[test]
+fn matching_priority_partials_postonly_selftrade_cancel() {
+    let mut env = Env::new();
+    env.init_protocol();
+    let perp = market_pda(SOL, 0, 0, 0);
+    let ctx = [perp, env.sol_oracle];
+    let p = env.payer.insecure_clone();
+    let (m1, u1) = env.new_user(10_000 * USDC);
+    let (m2, u2) = env.new_user(10_000 * USDC);
+    let (tk, ut) = env.new_user(10_000 * USDC);
+    // asks: m1 72.100 x 300 (t0), m2 72.100 x 200 (t1), m1 72.050 x 100 (best price)
+    for (who, px, q) in [(&m1, 72_100, 300), (&m2, 72_100, 200), (&m1, 72_050, 100)] {
+        let ix = env.order_ix(who, perp, OrderArgs { client_order_id: px * 10 + q, ..order(ORDER_ASK, px, q, ORDER_LIMIT) }, &ctx, &[]);
+        let w = who.insecure_clone();
+        env.ok(&[ix], &[&p, &w]);
+    }
+    let ids: Vec<u64> = env.market(&perp).asks[..3].iter().map(|o| o.qty_lots).collect();
+    assert_eq!(ids, vec![100, 300, 200]);
+    // post-only crossing is rejected
+    let ix = env.order_ix(&tk, perp, order(ORDER_BID, 72_050, 10, ORDER_POST_ONLY), &ctx, &[]);
+    env.fails_with(&[ix], &[&p, &tk], E::PostOnlyWouldCross);
+    // taker buys 350: 100 @72.050 (m1), 250 of m1's 300 @72.100 (time priority over m2)
+    let ix = env.order_ix(&tk, perp, order(ORDER_BID, 72_100, 350, ORDER_IOC), &ctx, &[u1, u2]);
+    env.ok(&[ix], &[&p, &tk]);
+    let fills: Vec<(u64, u64)> = env.events::<Fill>().iter().map(|f| (f.price_ticks, f.qty_lots)).collect();
+    assert_eq!(fills, vec![(72_050, 100), (72_100, 250)]);
+    let m = env.market(&perp);
+    assert_eq!((m.ask_count, m.asks[0].qty_lots, m.asks[0].user, m.asks[1].user), (2, 50, u1, u2));
+    assert_eq!(env.user(&u1).perps[0].open_ask_lots, 50);
+    // self-trade: m1 crossing its own ask cancels the resting order instead
+    let ix = env.order_ix(&m1, perp, order(ORDER_BID, 72_100, 50, ORDER_IOC), &ctx, &[u2]);
+    env.ok(&[ix], &[&p, &m1]);
+    assert_eq!(env.events::<OrderCancelled>().len(), 1);
+    assert_eq!(env.user(&u1).perps[0].open_ask_lots, 0);
+    // cancel by client_order_id
+    let cancel = anchor_lang::solana_program::instruction::Instruction::new_with_bytes(
+        abhaya::ID,
+        &anchor_lang::InstructionData::data(&abhaya::instruction::CancelOrder { order_id: 0, client_order_id: 72_100 * 10 + 200 }),
+        anchor_lang::ToAccountMetas::to_account_metas(&abhaya::accounts::CancelOrder { owner: m2.pubkey(), user: u2, market: perp }, None),
+    );
+    env.ok(&[cancel], &[&p, &m2]);
+    let m = env.market(&perp);
+    assert_eq!((m.ask_count, env.user(&u2).perps[0].open_ask_lots), (0, 0));
+    env.check_conservation(&[u1, u2, ut], &[perp]);
+    let _ = Pubkey::default();
+}

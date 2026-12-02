@@ -78,11 +78,20 @@ pub fn has_perp_exposure(u: &UserAccount) -> bool {
     u.perps.iter().any(|p| p.base_lots != 0 || p.open_bid_lots != 0 || p.open_ask_lots != 0)
 }
 
-/// Compute equity / IM / MM. `with_open_orders`: count resting perp orders at their worst side
-/// (initial-margin checks); liquidation uses false.
+/// Compute equity / IM / MM.
+///
+/// `initial = true` (opening risk, withdrawing): resting perp orders count at their worst side,
+/// and outcome credit is min(best bid for the held side, model) * (1 - h). This stops anyone
+/// from extracting book-vs-model value.
+///
+/// `initial = false` (maintenance / liquidation): no open orders, and outcome credit is
+/// model * (1 - h). A liquidation can therefore never be triggered by pulling bids from a thin
+/// outcome book; the escrowed payout is valued by the oracle-driven model only.
+///
 /// `exclude_legs`: value the account as if it held no unsettled outcome legs (for the
 /// "without protection" comparison).
-pub fn account_risk(u: &UserAccount, cfg: &Config, ctx: &MarginCtx, with_open_orders: bool, exclude_legs: bool) -> Result<AccountRisk> {
+pub fn account_risk(u: &UserAccount, cfg: &Config, ctx: &MarginCtx, initial: bool, exclude_legs: bool) -> Result<AccountRisk> {
+    let with_open_orders = initial;
     let mut equity: i128 = u.collateral_e6 as i128 - u.locked_e6 as i128;
     let mut im: u64 = 0;
     let mut mm: u64 = 0;
@@ -138,7 +147,7 @@ pub fn account_risk(u: &UserAccount, cfg: &Config, ctx: &MarginCtx, with_open_or
                     strike_e6: m.strike_e6,
                     ln_k_q32: m.ln_strike_q32,
                     sst_q32: if tau == 0 { 0 } else { sigma_sqrt_tau_q32(sigma, tau) },
-                    book_cap_e9: book_cap_e9(m, l.qty > 0),
+                    book_cap_e9: if initial { book_cap_e9(m, l.qty > 0) } else { E9 },
                 };
                 n += 1;
             }

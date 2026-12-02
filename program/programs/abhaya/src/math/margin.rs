@@ -62,8 +62,8 @@ pub struct Leg {
     pub ln_k_q32: i64,
     /// sigma * sqrt(time to expiry), Q32. 0 at/after expiry (intrinsic value).
     pub sst_q32: u64,
-    /// Book cap per contract for the held side (1e9 units): best bid for that side,
-    /// 0 if there is no bid.
+    /// Cap per contract for the credit of the held side (1e9 units). Initial checks: best bid
+    /// for that side (0 if none). Maintenance: 1e9 (model value only).
     pub book_cap_e9: u64,
 }
 
