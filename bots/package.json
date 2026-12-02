@@ -9,10 +9,13 @@
   "packageManager": "pnpm@9.15.9",
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "node --test 'shared/test/**/*.test.ts' 'test/**/*.test.ts'"
+    "test": "node --test 'shared/test/**/*.test.ts' 'test/**/*.test.ts'",
+    "spike:pyth": "node --env-file-if-exists=.env scripts/spike-pyth.ts"
   },
   "dependencies": {
-    "@abhaya/shared": "workspace:*"
+    "@abhaya/shared": "workspace:*",
+    "@pythnetwork/hermes-client": "^3",
+    "@solana/web3.js": "^1"
   },
   "devDependencies": {
     "@types/node": "^24",
