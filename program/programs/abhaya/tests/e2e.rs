@@ -390,3 +390,83 @@ fn matching_priority_partials_postonly_selftrade_cancel() {
     env.check_conservation(&[u1, u2, ut], &[perp]);
     let _ = Pubkey::default();
 }
+
+#[test]
+fn worst_case_compute_units() {
+    let mut env = Env::new();
+    env.init_protocol();
+    let p = env.payer.insecure_clone();
+    let sol_perp = market_pda(0, 0, 0, 0);
+    let btc_perp = market_pda(1, 0, 0, 0);
+    let t = env.now + 86_400;
+    let mut outs = vec![];
+    for (asset, side, k) in [
+        (0u8, SIDE_BELOW, 70_000_000u64),
+        (0, SIDE_BELOW, 68_000_000),
+        (0, SIDE_ABOVE, 74_000_000),
+        (0, SIDE_BELOW, 71_000_000),
+        (1, SIDE_BELOW, 58_000_000_000),
+        (1, SIDE_BELOW, 59_000_000_000),
+        (1, SIDE_ABOVE, 61_000_000_000),
+        (1, SIDE_BELOW, 57_500_000_000),
+    ] {
+        outs.push(env.init_market(asset, side, k, t, SERIES_DAILY));
+    }
+    let mut ctx = vec![sol_perp, btc_perp];
+    ctx.extend(outs.iter());
+    ctx.push(env.sol_oracle);
+    ctx.push(env.btc_oracle);
+    // one MM sub-account per outcome market quotes asks; 5 perp makers on SOL, 1 on BTC
+    let mut out_makers = vec![];
+    for o in &outs {
+        let (mm, umm) = env.new_user(2_000 * USDC);
+        let ix = env.order_ix(&mm, *o, order(ORDER_ASK, 30, 100, ORDER_POST_ONLY), &[*o, env.sol_oracle, env.btc_oracle], &[]);
+        env.ok(&[ix], &[&p, &mm]);
+        out_makers.push(umm);
+    }
+    let mut perp_makers = vec![];
+    for i in 0..5u64 {
+        let (mk, umk) = env.new_user(5_000 * USDC);
+        let ix = env.order_ix(&mk, sol_perp, order(ORDER_ASK, 72_000 + i * 10, 300, ORDER_LIMIT), &[sol_perp, env.sol_oracle], &[]);
+        env.ok(&[ix], &[&p, &mk]);
+        perp_makers.push(umk);
+    }
+    let (bm, ubm) = env.new_user(20_000 * USDC);
+    let ix = env.order_ix(&bm, btc_perp, order(ORDER_ASK, 600_000, 2_000, ORDER_LIMIT), &[btc_perp, env.btc_oracle], &[]);
+    env.ok(&[ix], &[&p, &bm]);
+
+    let (whale, uw) = env.new_user(450 * USDC);
+    for (o, umm) in outs.iter().zip(out_makers.iter()) {
+        let ix = env.order_ix(&whale, *o, order(ORDER_BID, 30, 10, ORDER_IOC), &ctx, &[*umm]);
+        env.ok(&[ix], &[&p, &whale]);
+    }
+    assert_eq!(env.user(&uw).leg_count, 8);
+    let ix = env.order_ix(&whale, btc_perp, order(ORDER_BID, 600_000, 1_000, ORDER_IOC), &ctx, &[ubm]);
+    env.ok(&[ix], &[&p, &whale]);
+    let cu_btc = env.last_cu;
+
+    // taker order sweeping 5 SOL makers with 8 legs + 2 perps in the margin check
+    let ix = env.order_ix(&whale, sol_perp, order(ORDER_BID, 72_100, 1_500, ORDER_IOC), &ctx, &perp_makers);
+    env.ok(&[ix], &[&p, &whale]);
+    let cu_sweep = env.last_cu;
+    assert_eq!(env.events::<Fill>().len(), 5);
+    // resting bid -> IM evaluated at both worst sides
+    let ix = env.order_ix(&whale, sol_perp, order(ORDER_BID, 71_000, 500, ORDER_LIMIT), &ctx, &[]);
+    env.ok(&[ix], &[&p, &whale]);
+    let cu_rest = env.last_cu;
+    let ix = env.withdraw_ix(&whale, 10 * USDC, &ctx);
+    env.ok(&[ix], &[&p, &whale]);
+    let cu_withdraw = env.last_cu;
+    // liquidation with 8 legs (crash the price so it qualifies)
+    let (liq, _) = env.new_user(50_000 * USDC);
+    env.set_price(SOL, raw(52_000), env.now);
+    env.set_price(1, 4_400_000_000_000, env.now);
+    let ix = env.liquidate_ix(&liq, uw, btc_perp, 1_000, &ctx);
+    env.ok(&[ix], &[&p, &liq]);
+    let liq_ok = true;
+    let cu_liq = env.last_cu;
+    println!("worst case CU (8 legs, 2 perps): sweep 5 makers {cu_sweep}, BTC fill {cu_btc}, rest bid {cu_rest}, withdraw {cu_withdraw}, liquidate {cu_liq} (ok={liq_ok})");
+    for cu in [cu_sweep, cu_btc, cu_rest, cu_withdraw, cu_liq] {
+        assert!(cu < 400_000, "CU {cu} leaves too little headroom under 1.4M");
+    }
+}
