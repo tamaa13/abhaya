@@ -63,3 +63,9 @@ Per margin check for one asset with up to 8 outcome legs + 1 perp, measured in L
 | f64 | 8 | 13 | 13 | > 1,400,000 (fails) |
 
 The fixed-point engine is used; f64 does not fit.
+
+## Margin rules that matter (with rationale)
+
+- **Protection lowers margin.** IM comes from a scenario grid: 13 points over ±7.5% for SOL and ±3.75% for BTC, plus the points K(1 ± 0.05%) around each held strike. Outcome legs are revalued at every point with the digital model N(±d). The worst case uses an interval bound, so a strike placed between grid points cannot buy unearned credit. Unprotected leverage is exactly 10x SOL / 20x BTC; with protection the floor allows up to 20x / 40x (`src/math/margin.rs`, tests in the same file).
+- **Initial vs maintenance credit.** Initial checks (open, increase, withdraw) credit outcomes at min(best bid, model) × (1 − haircut), so nobody can extract book-vs-model value. Maintenance and liquidation credit them at model × (1 − haircut). Liquidation must never hinge on a thin book: pulling bids is the protection-side version of a wick, and the payout is fully escrowed. Test: `tests/e2e.rs::protection_opens_and_saves_the_position`. The MM pulls every bid, the account stays non-liquidatable, and the old book-capped rule would have liquidated it (E 34.46 < MM 51.22 USDC).
+- **Stale σ pauses new risk, not liquidation.** σ comes only from the keeper's `set_sigma`. If it is older than 6 h, new model-reliant risk fails with `SigmaStale`; liquidation keeps the last σ (`tests/e2e.rs::stale_sigma_pauses_new_risk_but_not_liquidation`).

@@ -95,6 +95,7 @@ pub fn handle_set_asset<'info>(ctx: Context<'info, SetAsset<'info>>, asset_id: u
     ac.funding_cap_ppm = p.funding_cap_ppm;
     ac.grid_n = grid_n as u8;
     ac.enabled = 1;
+    ac.sigma_updated_ts = Clock::get()?.unix_timestamp;
     Ok(())
 }
 
@@ -108,7 +109,9 @@ pub struct SetSigma<'info> {
 pub fn handle_set_sigma(ctx: Context<SetSigma>, asset_id: u8, sigma_bps: u32) -> Result<()> {
     require!((asset_id as usize) < MAX_ASSETS, AbhayaError::InvalidParams);
     require!(sigma_bps > 0 && sigma_bps <= 50_000, AbhayaError::InvalidParams);
-    ctx.accounts.config.load_mut()?.assets[asset_id as usize].sigma_bps = sigma_bps;
+    let mut c = ctx.accounts.config.load_mut()?;
+    c.assets[asset_id as usize].sigma_bps = sigma_bps;
+    c.assets[asset_id as usize].sigma_updated_ts = Clock::get()?.unix_timestamp;
     Ok(())
 }
 

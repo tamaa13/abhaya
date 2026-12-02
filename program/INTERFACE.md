@@ -151,7 +151,7 @@ Book:
 - `lots_per_unit`, `tick_e6`
 - Grid: `grid_mult_e9[13]`, `grid_ln_q32[13]`, `eps_up_ln_q32`, `eps_dn_ln_q32`
 - Risk and oracle limits: `sigma_bps`, `range_bps`, `buffer_bps`, `floor_bps`, `haircut_bps`, `strike_eps_bps`, `max_oracle_age_sec`, `funding_cap_ppm`
-- `grid_n`, `enabled`
+- `grid_n`, `enabled`, `sigma_updated_ts` (set by `set_asset` / `set_sigma`)
 
 ## 4. Margin (DESIGN §4, `src/math/margin.rs` + `src/engine/risk.rs`)
 
@@ -171,6 +171,8 @@ Per asset, for one sub-account:
 - **Equity:** `E = collateral − locked + Σ perp uPnL at the oracle − unsettled funding + Σ unsettled-leg credit + Σ settled-unclaimed winning legs (1 USDC each)`.
   - Leg credit in **initial** checks = |q| × min(best bid for the held side, model) × (1 − h). Held-side best bid: YES → best YES bid; NO → 1 − best YES ask. This blocks extracting book-vs-model value.
   - Leg credit in **maintenance** (liquidation) = |q| × model × (1 − h), with no book cap. Pulling bids from a thin outcome book can never make a protected account liquidatable.
+  - **Why the asymmetry.** Opening risk or withdrawing must not extract more than the book would pay, so initial checks cap credit at the best bid. Liquidation must never hinge on a thin book. Pulling bids is the protection-side version of a wick: an actor who is the only bidder could cancel bids to push protected accounts under MM, then liquidate them for the fee. The protection's payout is fully escrowed, so maintenance values it by the oracle-driven model alone, with the same haircut. Both rules cap credit at 1 USDC × (1 − h) per contract.
+  - **σ staleness.** σ comes only from the keeper (`set_sigma`, the vol authority), which stamps `AssetConfig.sigma_updated_ts`. If σ is older than `MAX_SIGMA_AGE_SEC` (6 h), initial checks that rely on the outcome model fail with `SigmaStale`, which pauses new risk on that asset for accounts holding legs. Maintenance and liquidation keep using the last σ, never the book. Reduce-only perp orders and outcome-only accounts are unaffected.
 - **Initial check** (place order(s), place_protected, withdraw, liquidator after liquidate):
   - Requires E ≥ IM and collateral − locked ≥ 0.
   - Resting perp orders count at the worst side (base + bids, base − asks).

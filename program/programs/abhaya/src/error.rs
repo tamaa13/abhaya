@@ -62,4 +62,6 @@ pub enum AbhayaError {
     FundingTooEarly,
     #[msg("Auto-roll is off or the premium exceeds the user's limit")]
     RollNotAllowed,
+    #[msg("Volatility (sigma) is stale: new risk relying on the outcome model is paused")]
+    SigmaStale,
 }

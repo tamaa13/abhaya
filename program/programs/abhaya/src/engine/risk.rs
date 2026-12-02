@@ -7,6 +7,7 @@
 //! IM / MM = Σ over assets of the scenario engine's IM / MM (0 for assets without a perp).
 use super::ctx::{MarginCtx, MarketSnap};
 use crate::{
+    constants::MAX_SIGMA_AGE_SEC,
     error::AbhayaError,
     math::{
         fixed::{ln_q32, sigma_sqrt_tau_q32, E9},
@@ -133,6 +134,10 @@ pub fn account_risk(u: &UserAccount, cfg: &Config, ctx: &MarginCtx, initial: boo
         // unsettled legs on this asset
         let mut legs = [Leg::default(); ENGINE_LEGS];
         let mut n = 0usize;
+        if has_legs && initial {
+            // new risk may only rely on the model while σ is fresh; liquidation keeps the last σ
+            require!(px.now - ac.sigma_updated_ts <= MAX_SIGMA_AGE_SEC, AbhayaError::SigmaStale);
+        }
         if has_legs {
             for l in u.legs.iter().filter(|l| l.market != Pubkey::default() && l.qty != 0 && l.asset as usize == a) {
                 let m = ctx.market(&l.market).ok_or_else(|| error!(AbhayaError::MissingMarginAccount))?;

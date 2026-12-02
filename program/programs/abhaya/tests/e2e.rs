@@ -208,8 +208,15 @@ fn protection_opens_and_saves_the_position() {
     env.set_price(SOL, raw(69_000), env.now);
     let ix = env.liquidate_ix(&liq, ua, perp, 15_000, &ctx);
     env.fails_with(&[ix], &[&p, &liq], E::NotLiquidatable);
-    // ...while initial checks still use min(bid, model): alice cannot withdraw the model value
-    let ix = env.withdraw_ix(&alice, 60 * USDC, &ctx);
+    // the only bidder pulls its bids entirely (bid -> 0): still not liquidatable
+    let ix = env.cancel_all_ix(&mm, out);
+    env.ok(&[ix], &[&p, &mm]);
+    assert_eq!(env.market(&out).bid_count, 0);
+    let ix = env.liquidate_ix(&liq, ua, perp, 15_000, &ctx);
+    env.fails_with(&[ix], &[&p, &liq], E::NotLiquidatable);
+    // ...while initial checks still use min(bid, model) and refuse to over-credit:
+    // model credit would allow withdrawing 10 USDC, the book cap (no bid) does not.
+    let ix = env.withdraw_ix(&alice, 10 * USDC, &ctx);
     env.fails_with(&[ix], &[&p, &alice], E::InsufficientMargin);
     // same account without the protection leg would be liquidatable: E < MM
     {
@@ -227,6 +234,14 @@ fn protection_opens_and_saves_the_position() {
         println!("at $69: E/MM with protection {}/{}, without {}/{}", with.equity_e6, with.mm_e6, without.equity_e6, without.mm_e6);
         assert!(with.equity_e6 >= with.mm_e6 as i64);
         assert!(without.equity_e6 < without.mm_e6 as i64, "the protection must be what saves it");
+        // the old rule (book-capped credit in maintenance) WOULD liquidate once the bid is gone
+        let book_capped = account_risk(&u, &cfg, &mctx, true, false).unwrap();
+        println!("at $69, no bid: book-capped E {} vs MM {} (old rule: liquidatable)", book_capped.equity_e6, with.mm_e6);
+        assert!(book_capped.equity_e6 < with.mm_e6 as i64);
+        // and the withdrawal above failed only because of the cap: model equity - IM > 10 USDC
+        println!("free margin: model {} vs book-capped {}", with.equity_e6 - book_capped.im_e6 as i64, book_capped.equity_e6 - book_capped.im_e6 as i64);
+        assert!(with.equity_e6 - book_capped.im_e6 as i64 > 10 * USDC as i64);
+        assert!(book_capped.equity_e6 - (book_capped.im_e6 as i64) < 0);
     }
 
     // settlement at T: Pyth publish_time >= T; $69 < $70 -> YES (below) wins
@@ -469,4 +484,57 @@ fn worst_case_compute_units() {
     for cu in [cu_sweep, cu_btc, cu_rest, cu_withdraw, cu_liq] {
         assert!(cu < 400_000, "CU {cu} leaves too little headroom under 1.4M");
     }
+}
+
+#[test]
+fn stale_sigma_pauses_new_risk_but_not_liquidation() {
+    let mut env = Env::new();
+    env.init_protocol();
+    let perp = market_pda(SOL, 0, 0, 0);
+    let t = env.now + 2 * 86_400;
+    let out = env.init_market(SOL, SIDE_BELOW, 70_000_000, t, SERIES_WEEKLY);
+    let ctx = [perp, out, env.sol_oracle];
+    let p = env.payer.insecure_clone();
+    let (bob, ub) = env.new_user(50_000 * USDC);
+    let (mm, umm) = env.new_user(5_000 * USDC);
+    let (liq, _) = env.new_user(20_000 * USDC);
+    let ix = env.order_ix(&bob, perp, order(ORDER_ASK, 72_000, 100_000, ORDER_LIMIT), &[perp, env.sol_oracle], &[]);
+    env.ok(&[ix], &[&p, &bob]);
+    let ix = env.order_ix(&mm, out, order(ORDER_ASK, 20, 500, ORDER_POST_ONLY), &[out, env.sol_oracle], &[]);
+    env.ok(&[ix], &[&p, &mm]);
+    let (alice, ua) = env.new_user(200 * USDC);
+    let ix = env.protected_ix(&alice, perp, out, order(ORDER_BID, 72_000, 10_000, ORDER_IOC), order(ORDER_BID, 20, 100, ORDER_IOC), &ctx, &[ub, umm]);
+    env.ok(&[ix], &[&p, &alice]);
+
+    // 7 hours without a σ update (price stays fresh)
+    env.set_time(env.now + 7 * 3_600);
+    env.set_price(SOL, raw(72_000), env.now);
+    let ix = env.order_ix(&alice, perp, order(ORDER_BID, 72_000, 1_000, ORDER_IOC), &ctx, &[ub]);
+    env.fails_with(&[ix], &[&p, &alice], E::SigmaStale);
+    // liquidation checks keep working with the last σ (not the book): healthy -> NotLiquidatable
+    let ix = env.liquidate_ix(&liq, ua, perp, 10_000, &ctx);
+    env.fails_with(&[ix], &[&p, &liq], E::NotLiquidatable);
+    // reducing risk is always allowed
+    let ix = env.order_ix(&bob, perp, order(ORDER_BID, 71_900, 1_000, ORDER_LIMIT), &[perp, env.sol_oracle], &[]);
+    env.ok(&[ix], &[&p, &bob]);
+    let close = OrderArgs { reduce_only: true, ..order(ORDER_ASK, 71_900, 500, ORDER_IOC) };
+    let ix = env.order_ix(&alice, perp, close, &ctx, &[ub]);
+    env.ok(&[ix], &[&p, &alice]);
+    // the vol authority (keeper) refreshes σ -> new risk is accepted again
+    let k = env.keeper.insecure_clone();
+    let set = anchor_lang::solana_program::instruction::Instruction::new_with_bytes(
+        abhaya::ID,
+        &anchor_lang::InstructionData::data(&abhaya::instruction::SetSigma { asset_id: 0, sigma_bps: 6200 }),
+        anchor_lang::ToAccountMetas::to_account_metas(&abhaya::accounts::SetSigma { keeper: k.pubkey(), config: config_pda() }, None),
+    );
+    env.ok(&[set.clone()], &[&p, &k]);
+    let ix = env.order_ix(&alice, perp, order(ORDER_BID, 72_000, 1_000, ORDER_IOC), &ctx, &[ub]);
+    env.ok(&[ix], &[&p, &alice]);
+    // only the keeper may set σ
+    let bad = anchor_lang::solana_program::instruction::Instruction::new_with_bytes(
+        abhaya::ID,
+        &anchor_lang::InstructionData::data(&abhaya::instruction::SetSigma { asset_id: 0, sigma_bps: 100 }),
+        anchor_lang::ToAccountMetas::to_account_metas(&abhaya::accounts::SetSigma { keeper: alice.pubkey(), config: config_pda() }, None),
+    );
+    env.fails_with(&[bad], &[&p, &alice], E::Unauthorized);
 }

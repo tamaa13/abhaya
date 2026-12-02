@@ -47,7 +47,9 @@ pub struct AssetConfig {
     pub grid_n: u8,
     pub enabled: u8,
     pub _pad: [u8; 6],
-    pub _reserved: [u8; 32],
+    /// When sigma_bps was last set by the keeper (vol authority).
+    pub sigma_updated_ts: i64,
+    pub _reserved: [u8; 24],
 }
 
 #[account(zero_copy)]

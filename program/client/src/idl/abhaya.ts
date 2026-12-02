@@ -1967,6 +1967,11 @@ export type Abhaya = {
       "code": 6029,
       "name": "rollNotAllowed",
       "msg": "Auto-roll is off or the premium exceeds the user's limit"
+    },
+    {
+      "code": 6030,
+      "name": "sigmaStale",
+      "msg": "Volatility (sigma) is stale: new risk relying on the outcome model is paused"
     }
   ],
   "types": [
@@ -2128,11 +2133,18 @@ export type Abhaya = {
             }
           },
           {
+            "name": "sigmaUpdatedTs",
+            "docs": [
+              "When sigma_bps was last set by the keeper (vol authority)."
+            ],
+            "type": "i64"
+          },
+          {
             "name": "reserved",
             "type": {
               "array": [
                 "u8",
-                32
+                24
               ]
             }
           }
@@ -3494,6 +3506,15 @@ export type Abhaya = {
       ],
       "type": "u8",
       "value": "8"
+    },
+    {
+      "name": "maxSigmaAgeSec",
+      "docs": [
+        "σ older than this pauses new risk that relies on the outcome model (SigmaStale).",
+        "Maintenance/liquidation keeps using the last σ (never the book)."
+      ],
+      "type": "i64",
+      "value": "21600"
     },
     {
       "name": "pauseMinStaleSec",

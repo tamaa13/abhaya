@@ -1961,6 +1961,11 @@
       "code": 6029,
       "name": "RollNotAllowed",
       "msg": "Auto-roll is off or the premium exceeds the user's limit"
+    },
+    {
+      "code": 6030,
+      "name": "SigmaStale",
+      "msg": "Volatility (sigma) is stale: new risk relying on the outcome model is paused"
     }
   ],
   "types": [
@@ -2122,11 +2127,18 @@
             }
           },
           {
+            "name": "sigma_updated_ts",
+            "docs": [
+              "When sigma_bps was last set by the keeper (vol authority)."
+            ],
+            "type": "i64"
+          },
+          {
             "name": "_reserved",
             "type": {
               "array": [
                 "u8",
-                32
+                24
               ]
             }
           }
@@ -3488,6 +3500,15 @@
       ],
       "type": "u8",
       "value": "8"
+    },
+    {
+      "name": "MAX_SIGMA_AGE_SEC",
+      "docs": [
+        "σ older than this pauses new risk that relies on the outcome model (SigmaStale).",
+        "Maintenance/liquidation keeps using the last σ (never the book)."
+      ],
+      "type": "i64",
+      "value": "21600"
     },
     {
       "name": "PAUSE_MIN_STALE_SEC",
