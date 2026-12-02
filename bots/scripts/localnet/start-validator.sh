@@ -12,7 +12,14 @@ here=$(cd "$(dirname "$0")/../.." && pwd)
 mkdir -p "$work"
 node "$here/scripts/localnet/oracle-accounts.ts" "$work" "$publish"
 echo "publish_time=$publish" > "$work/oracle.env"
-exec "$bin/solana-test-validator" --reset --quiet --ledger "$work/ledger" \
+extra=""
+for a in sol btc; do
+  if [ -f "$work/pyth-$a-crash.json" ]; then
+    extra="$extra --account $(node -e "console.log(JSON.parse(require('fs').readFileSync('$work/pyth-$a-crash.json','utf8')).pubkey)") $work/pyth-$a-crash.json"
+  fi
+done
+# shellcheck disable=SC2086
+exec "$bin/solana-test-validator" --reset --quiet --ledger "$work/ledger" $extra \
   --rpc-port 8899 --faucet-port 9900 \
   --bpf-program VfmiYzf4agsZeQeSLtCNpjyubV7Qbe6fxaiiMkdLxRK "$so" \
   --account 7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE "$work/pyth-sol.json" \

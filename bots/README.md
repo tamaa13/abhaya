@@ -43,6 +43,24 @@ pnpm fixture:oct10            # re-fetch the 10–11 Oct 2025 fixtures + cross-c
 
 Every service refuses to run unless the RPC's genesis hash is devnet or a local validator; mainnet and testnet are rejected (`src/lib/cluster.ts:18`). Logs are one JSON object per line.
 
+## Localnet end-to-end
+
+The bots run against ab-program's real build on `solana-test-validator`. The Agave 4.1.2 binaries are pinned by `program/scripts/env.sh`.
+
+```sh
+W=/tmp/abhaya-localnet; SO=path/to/abhaya.so          # ab-program's target/deploy/abhaya.so
+CRASH_PCT=-0.08 scripts/localnet/start-validator.sh $W $SO &   # synthetic oracles (+ an −8% "crash" copy)
+export SOLANA_RPC_URL=http://127.0.0.1:8899
+node scripts/localnet/bootstrap.ts                     # init_config (keeper = our key), set_asset ×2, perps
+DEMO_MODE=1 pnpm keeper &                              # lists, settles, claims, closes, liquidates
+pnpm mm &                                              # sub-accounts + quotes on every book
+node scripts/localnet/trade.ts localnet-user-b 100 13000 <outcomeMarket> 150   # place_protected
+node scripts/localnet/inspect.ts                       # markets + books
+node scripts/localnet/crash.ts SOL                     # admin repoints SOL to the −8% price account
+```
+
+**Why the oracle is synthetic here.** Nothing updates accounts on a local validator, and fresh signed Pyth updates need a key. So `oracle-accounts.ts` copies the real devnet sponsored-feed bytes and patches only price and publish_time, keeping the owner, feed id and Full verification. A price "move" is simulated by having the admin repoint the asset to a second synthetic account.
+
 ## Services
 
 ### keeper

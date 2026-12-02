@@ -6,37 +6,26 @@
  *
  *   SOLANA_RPC_URL=http://127.0.0.1:8899 node scripts/localnet/bootstrap.ts
  */
-import { existsSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { AnchorProvider, BN, Program, Wallet } from '@anchor-lang/core';
-import { ComputeBudgetProgram, Keypair, LAMPORTS_PER_SOL, Transaction, sendAndConfirmTransaction } from '@solana/web3.js';
-import type { Connection, TransactionInstruction } from '@solana/web3.js';
+import { ComputeBudgetProgram, Transaction, sendAndConfirmTransaction } from '@solana/web3.js';
+import type { Keypair, TransactionInstruction } from '@solana/web3.js';
 import { PYTH_FEED_IDS } from '@abhaya/shared';
 import idlJson from '../../src/chain/idl/abhaya.json' with { type: 'json' };
 import type { Abhaya } from '../../src/chain/idl/abhaya.ts';
 import { configPda, perpMarketPda } from '../../src/chain/layout.ts';
 import { sponsoredFeedAddress } from '../../src/lib/sponsored.ts';
-import { connectGuarded, keyPath, keysDir, loadKeypair } from '../../src/lib/cluster.ts';
+import { connectGuarded, keyPath, loadKeypair } from '../../src/lib/cluster.ts';
+import { airdrop, localKey } from './common.ts';
 
 const { conn, cluster } = await connectGuarded();
 if (cluster !== 'localnet') throw new Error(`bootstrap is for a local validator only (got ${cluster})`);
 
-function localKey(name: string): Keypair {
-  const p = join(keysDir(), `${name}.json`);
-  if (!existsSync(p)) writeFileSync(p, JSON.stringify(Array.from(Keypair.generate().secretKey)), { mode: 0o600 });
-  return loadKeypair(p);
-}
 const admin = localKey('localnet-admin');
 const user = localKey('localnet-user');
 const keeper = loadKeypair(keyPath('keeper'));
 const mm = loadKeypair(keyPath('mm'));
 
-async function airdrop(c: Connection, k: Keypair, sol: number) {
-  if ((await c.getBalance(k.publicKey)) >= sol * LAMPORTS_PER_SOL * 0.5) return;
-  const sig = await c.requestAirdrop(k.publicKey, sol * LAMPORTS_PER_SOL);
-  await c.confirmTransaction(sig, 'confirmed');
-}
-for (const k of [admin, keeper, mm, user]) await airdrop(conn, k, 100);
+for (const k of [admin, keeper, mm, user, localKey('localnet-user-a'), localKey('localnet-user-b')]) await airdrop(conn, k, 100);
 
 const program = new Program<Abhaya>(idlJson as unknown as Abhaya, new AnchorProvider(conn, new Wallet(admin), { commitment: 'confirmed' }));
 const send = (ixs: TransactionInstruction[], signers: Keypair[]) => {
