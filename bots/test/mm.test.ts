@@ -1,0 +1,71 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { yesFairValue } from '@abhaya/shared';
+import { DEFAULT_OUTCOME_QUOTES, DEFAULT_PERP_QUOTES, ceilTo, floorTo, outcomeQuotes, perpQuotes, sameQuotes } from '../src/mm/quotes.ts';
+
+test('tick rounding never crosses and has no float noise', () => {
+  assert.equal(floorTo(0.29999999999999993, 0.01), 0.3);
+  assert.equal(floorTo(0.305, 0.01), 0.3);
+  assert.equal(ceilTo(0.301, 0.01), 0.31);
+  assert.equal(ceilTo(72.3, 0.001), 72.3);
+});
+
+test('perp quotes straddle the oracle, ladder outward, respect tick', () => {
+  const q = perpQuotes(72.31, 0.02, 0, DEFAULT_PERP_QUOTES.SOL);
+  const bids = q.filter((o) => o.side === 'bid').map((o) => o.price);
+  const asks = q.filter((o) => o.side === 'ask').map((o) => o.price);
+  assert.equal(bids.length, 3);
+  assert.equal(asks.length, 3);
+  assert.ok(Math.max(...bids) < 72.31 && Math.min(...asks) > 72.31);
+  assert.ok(bids[0]! > bids[1]! && asks[0]! < asks[1]!);
+  for (const p of [...bids, ...asks]) assert.equal(Number((p / 0.001).toFixed(6)) % 1, 0);
+});
+
+test('perp inventory skews quotes and switches off the growing side at the limit', () => {
+  const cfg = DEFAULT_PERP_QUOTES.SOL;
+  const flat = perpQuotes(72.31, 0.02, 0, cfg);
+  const long = perpQuotes(72.31, 0.02, cfg.maxInventory / 2, cfg);
+  assert.ok(long.find((o) => o.side === 'ask')!.price < flat.find((o) => o.side === 'ask')!.price, 'long → cheaper asks');
+  assert.ok(long.find((o) => o.side === 'bid')!.size < cfg.size);
+  const maxed = perpQuotes(72.31, 0.02, cfg.maxInventory, cfg);
+  assert.ok(maxed.every((o) => o.side === 'ask'));
+  const short = perpQuotes(72.31, 0.02, -cfg.maxInventory * 2, cfg);
+  assert.ok(short.every((o) => o.side === 'bid'));
+});
+
+test('wide Pyth confidence widens the perp spread', () => {
+  const tight = perpQuotes(72.31, 0.001, 0, DEFAULT_PERP_QUOTES.SOL);
+  const wide = perpQuotes(72.31, 0.5, 0, DEFAULT_PERP_QUOTES.SOL);
+  assert.ok(wide.find((o) => o.side === 'bid')!.price < tight.find((o) => o.side === 'bid')!.price);
+});
+
+test('outcome quotes straddle fair value within [0.01, 0.99]', () => {
+  const input = { spot: 72.31, conf: 0.02, strike: 72, side: 'above' as const, sigma: 0.65, tauSeconds: 1800, inventory: 0 };
+  const { fair, orders } = outcomeQuotes(input, DEFAULT_OUTCOME_QUOTES);
+  assert.ok(Math.abs(fair - yesFairValue(input)) < 1e-15);
+  const bestBid = Math.max(...orders.filter((o) => o.side === 'bid').map((o) => o.price));
+  const bestAsk = Math.min(...orders.filter((o) => o.side === 'ask').map((o) => o.price));
+  assert.ok(bestBid < fair && fair < bestAsk, `${bestBid} < ${fair} < ${bestAsk}`);
+  assert.ok(orders.every((o) => o.price >= 0.01 && o.price <= 0.99));
+});
+
+test('deep OTM outcome is quoted one-sided; quotes pulled before expiry', () => {
+  const otm = outcomeQuotes({ spot: 72.31, conf: 0.02, strike: 60, side: 'below', sigma: 0.65, tauSeconds: 3600, inventory: 0 }, DEFAULT_OUTCOME_QUOTES);
+  assert.ok(otm.fair < 0.001);
+  assert.ok(otm.orders.length > 0 && otm.orders.every((o) => o.side === 'ask'));
+  const late = outcomeQuotes({ spot: 72.31, conf: 0.02, strike: 72, side: 'above', sigma: 0.65, tauSeconds: 20, inventory: 0 }, DEFAULT_OUTCOME_QUOTES);
+  assert.deepEqual(late.orders, []);
+});
+
+test('outcome spread widens near the strike close to expiry (higher |delta|)', () => {
+  const far = outcomeQuotes({ spot: 72.31, conf: 0.02, strike: 72.3, side: 'above', sigma: 0.65, tauSeconds: 86400, inventory: 0 }, DEFAULT_OUTCOME_QUOTES);
+  const near = outcomeQuotes({ spot: 72.31, conf: 0.02, strike: 72.3, side: 'above', sigma: 0.65, tauSeconds: 300, inventory: 0 }, DEFAULT_OUTCOME_QUOTES);
+  const width = (o: typeof far) => Math.min(...o.orders.filter((x) => x.side === 'ask').map((x) => x.price)) - Math.max(...o.orders.filter((x) => x.side === 'bid').map((x) => x.price));
+  assert.ok(width(near) > width(far), `${width(near)} > ${width(far)}`);
+});
+
+test('sameQuotes ignores order and clientId', () => {
+  const a = [{ side: 'bid' as const, price: 0.3, size: 5, clientId: 1 }, { side: 'ask' as const, price: 0.4, size: 5, clientId: 2 }];
+  assert.ok(sameQuotes(a, [a[1]!, { ...a[0]!, clientId: 9 }]));
+  assert.ok(!sameQuotes(a, [a[0]!]));
+});
