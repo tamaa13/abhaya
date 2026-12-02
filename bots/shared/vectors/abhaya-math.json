@@ -4051,7 +4051,7 @@
     "outcomes": []
    },
    "params": {
-    "scenarioCount": 7,
+    "scenarioCount": 13,
     "strikeEps": 0.0005,
     "haircut": 0.1,
     "modelErr": 0.00001,
@@ -4080,7 +4080,7 @@
     "outcomes": []
    },
    "params": {
-    "scenarioCount": 7,
+    "scenarioCount": 13,
     "strikeEps": 0.0005,
     "haircut": 0.1,
     "modelErr": 0.00001,
@@ -4109,7 +4109,7 @@
     "outcomes": []
    },
    "params": {
-    "scenarioCount": 7,
+    "scenarioCount": 13,
     "strikeEps": 0.0005,
     "haircut": 0.1,
     "modelErr": 0.00001,
@@ -4147,7 +4147,7 @@
     ]
    },
    "params": {
-    "scenarioCount": 7,
+    "scenarioCount": 13,
     "strikeEps": 0.0005,
     "haircut": 0.1,
     "modelErr": 0.00001,
@@ -4158,10 +4158,10 @@
    },
    "expect": {
     "equity": 68.96825388424912,
-    "initialMargin": 37.775862201638226,
-    "maintenanceMargin": 18.887931100819113,
-    "worstLoss": -19.698362201638226,
-    "worstMove": -0.07499999999999996,
+    "initialMargin": 36.155,
+    "maintenanceMargin": 18.0775,
+    "worstLoss": -11.297921894671719,
+    "worstMove": -0.03749999999999998,
     "liquidatable": false
    }
   },
@@ -4185,7 +4185,7 @@
     ]
    },
    "params": {
-    "scenarioCount": 7,
+    "scenarioCount": 13,
     "strikeEps": 0.0005,
     "haircut": 0.1,
     "modelErr": 0.00001,
@@ -4196,9 +4196,9 @@
    },
    "expect": {
     "equity": 70.70414046150037,
-    "initialMargin": 58.76891249863526,
-    "maintenanceMargin": 29.38445624931763,
-    "worstLoss": -40.69141249863526,
+    "initialMargin": 51.485521108598014,
+    "maintenanceMargin": 25.742760554299007,
+    "worstLoss": -33.408021108598014,
     "worstMove": -0.0729705434932929,
     "liquidatable": false
    }
@@ -4223,7 +4223,7 @@
     ]
    },
    "params": {
-    "scenarioCount": 7,
+    "scenarioCount": 13,
     "strikeEps": 0.0005,
     "haircut": 0.1,
     "modelErr": 0.00001,
@@ -4262,7 +4262,7 @@
     ]
    },
    "params": {
-    "scenarioCount": 7,
+    "scenarioCount": 13,
     "strikeEps": 0.0005,
     "haircut": 0.1,
     "modelErr": 0.00001,
@@ -4273,9 +4273,9 @@
    },
    "expect": {
     "equity": 1002.2198928265932,
-    "initialMargin": 2600.7092811337734,
-    "maintenanceMargin": 1300.3546405668867,
-    "worstLoss": -1838.2092811337736,
+    "initialMargin": 2519.091097613962,
+    "maintenanceMargin": 1259.545548806981,
+    "worstLoss": -1756.5910976139621,
     "worstMove": 0.03750000000000009,
     "liquidatable": true
    }
@@ -4304,7 +4304,7 @@
     ]
    },
    "params": {
-    "scenarioCount": 7,
+    "scenarioCount": 13,
     "strikeEps": 0.0005,
     "haircut": 0.1,
     "modelErr": 0.00001,
@@ -4315,10 +4315,10 @@
    },
    "expect": {
     "equity": 34.5,
-    "initialMargin": 18.001799999999985,
-    "maintenanceMargin": 9.000899999999993,
-    "worstLoss": -9.001799999999985,
-    "worstMove": -0.02499999999999991,
+    "initialMargin": 18,
+    "maintenanceMargin": 9,
+    "worstLoss": -4.835857706317103,
+    "worstMove": 0.012499999999999956,
     "liquidatable": false
    }
   }

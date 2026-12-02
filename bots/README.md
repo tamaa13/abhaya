@@ -14,7 +14,7 @@ Off-chain services for Abhaya, written in TypeScript and run on Node 24 with pnp
 
 - **Runs today, against real devnet prices, with `--dry-run`:** every service. Dry-run uses `SimEngine`, an in-memory stand-in for the program (see [Mocks](#mocks-and-fallbacks)). It records what the bots *would* send. It does no matching and no margin.
 - **Pending:** the Anchor adapter (`ENGINE=anchor`, the default). It lands when ab-program publishes the IDL. Until then `ENGINE=anchor` exits with an explicit error (`src/chain/index.ts`). The bots code against `src/chain/engine.ts`, so the adapter is a thin translation layer.
-- **Tests:** `pnpm test` runs 47 tests, covering the shared math, keeper planning, settlement, MM quoting, the replay player and the cluster guard.
+- **Tests:** `pnpm test` runs 49 tests, covering the shared math, keeper planning, settlement, MM quoting, the replay player and the cluster guard.
 
 ## Quick start
 
@@ -144,9 +144,9 @@ There are no Node or browser APIs, so it imports anywhere: `import { yesFairValu
 
 **Margin credit** (`shared/src/credit.ts:39`): `min(best bid, model) × (1 − h)`, with an optional cap.
 
-**Reference scenario margin** (`shared/src/margin.ts:166`). This is a float mirror of the program's fixed-point `asset_risk` (`program/programs/abhaya/src/math/margin.rs`). The program is the source of truth; this mirror is for the web ticket's "without vs with protection" preview and for the keeper's pre-filter.
+**Reference scenario margin** (`shared/src/margin.ts:169`). This is a float mirror of the program's fixed-point `asset_risk` (`program/programs/abhaya/src/math/margin.rs`). The program is the source of truth; this mirror is for the web ticket's "without vs with protection" preview and for the keeper's pre-filter.
 - **Same rules as the program:**
-  - a 7-point grid over ±range, plus scenario points at K(1±5 bps) for each strike inside the grid;
+  - a 13-point grid over ±range (`grid_n`), plus scenario points at K(1±5 bps) for each strike inside the grid;
   - the interval bound;
   - YES and NO netted per market;
   - model error 1e-5 per contract, widened against the account;
@@ -154,10 +154,11 @@ There are no Node or browser APIs, so it imports anywhere: `import { yesFairValu
   - IM = buffer + max(worst loss, floor), MM = IM / 2;
   - IM = 0 with no perp.
 - **The constants reproduce the locked caps.** SOL: range 7.5%, buffer = floor = 2.5%, so 10x unprotected and 20x maximum. BTC: 3.75% and 1.25%, so 20x and 40x.
-- **Interval-bound scenarios.** IM evaluated only at the 7 grid points can be gamed.
-  - Example: 60× "SOL below 67, 1 day" for $0.78 lifted a 10-SOL long from 10x to 16.2x, because 67 sits just inside the −7.5% point.
-  - Every component is monotone in S, so summing each component's worse endpoint per interval gives a true lower bound. The same trade then gives 12.3x, while a real hedge (120× below 69, 3 days, $26.63) reaches 19.1x.
-  - Proof over 200 random portfolios against a 1501-point brute force: `shared/test/margin.test.ts:82` and `:108`.
+- **Interval-bound scenarios.** IM evaluated only at grid points can be gamed with near-expiry outcomes, which behave almost like steps.
+  - Example: short 5.39 SOL + 247 YES "above 76.04" (+5.2%), 262 s to expiry, costing ~$0.00. At the +5% grid point the contract is still worth ~0.22, so a 7-point grid grants the full **20x**. Just below that point it is worth ~0, and the true worst case (4001-point brute force) supports only **14.3x**. The interval bound gives **13.3x**.
+  - Over 3,000 random protected portfolios, a points-only 7-point grid understated the true IM by up to 44%. The interval bound was never below the brute force, and overstated it by up to 25%.
+  - Smooth (longer-dated) protection inside the range is real, not an artefact. 60× "below 67", 1 day ($0.78) on a 10-SOL long gives the same IM on the 7-point grid and the brute force (16.2x); the bound gives 14.0x.
+  - Soundness proofs (200 random portfolios vs a 1501-point brute force, plus the two cases above): `shared/test/margin.test.ts:88`, `:114` and `:128`.
 
 ## Data sources
 
@@ -229,7 +230,7 @@ Every one is listed here, per the repo rules.
 | Coinbase/Binance public candles instead of Pyth history | `src/lib/candles.ts`, `src/vol/estimate.ts` | replay fixture, σ |
 | Replay prices from Coinbase via the ReplayOracle, not Pyth | `src/replay/*` | "Replay 10 Oct 2025" mode only |
 | `ohlc` replay path assumes intra-minute order: O→H→L→C for down bars, O→L→H→C for up bars (`REPLAY_PATH=close` uses closes only) | `src/replay/player.ts:29` | showing wicks inside a minute |
-| Float mirror of the program's fixed-point margin (constants as of ab-program commit `4b977f3`) | `shared/src/margin.ts`, `shared/vectors/abhaya-math.json` | web previews and keeper pre-filter only; the program decides |
+| Float mirror of the program's fixed-point margin (constants per `program/INTERFACE.md` v0 §4) | `shared/src/margin.ts`, `shared/vectors/abhaya-math.json` | web previews and keeper pre-filter only; the program decides |
 
 ## Proof index
 
@@ -237,9 +238,9 @@ Every one is listed here, per the repo rules.
 |---|---|
 | normCdf accurate to 1e-14 | `shared/test/shared.test.ts:39` |
 | Fair value matches the closed form | `shared/test/shared.test.ts:56` |
-| Locked caps: SOL 10x/20x, BTC 20x/40x | `shared/test/margin.test.ts:16`, `:35` |
-| Protection lowers IM and moves liquidation away | `shared/test/margin.test.ts:35` |
-| Interval-bound IM is sound and closes the grid gap | `shared/test/margin.test.ts:82`, `:108` |
+| Locked caps: SOL 10x/20x, BTC 20x/40x | `shared/test/margin.test.ts:22`, `:41` |
+| Protection lowers IM and moves liquidation away | `shared/test/margin.test.ts:41` |
+| Interval-bound IM is sound and closes the grid gap | `shared/test/margin.test.ts:88`, `:114`, `:128` |
 | Cross-check vectors stay in sync with the code | `shared/test/vectors.test.ts:6` (`pnpm vectors`) |
 | No colliding markets; ladders listed once | `test/keeper.test.ts:16` |
 | Settlement: first update ≥ T, `late` past T+120 s, no admin price | `test/keeper.test.ts:110`, `:121` |

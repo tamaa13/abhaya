@@ -7,10 +7,16 @@ const SOL = DEFAULT_MARGIN_PARAMS.SOL;
 const BTC = DEFAULT_MARGIN_PARAMS.BTC;
 const close = (a: number, b: number, eps = 1e-9) => Math.abs(a - b) <= eps * Math.max(1, Math.abs(b));
 
-test('scenarios are 7 evenly spaced moves over ±range', () => {
+test('scenarios: 13-point grid over ±range (program grid_n), primary 2.5% points included', () => {
   const m = scenarioMoves(SOL);
-  assert.equal(m.length, 7);
-  assert.ok(close(m[0]!, -0.075) && close(m[6]!, 0.075) && m[3] === 0);
+  assert.equal(m.length, 13);
+  assert.ok(close(m[0]!, -0.075) && close(m[12]!, 0.075) && m[6] === 0);
+  for (const x of [-0.075, -0.05, -0.025, 0.025, 0.05, 0.075]) assert.ok(m.some((y) => close(y, x)));
+});
+
+test('locked cash is excluded from equity', () => {
+  const p: Portfolio = { collateral: 100, locked: 30, perpSize: 1, perpEntry: 72, outcomes: [] };
+  assert.ok(close(margin(p, 72, SOL).equity, 70));
 });
 
 test('unprotected caps: SOL 10x, BTC 20x', () => {
@@ -105,12 +111,26 @@ test('interval mode is a sound bound: IM ≥ fine-grid worst loss, and ≥ point
   }
 });
 
-test('a cheap strike just inside a grid point does not buy points-mode credit in interval mode', () => {
+test('grid gap: a ~free near-expiry outcome struck just past a grid point buys points-only leverage; the interval bound does not', () => {
+  // Short 5.39 SOL + 247 YES "above 76.04" (+5.2%), 262 s to expiry, costing ~$0.00.
+  // At the +5% grid point (75.93) the contract is still worth ~0.22, so a points-only grid
+  // credits it; just below (+4.55%) it is worth ~0. True worst = 4001-point brute force.
   const spot = 72.31;
-  const o = { side: 'below' as const, strike: 67, tauSeconds: 86400, sigma: 0.65, yes: 60, no: 0 };
-  const p: Portfolio = { collateral: 0, perpSize: 10, perpEntry: spot, outcomes: [o] };
-  const points = margin(p, spot, { ...SOL, scenarioMode: 'points' });
+  const p: Portfolio = { collateral: 0, perpSize: -5.39, perpEntry: spot, outcomes: [{ side: 'above', strike: 76.04, tauSeconds: 262, sigma: 0.65, yes: 247, no: 0 }] };
+  const points7 = margin(p, spot, { ...SOL, scenarioMode: 'points', scenarioCount: 7 });
+  const truth = margin(p, spot, { ...SOL, scenarioMode: 'points', scenarioCount: 4001 });
   const interval = margin(p, spot, SOL);
-  assert.ok(points.effectiveLeverage > 16, `points ${points.effectiveLeverage}`);
-  assert.ok(interval.effectiveLeverage < 12.5, `interval ${interval.effectiveLeverage}`);
+  assert.ok(points7.effectiveLeverage > 19.99, `points-7 grants ${points7.effectiveLeverage}x`);
+  assert.ok(truth.effectiveLeverage < 14.5, `true worst supports ${truth.effectiveLeverage}x`);
+  assert.ok(interval.initialMargin >= truth.initialMargin, 'interval bound is never less conservative than the truth');
+});
+
+test('a smooth (1-day) outcome inside the range is real protection, not a grid artefact', () => {
+  // Long 10 SOL + 60 YES "below 67", 1 day: the points-only grid and the brute force agree.
+  const spot = 72.31;
+  const p: Portfolio = { collateral: 0, perpSize: 10, perpEntry: spot, outcomes: [{ side: 'below', strike: 67, tauSeconds: 86400, sigma: 0.65, yes: 60, no: 0 }] };
+  const points7 = margin(p, spot, { ...SOL, scenarioMode: 'points', scenarioCount: 7 });
+  const truth = margin(p, spot, { ...SOL, scenarioMode: 'points', scenarioCount: 4001 });
+  assert.ok(close(points7.initialMargin, truth.initialMargin, 1e-6));
+  assert.ok(margin(p, spot, SOL).initialMargin >= truth.initialMargin);
 });

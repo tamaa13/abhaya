@@ -42,8 +42,9 @@ export interface PerpQuoteConfig {
   lot: number;
 }
 
+/** Ticks and lots per program/INTERFACE.md v0 §1: SOL $0.001 / 0.001 SOL, BTC $0.10 / 0.0001 BTC. */
 export const DEFAULT_PERP_QUOTES: Readonly<Record<'SOL' | 'BTC', PerpQuoteConfig>> = {
-  SOL: { levels: 3, halfSpreadBps: 5, levelSpacingBps: 5, size: 5, maxInventory: 100, skewBps: 10, confMult: 1.5, tick: 0.001, lot: 0.01 },
+  SOL: { levels: 3, halfSpreadBps: 5, levelSpacingBps: 5, size: 5, maxInventory: 100, skewBps: 10, confMult: 1.5, tick: 0.001, lot: 0.001 },
   BTC: { levels: 3, halfSpreadBps: 3, levelSpacingBps: 4, size: 0.01, maxInventory: 0.5, skewBps: 6, confMult: 1.5, tick: 0.1, lot: 0.0001 },
 };
 

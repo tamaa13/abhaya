@@ -7,7 +7,7 @@
  *
  * Per underlying, components are the perp and each outcome leg (YES and NO netted to one
  * signed quantity). Every component is monotone in S. Scenario points are a symmetric
- * grid over ±range plus K(1−δ), K(1+δ) for each leg strike strictly inside the grid,
+ * 13-point grid over ±range plus K(1−δ), K(1+δ) for each leg strike strictly inside it,
  * sorted by price. For every interval between adjacent points, each component
  * contributes its WORSE endpoint:
  *   worst = min_i [ min(perp_i, perp_i+1) + (1 − h) Σ_legs min(leg_i, leg_i+1) ]
@@ -16,7 +16,7 @@
  *   leg ΔE per contract at S = (v(S) − err) − (v(S0) + err)   (model error widened against the account)
  *   IM = buffer·N + max(worst_loss, floor·N)      N = |q|·S0; IM = 0 with no perp
  *   MM = IM / 2
- *   E  = C + q·(S0 − entry) − funding + Σ |q_leg| · min(v0 − err, book bid of held side) · (1 − h)
+ *   E  = C − locked + q·(S0 − entry) − funding + Σ |q_leg| · min(v0 − err, book bid of held side) · (1 − h)
  *   liquidatable iff E < MM
  * SOL: range 7.5%, buffer = floor = 2.5% → unprotected 10% IM (10x), minimum 5% (20x).
  * BTC: range 3.75%, buffer = floor = 1.25% → 20x / 40x.
@@ -29,7 +29,7 @@ import type { BookTop } from './credit.ts';
 export interface MarginParams {
   /** Scenario half-range as a fraction of spot (SOL 0.075, BTC 0.0375). */
   scenarioRange: number;
-  /** Grid points (odd, includes 0). Program: 7. */
+  /** Grid points (odd, includes 0). Program: grid_n = 13 (7 primary points + midpoints). */
   scenarioCount: number;
   /** Strike-adjacent offset δ (fraction). Program: 5 bps. */
   strikeEps: number;
@@ -49,7 +49,8 @@ export interface MarginParams {
   scenarioMode: 'points' | 'interval';
 }
 
-const COMMON = { scenarioCount: 7, strikeEps: 0.0005, haircut: 0.1, modelErr: 1e-5, scenarioMode: 'interval' } as const;
+/** Program constants per program/INTERFACE.md v0 §4 (2 Dec 2026). */
+const COMMON = { scenarioCount: 13, strikeEps: 0.0005, haircut: 0.1, modelErr: 1e-5, scenarioMode: 'interval' } as const;
 
 export const DEFAULT_MARGIN_PARAMS: Readonly<Record<Asset, MarginParams>> = {
   SOL: { ...COMMON, scenarioRange: 0.075, bufferFrac: 0.025, floorFrac: 0.025 },
@@ -72,6 +73,8 @@ export interface OutcomeHolding {
 export interface Portfolio {
   /** USDC balance. */
   collateral: number;
+  /** Cash reserved by resting outcome orders (excluded from equity). */
+  locked?: number;
   /** Signed perp size in base units (SOL, BTC). */
   perpSize: number;
   perpEntry: number;
@@ -123,7 +126,7 @@ export function legsCredit(p: Portfolio, spot: number, params: MarginParams): nu
 
 /** Equity at spot S: C + perp PnL − funding + current outcome credit. */
 export function equity(p: Portfolio, spot: number, params: MarginParams): number {
-  return p.collateral + p.perpSize * (spot - p.perpEntry) - (p.fundingOwed ?? 0) + legsCredit(p, spot, params);
+  return p.collateral - (p.locked ?? 0) + p.perpSize * (spot - p.perpEntry) - (p.fundingOwed ?? 0) + legsCredit(p, spot, params);
 }
 
 /** Grid moves (fractions of S0). */
@@ -165,7 +168,7 @@ export interface MarginResult {
 
 export function margin(p: Portfolio, spot: number, params: MarginParams): MarginResult {
   const credit = legsCredit(p, spot, params);
-  const e = p.collateral + p.perpSize * (spot - p.perpEntry) - (p.fundingOwed ?? 0) + credit;
+  const e = p.collateral - (p.locked ?? 0) + p.perpSize * (spot - p.perpEntry) - (p.fundingOwed ?? 0) + credit;
   if (p.perpSize === 0) {
     // Outcome legs are fully paid: no IM without a perp (program behaviour).
     return { equity: e, initialMargin: 0, maintenanceMargin: 0, worstLoss: 0, worstMove: 0, notional: 0, legsCredit: credit, effectiveLeverage: Number.POSITIVE_INFINITY, liquidatable: false, freeCollateral: e, scenarios: 0 };
