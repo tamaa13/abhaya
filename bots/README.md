@@ -71,6 +71,25 @@ bots/scripts/svc.sh attach       # watch the windows (detach: Ctrl-b d)
 - **VPS-ready:** bash, tmux and node only, with paths relative to the repo or `$HOME` and configuration from env; nothing macOS-specific.
 - **Auto-roll skip rate:** `node scripts/roll-report.ts bots/logs/keeper.log --from <ISO>` (see Auto-roll below).
 
+## Failure modes
+
+What happens when a piece fails, what covers it today, and what is still exposed (PM, 2 Dec 2026). "Today" means one Mac; the standby rows need a second machine (the VPS, later).
+
+| What breaks | What covers it | Residual risk |
+|---|---|---|
+| A service crashes | `scripts/svc-run.sh` restarts it (5 s backoff, doubling to 5 min). The watchdog sends `ALERT <svc> down` after 5 min. | A crash loop is only alerted, not fixed. |
+| A service hangs (alive but idle) | Watchdog: `keeper stale` (no tick for 5 min), `mm stale` (no quote tx for 5 min), `health stale`. | No automatic kill; restart by hand (`svc.sh restart <svc>`). |
+| The Mac sleeps, loses network or shuts down | Nothing on this machine. After a reboot, `svc.sh start`. With a second machine, the standby keeper and MM below cover it. | Until then: no settlements (they settle on return, with the program's `late` flag, at the price the sponsored account holds then), no liquidations (losses can grow into bad debt, resolved by `resolve_bankruptcy`), no rolls (protection lapses), no alerts (the watchdog runs on the same Mac). The MM's resting quotes stay on the book. |
+| Keeper down, standby keeper on another machine | `--role standby`: the same actions 15–30 s later, so a live primary wins. Every action is idempotent on-chain, and duplicates fail in preflight (`src/lib/txErrors.ts`: logged as "already done", 60 s backoff). Live test: a standby beside the primary for 5.5 min, every duplicate failed in preflight. | A same-slot race can still land two transactions; the second fails on-chain for one fee (5,000 lamports). |
+| MM down, standby MM on another machine | `MM_ROLE=standby` quotes from its own sub-accounts once the primary's perp heartbeat (order ids re-placed at least every 60 s) has been silent for 120 s, and steps down when the primary is back. Localnet kill -9 test: took over at +120 s, stepped down 3 s after the primary restarted. | Up to ~3 min without fresh quotes. The dead primary's quotes stay resting until order expiry (program v0.5, `expires_at` ≈ now + 120 s). Perp quotes are cancelled at match time once the oracle leaves the band. Outcome quotes have no band. The standby quotes perps only by default (its own outcome sub-accounts cost rent). |
+| Public RPC rate limits (429) | Cached program scans (one per kind every 2 min, `getMultipleAccounts` in between); idempotent sends that keep polling through 429s; a failed market list ends the tick. | Settlement lag grows: BTC landed 51.6 s after its first update ≥ T on 2 Dec because of 429s. If it passes the next feed update, the settlement uses a later tick (still not `late` within 120 s). |
+| Helius (send RPC) down or rate-limited | Sends fall back to the public RPC. | The public RPC's send limits are tighter. |
+| Sponsored Pyth feed stops | The MM pulls quotes once the price is older than 90 s (SOL) / 120 s (BTC). The keeper logs an error after 30 min; then the admin may pause markets (program side). Settlement waits for the first update ≥ T. | No admin price is ever used, so a long outage delays settlement. |
+| σ not refreshed (vol down, or both candle sources down) | Watchdog `vol stale` when the on-chain σ is older than 5 h. Coinbase falls back to Binance (logged). | At 6 h the program refuses risk-adding orders (`SigmaStale`): no new protection until σ is posted. |
+| Keeper SOL runs out | Watchdog `keeper low-sol` below 0.3 SOL. The rent float (~1.5 SOL peak) comes back as markets close. | Below the fee and rent level, listings and settlements fail. |
+| An auto-roll can't fill or costs more than the cap | The MM rests a roll-close quote at 94% of model; retried every tick until T − 5 min; `RollSkipped` shown in the web; `roll lapsed` logged; skip rate reported. | If the cap is below the new leg's cost, the protection lapses and the old leg settles normally. |
+| Program upgrade changes an interface | Both IDLs are vendored and selected by `ABHAYA_IFACE`. Tested on localnet against the exact build first; flipped and restarted at the upgrade (v0.4: keeper back 29 s after). | Brief gap during the restart. |
+
 ## RPC and credit budget (devnet)
 
 - **Reads and confirmations** go to the public `api.devnet.solana.com` (`SOLANA_RPC_URL`), with retries. They cost no Helius credits.
