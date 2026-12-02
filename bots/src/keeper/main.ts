@@ -29,13 +29,13 @@ const series = DEFAULT_SERIES.map((s) => {
   return s;
 });
 
-const { conn, cluster } = await connectGuarded();
-const engine = await makeEngine('keeper', conn, cluster, log);
+const { conn, cluster, sendConn } = await connectGuarded();
+const engine = await makeEngine('keeper', conn, cluster, log, sendConn);
 // Read the price account the program itself reads (Config.assets[a].oracle).
 const oracleOf = async (a: Asset) => new PublicKey(await engine.oracleAccount(a));
 const prices = process.env.PRICE_SOURCE === 'hermes' ? hermesSource() : sponsoredSource(conn, 2000, oracleOf);
 const settlement = sponsoredSettlement(conn, undefined, oracleOf);
-log.info('keeper up', { cluster, engine: engine.cluster, demo, tickMs: TICK_MS, series: series.filter((s) => s.enabled).map((s) => s.series) });
+log.info('keeper up', { sendRpc: sendConn ? 'separate (redacted)' : 'same', cluster, engine: engine.cluster, demo, tickMs: TICK_MS, series: series.filter((s) => s.enabled).map((s) => s.series) });
 
 // A long-running bot must survive transient RPC errors (e.g. a 429 inside web3.js confirmation).
 process.on('unhandledRejection', (e) => log.error('unhandled rejection (continuing)', { err: errMsg(e) }));

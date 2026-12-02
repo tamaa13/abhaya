@@ -60,6 +60,10 @@ const ORDER_TYPE = { limit: 0, ioc: 1, postOnly: 2 } as const;
 
 export interface AnchorEngineOpts {
   conn: Connection;
+  /** Optional RPC used only to SEND transactions (Helius). Reads + confirmations stay on `conn`. */
+  sendConn?: Connection;
+  /** Max transactions per second sent through `sendConn` (Helius free plan: 1/s shared by everyone). */
+  sendTps?: number;
   cluster: 'devnet' | 'localnet';
   keeper?: Keypair;
   mm?: Keypair;
@@ -98,24 +102,61 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
     return k;
   };
 
+  // ---------------- sending: paced through sendConn (Helius) with public fallback ----------------
+  const minGapMs = o.sendConn ? 1000 / Math.max(0.05, o.sendTps ?? 0.5) : 0;
+  let nextSlot = 0;
+  async function pace(): Promise<void> {
+    if (!minGapMs) return;
+    const now = Date.now();
+    const at = Math.max(now, nextSlot);
+    nextSlot = at + minGapMs;
+    if (at > now) await new Promise((r) => setTimeout(r, at - now));
+  }
+  /** Raw send: through sendConn when configured (paced); on its 429 or failure, the public RPC. */
+  async function sendRaw(raw: Buffer): Promise<string> {
+    const opts = { skipPreflight: false, preflightCommitment: 'confirmed' as const, maxRetries: 3 };
+    if (o.sendConn) {
+      await pace();
+      try {
+        return await o.sendConn.sendRawTransaction(raw, opts);
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
+        // Program errors come back from preflight on either RPC: don't resend those.
+        if (!/429|Too Many|fetch failed|ECONN|ETIMEDOUT|socket/i.test(msg)) throw e;
+      }
+    }
+    return conn.sendRawTransaction(raw, opts);
+  }
+  async function blockhash(): Promise<{ blockhash: string; lastValidBlockHeight: number }> {
+    if (!bh || Date.now() - bh.at > 20_000) bh = { at: Date.now(), ...(await conn.getLatestBlockhash('confirmed')) };
+    return bh;
+  }
+  /** Confirmed send: send via sendRaw, confirm by polling the public RPC (no send-RPC credits). */
   async function send(ixs: TransactionInstruction[], signers: Keypair[], cu = o.cuLimit ?? 600_000): Promise<string> {
     const tx = new Transaction().add(ComputeBudgetProgram.setComputeUnitLimit({ units: cu }), ...ixs);
     tx.feePayer = signers[0]!.publicKey;
-    return sendAndConfirmTransaction(conn, tx, signers, { commitment: 'confirmed' });
+    if (!o.sendConn) return sendAndConfirmTransaction(conn, tx, signers, { commitment: 'confirmed' });
+    const b = await conn.getLatestBlockhash('confirmed');
+    tx.recentBlockhash = b.blockhash;
+    tx.sign(...signers);
+    const sig = await sendRaw(tx.serialize());
+    const res = await conn.confirmTransaction({ signature: sig, blockhash: b.blockhash, lastValidBlockHeight: b.lastValidBlockHeight }, 'confirmed');
+    if (res.value.err) throw new Error(`transaction ${sig} failed: ${JSON.stringify(res.value.err)}`);
+    return sig;
   }
   /**
    * Quote updates: preflight-simulated (program errors still throw here) but not awaited for
    * confirmation. Confirmation polling was most of the RPC load and made a 42-book tick take ~2 min.
    * The next tick re-reads the book, so a dropped tx is simply requoted.
    */
-  let bh: { at: number; value: string } | null = null;
+  let bh: { at: number; blockhash: string; lastValidBlockHeight: number } | null = null;
   async function sendFast(ixs: TransactionInstruction[], signers: Keypair[], cu = o.cuLimit ?? 600_000): Promise<string> {
-    if (!bh || Date.now() - bh.at > 20_000) bh = { at: Date.now(), value: (await conn.getLatestBlockhash('confirmed')).blockhash };
+    const b = await blockhash();
     const tx = new Transaction().add(ComputeBudgetProgram.setComputeUnitLimit({ units: cu }), ...ixs);
     tx.feePayer = signers[0]!.publicKey;
-    tx.recentBlockhash = bh.value;
+    tx.recentBlockhash = b.blockhash;
     tx.sign(...signers);
-    return conn.sendRawTransaction(tx.serialize(), { skipPreflight: false, preflightCommitment: 'confirmed', maxRetries: 3 });
+    return sendRaw(tx.serialize());
   }
 
   // ---------------- config ----------------

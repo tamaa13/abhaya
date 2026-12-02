@@ -24,15 +24,15 @@ const MARKETS_REFRESH_MS = 30_000;
 /** Minimum seconds between requotes of one book (perps / outcomes). Raise on rate-limited RPCs. */
 const MIN_REQUOTE = { perp: Number(process.env.MM_MIN_REQUOTE_PERP_SEC ?? 3), outcome: Number(process.env.MM_MIN_REQUOTE_OUTCOME_SEC ?? 10) };
 
-const { conn, cluster } = await connectGuarded();
-const engine = await makeEngine('mm', conn, cluster, log);
+const { conn, cluster, sendConn } = await connectGuarded();
+const engine = await makeEngine('mm', conn, cluster, log, sendConn);
 // Read the price account the program itself reads (Config.assets[a].oracle).
 const oracleOf = async (a: Asset) => new PublicKey(await engine.oracleAccount(a));
 const prices = process.env.PRICE_SOURCE === 'hermes' ? hermesSource() : sponsoredSource(conn, 2000, oracleOf);
 const state = newMmState();
 const scope = (process.env.MM_SCOPE ?? 'all').trim();
 const inScope = (m: Market) => scope === 'all' || (scope === 'perps' ? m.kind === 'perp' : scope.split(',').map((x) => x.trim()).includes(m.id));
-log.info('mm up', { cluster, engine: engine.cluster, tickMs: TICK_MS, scope });
+log.info('mm up', { sendRpc: sendConn ? 'separate (redacted)' : 'same', cluster, engine: engine.cluster, tickMs: TICK_MS, scope });
 
 // A long-running bot must survive transient RPC errors (e.g. a 429 inside web3.js confirmation).
 process.on('unhandledRejection', (e) => log.error('unhandled rejection (continuing)', { err: errMsg(e) }));

@@ -19,9 +19,9 @@ const ASSETS: Asset[] = ['SOL', 'BTC'];
 const PERIOD_MS = Number(process.env.VOL_PERIOD_MS ?? 3_600_000);
 const once = process.argv.includes('--once');
 
-const { conn, cluster } = await connectGuarded();
-const engine = await makeEngine('vol', conn, cluster, log);
-log.info('vol up', { cluster, engine: engine.cluster, once });
+const { conn, cluster, sendConn } = await connectGuarded();
+const engine = await makeEngine('vol', conn, cluster, log, sendConn);
+log.info('vol up', { sendRpc: sendConn ? 'separate (redacted)' : 'same', cluster, engine: engine.cluster, once });
 
 async function pass(): Promise<void> {
   const now = Math.floor(Date.now() / 1000);
