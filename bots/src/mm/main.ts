@@ -20,7 +20,7 @@ const TICK_MS = Number(process.env.MM_TICK_MS ?? 3000);
 const MARKETS_REFRESH_MS = 30_000;
 
 const { conn, cluster } = await connectGuarded();
-const engine = await makeEngine('mm');
+const engine = await makeEngine('mm', conn, cluster, log);
 const prices = process.env.PRICE_SOURCE === 'hermes' ? hermesSource() : sponsoredSource(conn);
 const state = newMmState();
 log.info('mm up', { cluster, engine: engine.cluster, tickMs: TICK_MS });

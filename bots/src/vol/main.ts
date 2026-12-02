@@ -18,8 +18,8 @@ const ASSETS: Asset[] = ['SOL', 'BTC'];
 const PERIOD_MS = Number(process.env.VOL_PERIOD_MS ?? 3_600_000);
 const once = process.argv.includes('--once');
 
-const { cluster } = await connectGuarded();
-const engine = await makeEngine('vol');
+const { conn, cluster } = await connectGuarded();
+const engine = await makeEngine('vol', conn, cluster, log);
 log.info('vol up', { cluster, engine: engine.cluster, once });
 const lastPost = new Map<Asset, number>();
 
