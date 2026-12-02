@@ -3,7 +3,8 @@
  * mainnet-beta (and testnet) by genesis hash, so a mistyped RPC URL cannot spend real money.
  */
 import { Connection, Keypair } from '@solana/web3.js';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import { registerSecret } from './log.ts';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
@@ -34,12 +35,33 @@ export function classifyGenesis(hash: string, url: string): 'devnet' | 'localnet
   return host === 'localhost' || host === '127.0.0.1' || host === '0.0.0.0' ? 'localnet' : 'forbidden';
 }
 
-export async function connectGuarded(url = rpcUrl()): Promise<{ conn: Connection; cluster: 'devnet' | 'localnet' }> {
+/**
+ * Optional separate RPC for SENDING transactions (Helius, PM decision 2 Dec 2026): reads and
+ * confirmations stay on SOLANA_RPC_URL (public, no credits); sends go here. The URL contains an
+ * API key: it is read from SOLANA_SEND_RPC_URL or ~/.config/abhaya/helius-devnet-rpc-url, never
+ * logged (registered as a secret), never committed.
+ */
+export function sendRpcUrl(): string | undefined {
+  const env = process.env.SOLANA_SEND_RPC_URL?.trim();
+  const file = process.env.SOLANA_SEND_RPC_URL_FILE ?? join(homedir(), '.config', 'abhaya', 'helius-devnet-rpc-url');
+  const url = env || (existsSync(file) ? readFileSync(file, 'utf8').trim() : '');
+  if (!url || process.env.NO_SEND_RPC === '1') return undefined;
+  registerSecret(url);
+  return url;
+}
+
+export async function connectGuarded(url = rpcUrl()): Promise<{ conn: Connection; cluster: 'devnet' | 'localnet'; sendConn?: Connection }> {
   const conn = new Connection(url, 'confirmed');
   const hash = await conn.getGenesisHash();
   const cluster = classifyGenesis(hash, url);
   if (cluster === 'forbidden') throw new Error(`refusing to run: ${url} has genesis ${hash}, which is not devnet or a local validator`);
-  return { conn, cluster };
+  if (cluster !== 'devnet') return { conn, cluster };
+  const s = sendRpcUrl();
+  if (!s) return { conn, cluster };
+  const sendConn = new Connection(s, 'confirmed');
+  const sendHash = await sendConn.getGenesisHash();
+  if (sendHash !== hash) throw new Error('refusing to run: the send RPC is not on the same cluster as SOLANA_RPC_URL (URL not shown: it holds an API key)');
+  return { conn, cluster, sendConn };
 }
 
 export function loadKeypair(path: string): Keypair {

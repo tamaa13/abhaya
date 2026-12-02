@@ -19,7 +19,6 @@ test('IDL-derived UserAccount offsets equal the values INTERFACE.md v0.1 publish
   assert.equal(USER_OFFSETS.hasPerp, 42);
   assert.equal(USER_OFFSETS.collateral, 48);
   assert.equal(USER_OFFSETS.locked, 56);
-  assert.equal(USER_OFFSETS.rollMaxPremium, 80);
   assert.equal(USER_OFFSETS.perps, 96);
   assert.equal(USER_OFFSETS.legs, 192);
   assert.equal(fieldOffset('Market', 'bids'), 224);

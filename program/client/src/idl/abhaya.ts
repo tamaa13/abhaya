@@ -1212,7 +1212,7 @@ export type Abhaya = {
     {
       "name": "rollProtection",
       "docs": [
-        "Keeper: roll expiring protection for opted-in users (stretch goal)."
+        "Keeper: roll expiring protection for opted-in legs (within the user's max premium)."
       ],
       "discriminator": [
         223,
@@ -1358,6 +1358,12 @@ export type Abhaya = {
         {
           "name": "user",
           "writable": true
+        },
+        {
+          "name": "market",
+          "docs": [
+            "The outcome market of the leg to auto-roll."
+          ]
         }
       ],
       "args": [
@@ -1789,6 +1795,19 @@ export type Abhaya = {
       ]
     },
     {
+      "name": "marketClosed",
+      "discriminator": [
+        86,
+        91,
+        119,
+        43,
+        94,
+        0,
+        217,
+        113
+      ]
+    },
+    {
       "name": "oracleRead",
       "discriminator": [
         234,
@@ -1838,6 +1857,32 @@ export type Abhaya = {
         171,
         108,
         242
+      ]
+    },
+    {
+      "name": "protectionRolled",
+      "discriminator": [
+        76,
+        139,
+        245,
+        170,
+        181,
+        29,
+        244,
+        123
+      ]
+    },
+    {
+      "name": "rollSkipped",
+      "discriminator": [
+        192,
+        114,
+        241,
+        120,
+        57,
+        75,
+        142,
+        143
       ]
     },
     {
@@ -2022,6 +2067,11 @@ export type Abhaya = {
       "code": 6030,
       "name": "sigmaStale",
       "msg": "Volatility (sigma) is stale: new risk relying on the outcome model is paused"
+    },
+    {
+      "code": 6031,
+      "name": "rollWindow",
+      "msg": "Outside the auto-roll window before expiry"
     }
   ],
   "types": [
@@ -2838,6 +2888,33 @@ export type Abhaya = {
       }
     },
     {
+      "name": "marketClosed",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "market",
+            "type": "pubkey"
+          },
+          {
+            "name": "keeper",
+            "type": "pubkey"
+          },
+          {
+            "name": "settled",
+            "docs": [
+              "false = closed empty before expiry (ladder re-centring)."
+            ],
+            "type": "bool"
+          },
+          {
+            "name": "rentLamports",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
       "name": "oracleRead",
       "type": {
         "kind": "struct",
@@ -3045,9 +3122,9 @@ export type Abhaya = {
             "type": "i64"
           },
           {
-            "name": "lockedQty",
+            "name": "rollMaxPremiumE6",
             "docs": [
-              "Contracts of the held side reserved by resting closing orders."
+              "Auto-roll opt-in for this leg: max net premium per roll in micro-USDC (0 = off)."
             ],
             "type": "u64"
           },
@@ -3281,26 +3358,105 @@ export type Abhaya = {
       }
     },
     {
+      "name": "protectionRolled",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "user",
+            "type": "pubkey"
+          },
+          {
+            "name": "oldMarket",
+            "type": "pubkey"
+          },
+          {
+            "name": "newMarket",
+            "type": "pubkey"
+          },
+          {
+            "name": "closedContracts",
+            "type": "u64"
+          },
+          {
+            "name": "openedContracts",
+            "type": "u64"
+          },
+          {
+            "name": "premiumE6",
+            "docs": [
+              "Net premium paid (opening cost - closing proceeds), micro-USDC; negative = received."
+            ],
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
       "name": "rollArgs",
+      "docs": [
+        "All prices in YES ticks (1..=99). The side of each order follows the old leg:",
+        "YES holder: close = sell YES (min price close_price_ticks), open = buy YES (max open_price_ticks).",
+        "NO holder:  close = buy YES (max close_price_ticks),  open = sell YES (min open_price_ticks)."
+      ],
       "type": {
         "kind": "struct",
         "fields": [
           {
             "name": "closePriceTicks",
             "docs": [
-              "Sell the expiring leg at >= this price (ticks, YES terms) via IOC; 0 = let it settle."
+              "Limit for closing the expiring leg via IOC; 0 = don't close (let it settle)."
             ],
             "type": "u64"
           },
           {
             "name": "openPriceTicks",
             "docs": [
-              "Buy the new protection at <= this price (ticks, held-side terms) via IOC."
+              "Limit for opening the new protection via IOC (must fill completely)."
             ],
             "type": "u64"
           },
           {
             "name": "contracts",
+            "docs": [
+              "Contracts to open on the new market; 0 = same size as the old leg."
+            ],
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "rollSkipped",
+      "docs": [
+        "The keeper tried to roll but did not trade. reason: 1 = premium above the user's cap,",
+        "2 = not enough liquidity to open the new protection, 3 = the account would fall below MM."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "user",
+            "type": "pubkey"
+          },
+          {
+            "name": "oldMarket",
+            "type": "pubkey"
+          },
+          {
+            "name": "newMarket",
+            "type": "pubkey"
+          },
+          {
+            "name": "reason",
+            "type": "u8"
+          },
+          {
+            "name": "estPremiumE6",
+            "type": "i64"
+          },
+          {
+            "name": "maxPremiumE6",
             "type": "u64"
           }
         ]
@@ -3405,11 +3561,13 @@ export type Abhaya = {
             "type": "u64"
           },
           {
-            "name": "rollMaxPremiumE6",
-            "docs": [
-              "Auto-roll: max premium per roll (0 = off)."
-            ],
-            "type": "u64"
+            "name": "reserved1",
+            "type": {
+              "array": [
+                "u8",
+                8
+              ]
+            }
           },
           {
             "name": "reserved0",
@@ -3527,6 +3685,14 @@ export type Abhaya = {
       "value": "[230, 45, 246, 200, 180, 168, 95, 225, 166, 125, 180, 77, 193, 45, 229, 219, 51, 15, 122, 198, 107, 114, 220, 101, 138, 254, 223, 15, 74, 65, 91, 67]"
     },
     {
+      "name": "closeUnsettledBeforeExpirySec",
+      "docs": [
+        "An unsettled (empty) outcome market cannot be closed in the last 5 minutes before expiry."
+      ],
+      "type": "i64",
+      "value": "300"
+    },
+    {
       "name": "configSeed",
       "type": "bytes",
       "value": "[99, 111, 110, 102, 105, 103]"
@@ -3573,6 +3739,14 @@ export type Abhaya = {
       ],
       "type": "i64",
       "value": "1800"
+    },
+    {
+      "name": "rollWindowMaxSec",
+      "docs": [
+        "Auto-roll window: the keeper may roll only in the last min(1 h, life/4) before expiry."
+      ],
+      "type": "i64",
+      "value": "3600"
     },
     {
       "name": "solUsdFeedId",

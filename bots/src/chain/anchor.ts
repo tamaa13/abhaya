@@ -10,9 +10,9 @@
  *   sub ≥ 100           one outcome market each, reused after the market is claimed
  * Sub-accounts are created and funded (devnet `faucet` + `deposit`) on first use.
  */
-import { AnchorProvider, BN, Program, Wallet, utils } from '@anchor-lang/core';
-import { ComputeBudgetProgram, Connection, Keypair, PublicKey, Transaction, TransactionInstruction, sendAndConfirmTransaction } from '@solana/web3.js';
-import type { AccountMeta, GetProgramAccountsFilter } from '@solana/web3.js';
+import { AnchorProvider, BN, BorshCoder, EventParser, Program, Wallet, utils } from '@anchor-lang/core';
+import { ComputeBudgetProgram, Connection, Keypair, PublicKey, Transaction, TransactionInstruction } from '@solana/web3.js';
+import type { AccountInfo, AccountMeta, GetProgramAccountsFilter } from '@solana/web3.js';
 import type { Asset } from '@abhaya/shared';
 import idlJson from './idl/abhaya.json' with { type: 'json' };
 import type { Abhaya } from './idl/abhaya.ts';
@@ -50,6 +50,7 @@ import type { MarketUnits, UserAccountRaw } from './layout.ts';
 import { accountSize, decodeAccount, decodeAccountPartial, discriminator, fieldOffset } from './zc.ts';
 import { readPriceUpdate } from '../lib/sponsored.ts';
 import type { Logger } from '../lib/log.ts';
+import { isTransient, sendAndConfirmIdempotent } from '../lib/send.ts';
 
 type Rec = Record<string, unknown>;
 const bs58 = utils.bytes.bs58;
@@ -60,6 +61,10 @@ const ORDER_TYPE = { limit: 0, ioc: 1, postOnly: 2 } as const;
 
 export interface AnchorEngineOpts {
   conn: Connection;
+  /** Optional RPC used only to SEND transactions (Helius). Reads + confirmations stay on `conn`. */
+  sendConn?: Connection;
+  /** Max transactions per second sent through `sendConn` (Helius free plan: 1/s shared by everyone). */
+  sendTps?: number;
   cluster: 'devnet' | 'localnet';
   keeper?: Keypair;
   mm?: Keypair;
@@ -98,10 +103,83 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
     return k;
   };
 
+  // ---------------- sending: paced through sendConn (Helius) with public fallback ----------------
+  const minGapMs = o.sendConn ? 1000 / Math.max(0.05, o.sendTps ?? 0.5) : 0;
+  let nextSlot = 0;
+  async function pace(): Promise<void> {
+    if (!minGapMs) return;
+    const now = Date.now();
+    const at = Math.max(now, nextSlot);
+    nextSlot = at + minGapMs;
+    if (at > now) await new Promise((r) => setTimeout(r, at - now));
+  }
+  /** Raw send: through sendConn when configured (paced); on its 429 or failure, the public RPC. */
+  async function sendRaw(raw: Buffer): Promise<string> {
+    const opts = { skipPreflight: false, preflightCommitment: 'confirmed' as const, maxRetries: 3 };
+    if (o.sendConn) {
+      await pace();
+      try {
+        return await o.sendConn.sendRawTransaction(raw, opts);
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
+        // Program errors come back from preflight on either RPC: don't resend those.
+        if (!/429|Too Many|fetch failed|ECONN|ETIMEDOUT|socket/i.test(msg)) throw e;
+      }
+    }
+    return conn.sendRawTransaction(raw, opts);
+  }
+  async function blockhash(): Promise<{ blockhash: string; lastValidBlockHeight: number }> {
+    if (!bh || Date.now() - bh.at > 20_000) bh = { at: Date.now(), ...(await conn.getLatestBlockhash('confirmed')) };
+    return bh;
+  }
+  /**
+   * Confirmed send, idempotent (src/lib/send.ts): signed ONCE; retries re-send the same bytes
+   * (same signature → deduped by the network) through sendRaw (paced send RPC, public fallback);
+   * confirmation polls the signature on the public RPC (no send-RPC credits). A 429 on confirm
+   * can no longer make a caller rebuild and double a transaction.
+   */
   async function send(ixs: TransactionInstruction[], signers: Keypair[], cu = o.cuLimit ?? 600_000): Promise<string> {
     const tx = new Transaction().add(ComputeBudgetProgram.setComputeUnitLimit({ units: cu }), ...ixs);
     tx.feePayer = signers[0]!.publicKey;
-    return sendAndConfirmTransaction(conn, tx, signers, { commitment: 'confirmed' });
+    const b = await conn.getLatestBlockhash('confirmed');
+    tx.recentBlockhash = b.blockhash;
+    tx.sign(...signers);
+    const raw = tx.serialize();
+    const signature = bs58.encode(tx.signature!);
+    return sendAndConfirmIdempotent(raw, signature, b.lastValidBlockHeight, {
+      send: (bytes) => sendRaw(bytes),
+      async getStatus(sig) {
+        const r = await conn.getSignatureStatuses([sig]);
+        const v = r.value[0];
+        return v ? { err: v.err, confirmationStatus: v.confirmationStatus ?? null } : null;
+      },
+      blockHeight: () => conn.getBlockHeight('confirmed'),
+    });
+  }
+  /**
+   * Quote updates: preflight-simulated (program errors still throw here) but not awaited for
+   * confirmation. Confirmation polling was most of the RPC load and made a 42-book tick take ~2 min.
+   * The next tick re-reads the book, so a dropped tx is simply requoted.
+   */
+  let bh: { at: number; blockhash: string; lastValidBlockHeight: number } | null = null;
+  async function sendFast(ixs: TransactionInstruction[], signers: Keypair[], cu = o.cuLimit ?? 600_000): Promise<string> {
+    const b = await blockhash();
+    const tx = new Transaction().add(ComputeBudgetProgram.setComputeUnitLimit({ units: cu }), ...ixs);
+    tx.feePayer = signers[0]!.publicKey;
+    tx.recentBlockhash = b.blockhash;
+    tx.sign(...signers);
+    // Signed once; transient errors re-send the SAME bytes (never a rebuilt transaction).
+    const raw = tx.serialize();
+    for (let i = 0; ; i++) {
+      try {
+        return await sendRaw(raw);
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
+        if (/already been processed/i.test(msg)) return bs58.encode(tx.signature!);
+        if (i >= 2 || !isTransient(e)) throw e;
+        await new Promise((r) => setTimeout(r, 500 * 2 ** i));
+      }
+    }
   }
 
   // ---------------- config ----------------
@@ -143,12 +221,37 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
       ...(settled ? { settlementPrice: fromE6(m.settle_price_e6 as bigint), settledLate: (m.settled_late as number) === 1 } : {}),
       holders,
       closable: settled && holders === 0,
+      ...(m.created_ts !== undefined ? { createdTs: Number(m.created_ts) } : {}),
     };
   }
 
+  // ---------------- account reads: short TTL cache + batched prefetch (public RPCs rate-limit) ----------------
+  const ACCT_TTL_MS = 3_000;
+  const acctCache = new Map<string, { at: number; info: AccountInfo<Buffer> | null }>();
+  async function getAccount(pk: PublicKey, maxAgeMs = ACCT_TTL_MS): Promise<AccountInfo<Buffer> | null> {
+    const k = pk.toBase58();
+    const c = acctCache.get(k);
+    if (c && Date.now() - c.at < maxAgeMs) return c.info;
+    const info = await conn.getAccountInfo(pk, 'confirmed');
+    acctCache.set(k, { at: Date.now(), info });
+    return info;
+  }
+  async function prefetchAccounts(pks: PublicKey[]): Promise<void> {
+    const now = Date.now();
+    const miss = [...new Map(pks.map((p) => [p.toBase58(), p])).values()].filter((p) => {
+      const c = acctCache.get(p.toBase58());
+      return !c || now - c.at >= ACCT_TTL_MS;
+    });
+    for (const c of chunks(miss, 100)) {
+      const infos = await conn.getMultipleAccountsInfo(c, 'confirmed');
+      c.forEach((p, i) => acctCache.set(p.toBase58(), { at: Date.now(), info: infos[i] ?? null }));
+    }
+  }
+  const invalidate = (...pks: PublicKey[]) => pks.forEach((p) => acctCache.delete(p.toBase58()));
+
   async function loadMarket(id: string): Promise<MarketEntry> {
     const pk = new PublicKey(id);
-    const info = await conn.getAccountInfo(pk, 'confirmed');
+    const info = await getAccount(pk);
     if (!info) throw new Error(`market ${id} not found`);
     const raw = decodeAccount<Rec>('Market', info.data);
     const e = { pk, raw, bot: toBot(pk, raw) };
@@ -174,7 +277,7 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
 
   // ---------------- user accounts ----------------
   async function fetchUser(pk: PublicKey): Promise<UserAccountRaw | null> {
-    const info = await conn.getAccountInfo(pk, 'confirmed');
+    const info = await getAccount(pk);
     return info ? decodeUserAccount(info.data) : null;
   }
   const userFilters = (extra: GetProgramAccountsFilter[] = []): GetProgramAccountsFilter[] => [
@@ -203,8 +306,12 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
       locked: fromE6(u.lockedE6),
       ...(perps[0] ? { perp: perps[0] } : {}),
       ...(perps.length > 1 ? { extraPerps: perps.slice(1) } : {}),
-      outcomes: u.legs.map((l) => ({ marketId: l.market.toBase58(), yes: l.qty > 0n ? Number(l.qty) : 0, no: l.qty < 0n ? Number(-l.qty) : 0 })),
-      autoRoll: { enabled: u.rollMaxPremiumE6 > 0n, maxPremiumPerRoll: fromE6(u.rollMaxPremiumE6) },
+      outcomes: u.legs.map((l) => ({
+        marketId: l.market.toBase58(),
+        yes: l.qty > 0n ? Number(l.qty) : 0,
+        no: l.qty < 0n ? Number(-l.qty) : 0,
+        ...(l.rollMaxPremiumE6 > 0n ? { rollCap: fromE6(l.rollMaxPremiumE6) } : {}),
+      })),
     };
   }
 
@@ -250,13 +357,45 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
     );
     return ixs;
   }
+  /** Max USDC moved per transaction (3 faucet calls + 1 deposit fit one tx). */
+  const FUND_CHUNK = 30_000;
+  const lastTopUpCheck = new Map<string, number>();
   async function ensureSub(owner: Keypair, subId: number, usdc: number): Promise<PublicKey> {
     const user = userPda(owner.publicKey, subId);
-    if (await conn.getAccountInfo(user, 'confirmed')) return user;
-    const init = await program.methods.initUser(subId).accountsPartial({ owner: owner.publicKey, payer: owner.publicKey, user }).instruction();
-    const sig = await send([init, ...(await fundIxs(owner, user, usdc))], [owner]);
-    o.log?.info('sub-account created and funded', { owner: owner.publicKey.toBase58(), subId, usdc, sig });
+    const info = await getAccount(user, 60_000);
+    if (!info) {
+      const init = await program.methods.initUser(subId).accountsPartial({ owner: owner.publicKey, payer: owner.publicKey, user }).instruction();
+      const first = Math.min(usdc, FUND_CHUNK);
+      const sig = await send([init, ...(await fundIxs(owner, user, first))], [owner]);
+      o.log?.info('sub-account created and funded', { owner: owner.publicKey.toBase58(), subId, usdc: first, sig });
+      lastTopUpCheck.set(user.toBase58(), 0);
+      invalidate(user);
+      if (first < usdc) await topUp(owner, user, usdc, true);
+      return user;
+    }
+    await topUp(owner, user, usdc);
     return user;
+  }
+  /**
+   * Devnet test USDC: refill an existing sub-account (reuse, no new rent) when its collateral
+   * drops below 60% of the target. Checked at most every 5 minutes per sub-account.
+   */
+  async function topUp(owner: Keypair, user: PublicKey, target: number, force = false): Promise<void> {
+    const key = user.toBase58();
+    if (!force && Date.now() - (lastTopUpCheck.get(key) ?? 0) < 5 * 60_000) return;
+    lastTopUpCheck.set(key, Date.now());
+    const u = await fetchUser(user);
+    if (!u) return;
+    const have = fromE6(u.collateralE6);
+    if (have >= 0.6 * target) return;
+    let need = Math.ceil(target - have);
+    while (need > 0) {
+      const amt = Math.min(need, FUND_CHUNK);
+      const sig = await send(await fundIxs(owner, user, amt), [owner]);
+      invalidate(user);
+      o.log?.info('sub-account topped up', { sub: key, usdc: amt, before: have, target, sig });
+      need -= amt;
+    }
   }
 
   // MM sub-account allocation
@@ -279,7 +418,7 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
     const mm = need(o.mm, 'mm');
     if (m.kind === 'perp') {
       const subId = 1 + assetId(m.asset);
-      return { subId, user: await ensureSub(mm, subId, o.mmPerpUsdc ?? 20_000) };
+      return { subId, user: await ensureSub(mm, subId, o.mmPerpUsdc ?? 100_000) };
     }
     if (!mmSubs.loaded) await loadMmSubs();
     let subId = mmSubs.byMarket.get(m.id);
@@ -287,7 +426,7 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
       subId = mmSubs.free.shift() ?? mmSubs.next++;
       mmSubs.byMarket.set(m.id, subId);
     }
-    return { subId, user: await ensureSub(mm, subId, o.mmOutcomeUsdc ?? 500) };
+    return { subId, user: await ensureSub(mm, subId, o.mmOutcomeUsdc ?? 2_500) };
   }
 
   // ---------------- Engine ----------------
@@ -442,14 +581,32 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
       if (args.length) {
         ixs.push(await program.methods.placeOrders(args.slice(0, 8)).accountsPartial({ owner: mm.publicKey, config, user, market: m.pk }).remainingAccounts(remaining).instruction());
       }
-      return send(ixs, [mm]);
+      const sig = await sendFast(ixs, [mm]);
+      invalidate(m.pk, user);
+      return sig;
     },
 
     async cancelAll(id) {
       const mm = need(o.mm, 'mm');
       const m = await cachedMarket(id);
       const { user } = await mmSubFor(m.bot);
-      return send([await program.methods.cancelAll().accountsPartial({ owner: mm.publicKey, user, market: m.pk }).instruction()], [mm], 200_000);
+      const sig = await sendFast([await program.methods.cancelAll().accountsPartial({ owner: mm.publicKey, user, market: m.pk }).instruction()], [mm], 200_000);
+      invalidate(m.pk, user);
+      return sig;
+    },
+
+    async prefetch(marketIds) {
+      // One getMultipleAccounts round for every market + MM sub-account the next tick will read.
+      const pks: PublicKey[] = marketIds.map((id) => new PublicKey(id));
+      if (o.mm) {
+        if (!mmSubs.loaded) await loadMmSubs();
+        for (const id of marketIds) {
+          const m = markets.get(id)?.bot;
+          const sub = m?.kind === 'perp' ? 1 + assetId(m.asset) : mmSubs.byMarket.get(id);
+          if (sub !== undefined) pks.push(userPda(o.mm.publicKey, sub));
+        }
+      }
+      await prefetchAccounts(pks);
     },
 
     async ownAccount(marketId) {
@@ -514,8 +671,50 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
       return sigs;
     },
 
-    async rollProtection() {
-      throw new Error('roll_protection is a stub in the program (INTERFACE v0.1); auto-roll is not live');
+    /**
+     * roll_protection (INTERFACE v0.2 §5.1): keeper-signed; the user's per-leg cap authorizes it.
+     * Market limits (YES held: close ≥ 1 tick, open ≤ 99; NO held: the mirror). The program
+     * estimates the premium and emits RollSkipped instead of trading if it exceeds the cap,
+     * can't fill, or would leave free cash < 0.
+     */
+    async rollProtection(account, fromId, toId) {
+      const keeper = need(o.keeper, 'keeper');
+      const user = new PublicKey(account);
+      invalidate(user);
+      const u = await fetchUser(user);
+      if (!u) throw new Error(`user ${account} missing`);
+      const leg = u.legs.find((l) => l.market.toBase58() === fromId);
+      if (!leg || leg.qty === 0n) throw new Error(`no leg on ${fromId}`);
+      const yesHeld = leg.qty > 0n;
+      const mo = await loadMarket(fromId);
+      const mn = await loadMarket(toId);
+      const makers = new Map<string, AccountMeta>();
+      for (const m of [mo, mn]) {
+        const b = bookOf(m.raw);
+        for (const x of [...b.bids, ...b.asks]) if (!x.user.equals(user)) makers.set(x.user.toBase58(), { pubkey: x.user, isSigner: false, isWritable: true });
+      }
+      const remaining = new Map<string, AccountMeta>();
+      for (const meta of await marginAccounts(u, [assetId(mo.bot.asset)])) remaining.set(meta.pubkey.toBase58(), meta);
+      remaining.set(toId, { pubkey: mn.pk, isSigner: false, isWritable: false });
+      const ix = await program.methods
+        .rollProtection({ closePriceTicks: bn(yesHeld ? 1 : 99), openPriceTicks: bn(yesHeld ? 99 : 1), contracts: bn(0) })
+        .accountsPartial({ keeper: keeper.publicKey, config, user, oldMarket: mo.pk, newMarket: mn.pk })
+        .remainingAccounts([...remaining.values(), ...makers.values()])
+        .instruction();
+      const sig = await send([ix], [keeper], 600_000);
+      invalidate(user, mo.pk, mn.pk);
+      try {
+        const tx = await conn.getTransaction(sig, { commitment: 'confirmed', maxSupportedTransactionVersion: 0 });
+        const parser = new EventParser(PROGRAM_ID, new BorshCoder(idlJson as unknown as Abhaya));
+        for (const ev of parser.parseLogs(tx?.meta?.logMessages ?? [])) {
+          if (ev.name !== 'protectionRolled' && ev.name !== 'rollSkipped' && ev.name !== 'ProtectionRolled' && ev.name !== 'RollSkipped') continue;
+          const data = Object.fromEntries(Object.entries(ev.data as Rec).map(([k, v]) => [k, v instanceof PublicKey ? v.toBase58() : BN.isBN(v) ? (v as BN).toString() : v]));
+          (ev.name.toLowerCase().includes('skipped') ? o.log?.warn : o.log?.info)?.(`roll: ${ev.name}`, { sig, ...data });
+        }
+      } catch (e) {
+        o.log?.warn('roll: could not read events', { sig, err: e instanceof Error ? e.message : String(e) });
+      }
+      return sig;
     },
   };
   return engine;

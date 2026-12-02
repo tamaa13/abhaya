@@ -3,11 +3,11 @@
  *
  * Perps: ladder around the Pyth price, spread widened by Pyth confidence, skewed against
  * inventory, one side switched off at the inventory limit.
- * Outcomes: ladder around the lognormal fair value ± a spread that widens with the
- * contract's sensitivity to spot (near the strike, near expiry), clamped to [min, max],
- * pulled entirely shortly before expiry.
+ * Outcomes: ladder around the lognormal fair value: ask = max(v + edge, v·(1+k)), bid =
+ * min(v − edge, v − k·(1−v)), edge scaled by σ and time to expiry through |Δ| (see
+ * DEFAULT_OUTCOME_QUOTES), 1-tick floor, pulled entirely shortly before expiry.
  */
-import { yesDelta, yesFairValue } from '@abhaya/shared';
+import { SECONDS_PER_YEAR, yesDelta, yesFairValue } from '@abhaya/shared';
 import type { OutcomeSide } from '@abhaya/shared';
 import type { QuoteOrder } from '../chain/engine.ts';
 
@@ -25,13 +25,12 @@ export function ceilTo(x: number, tick: number): number {
 }
 
 export interface PerpQuoteConfig {
-  levels: number;
+  /** Size of each level, base units, best level first (levels = sizes.length, ≤ 4 so 8 orders fit one place_orders). */
+  sizes: number[];
   /** Half-spread at level 0, in bps of the oracle price. */
   halfSpreadBps: number;
   /** Extra distance per level, bps. */
   levelSpacingBps: number;
-  /** Size per level, base units. */
-  size: number;
   /** |inventory| at which the inventory-increasing side is switched off, base units. */
   maxInventory: number;
   /** Mid shift at max inventory, bps (long inventory shifts quotes down). */
@@ -42,10 +41,15 @@ export interface PerpQuoteConfig {
   lot: number;
 }
 
-/** Ticks and lots per program/INTERFACE.md v0 §1: SOL $0.001 / 0.001 SOL, BTC $0.10 / 0.0001 BTC. */
+/**
+ * Ticks and lots per program INTERFACE §1: SOL $0.001 / 0.001 SOL, BTC $0.10 / 0.0001 BTC.
+ * Depth (PM, 2 Dec 2026): a single ~$10k order per side fills within the 4 levels.
+ *   SOL 25+35+40+50 = 150 SOL ≈ $10.8k @ $72, worst level 5 + 3×5 = 20 bps from the oracle
+ *   BTC 0.03+0.04+0.05+0.06 = 0.18 BTC ≈ $10.7k @ $59.6k, half-spread ≥ 1.5 × Pyth conf (~11 bps) + 3×4 bps
+ */
 export const DEFAULT_PERP_QUOTES: Readonly<Record<'SOL' | 'BTC', PerpQuoteConfig>> = {
-  SOL: { levels: 3, halfSpreadBps: 5, levelSpacingBps: 5, size: 5, maxInventory: 100, skewBps: 10, confMult: 1.5, tick: 0.001, lot: 0.001 },
-  BTC: { levels: 3, halfSpreadBps: 3, levelSpacingBps: 4, size: 0.01, maxInventory: 0.5, skewBps: 6, confMult: 1.5, tick: 0.1, lot: 0.0001 },
+  SOL: { sizes: [25, 35, 40, 50], halfSpreadBps: 5, levelSpacingBps: 5, maxInventory: 1500, skewBps: 20, confMult: 1.5, tick: 0.001, lot: 0.001 },
+  BTC: { sizes: [0.03, 0.04, 0.05, 0.06], halfSpreadBps: 3, levelSpacingBps: 4, maxInventory: 2, skewBps: 12, confMult: 1.5, tick: 0.1, lot: 0.0001 },
 };
 
 export function perpQuotes(oracle: number, conf: number, inventory: number, cfg: PerpQuoteConfig): QuoteOrder[] {
@@ -54,10 +58,11 @@ export function perpQuotes(oracle: number, conf: number, inventory: number, cfg:
   const half = Math.max((oracle * cfg.halfSpreadBps) / 1e4, cfg.confMult * conf);
   const spacing = (oracle * cfg.levelSpacingBps) / 1e4;
   // Shrink the side that grows |inventory| linearly to zero at the limit.
-  const bidSize = floorTo(cfg.size * (u > 0 ? 1 - u : 1), cfg.lot);
-  const askSize = floorTo(cfg.size * (u < 0 ? 1 + u : 1), cfg.lot);
   const out: QuoteOrder[] = [];
-  for (let i = 0; i < cfg.levels; i++) {
+  for (let i = 0; i < cfg.sizes.length; i++) {
+    const size = cfg.sizes[i]!;
+    const bidSize = floorTo(size * (u > 0 ? 1 - u : 1), cfg.lot);
+    const askSize = floorTo(size * (u < 0 ? 1 + u : 1), cfg.lot);
     const bid = floorTo(mid - half - i * spacing, cfg.tick);
     const ask = ceilTo(mid + half + i * spacing, cfg.tick);
     if (bidSize > 0 && bid > 0) out.push({ side: 'bid', price: bid, size: bidSize, clientId: 100 + i });
@@ -67,18 +72,23 @@ export function perpQuotes(oracle: number, conf: number, inventory: number, cfg:
 }
 
 export interface OutcomeQuoteConfig {
-  levels: number;
-  /** Half-spread at level 0, probability units (0.02 = 2 cents). */
-  halfSpread: number;
+  /** Contracts per level, best level first (levels = sizes.length; ≤ 4 per side). */
+  sizes: number[];
+  /** Minimum absolute edge, probability units. */
+  minEdge: number;
+  /** k: relative edge on the cheap side (ask ≥ v·(1+k); bid ≤ v − k·(1−v), i.e. NO ask ≥ (1−v)·(1+k)). */
+  relEdge: number;
+  /** Edge in standard deviations of the contract's value move over `horizonSec` (|Δ|·S·σ·√h). */
+  edgeSigmas: number;
+  /** Horizon for the σ edge: one oracle update + requote (devnet sponsored feed ~32 s SOL / ~65 s BTC). */
+  horizonSec: number;
+  /** Extra edge per unit of Pyth confidence: confMult·|Δ|·conf. */
+  confMult: number;
   levelSpacing: number;
-  /** Contracts per level. */
-  size: number;
   /** |net YES| at which the inventory-increasing side is switched off, contracts. */
   maxInventory: number;
   /** Mid shift at max inventory, probability units. */
   skew: number;
-  /** Spot move (fraction) the quote must survive between requotes; widens by |Δ|·S·move. */
-  requoteMove: number;
   tick: number;
   minPrice: number;
   maxPrice: number;
@@ -86,14 +96,25 @@ export interface OutcomeQuoteConfig {
   stopBeforeExpiry: number;
 }
 
+/**
+ * Outcome quoting rule (PM, 2 Dec 2026), around the model value v:
+ *   edge = minEdge + edgeSigmas·|Δ|·S·σ·√(horizon) + confMult·|Δ|·conf
+ *   ask  = max(v + edge, v·(1 + k))            rounded UP to the tick, floor 1 tick ($0.01)
+ *   bid  = min(v − edge, v − k·(1 − v))        rounded DOWN; no bid below 1 tick
+ * |Δ| is large near the strike close to expiry and ~0 far from it, so deep out-of-the-money
+ * contracts are asked at the 1-tick floor (the program's minimum price), not cents above model.
+ * Depth (PM): 150 + 250 + 400 = 800 contracts per side covers a ~$5k protected ticket.
+ */
 export const DEFAULT_OUTCOME_QUOTES: OutcomeQuoteConfig = {
-  levels: 2,
-  halfSpread: 0.02,
-  levelSpacing: 0.02,
-  size: 50,
-  maxInventory: 1000,
-  skew: 0.02,
-  requoteMove: 0.002,
+  sizes: [150, 250, 400],
+  minEdge: 0.005,
+  relEdge: 0.05,
+  edgeSigmas: 1.5,
+  horizonSec: 45,
+  confMult: 1,
+  levelSpacing: 0.01,
+  maxInventory: 5000,
+  skew: 0.01,
   tick: 0.01,
   minPrice: 0.01,
   maxPrice: 0.99,
@@ -112,24 +133,33 @@ export interface OutcomeQuoteInput {
   inventory: number;
 }
 
-export function outcomeQuotes(q: OutcomeQuoteInput, cfg: OutcomeQuoteConfig): { fair: number; orders: QuoteOrder[] } {
+/** The edge (probability units) of DEFAULT rule for one contract. */
+export function outcomeEdge(q: OutcomeQuoteInput, cfg: OutcomeQuoteConfig): number {
+  const fv = { spot: q.spot, strike: q.strike, sigma: q.sigma, tauSeconds: q.tauSeconds, side: q.side };
+  const delta = Math.abs(yesDelta(fv));
+  const sdMove = q.spot * q.sigma * Math.sqrt(cfg.horizonSec / SECONDS_PER_YEAR);
+  return cfg.minEdge + cfg.edgeSigmas * delta * sdMove + cfg.confMult * delta * q.conf;
+}
+
+export function outcomeQuotes(q: OutcomeQuoteInput, cfg: OutcomeQuoteConfig): { fair: number; edge: number; orders: QuoteOrder[] } {
   const fv = { spot: q.spot, strike: q.strike, sigma: q.sigma, tauSeconds: q.tauSeconds, side: q.side };
   const fair = yesFairValue(fv);
-  if (q.tauSeconds <= cfg.stopBeforeExpiry) return { fair, orders: [] };
-  const delta = Math.abs(yesDelta(fv));
-  const half = cfg.halfSpread + delta * (q.spot * cfg.requoteMove + q.conf);
+  const edge = outcomeEdge(q, cfg);
+  if (q.tauSeconds <= cfg.stopBeforeExpiry) return { fair, edge, orders: [] };
   const u = Math.max(-1, Math.min(1, q.inventory / cfg.maxInventory));
-  const mid = fair - u * cfg.skew;
-  const bidSize = Math.floor(cfg.size * (u > 0 ? 1 - u : 1));
-  const askSize = Math.floor(cfg.size * (u < 0 ? 1 + u : 1));
+  const mid = Math.min(1, Math.max(0, fair - u * cfg.skew));
+  const ask0 = Math.max(mid + edge, mid * (1 + cfg.relEdge));
+  const bid0 = Math.min(mid - edge, mid - cfg.relEdge * (1 - mid));
   const orders: QuoteOrder[] = [];
-  for (let i = 0; i < cfg.levels; i++) {
-    const bid = floorTo(mid - half - i * cfg.levelSpacing, cfg.tick);
-    const ask = ceilTo(mid + half + i * cfg.levelSpacing, cfg.tick);
+  for (let i = 0; i < cfg.sizes.length; i++) {
+    const bidSize = Math.floor(cfg.sizes[i]! * (u > 0 ? 1 - u : 1));
+    const askSize = Math.floor(cfg.sizes[i]! * (u < 0 ? 1 + u : 1));
+    const bid = floorTo(bid0 - i * cfg.levelSpacing, cfg.tick);
+    const ask = Math.max(cfg.minPrice, ceilTo(ask0 + i * cfg.levelSpacing, cfg.tick));
     if (bidSize > 0 && bid >= cfg.minPrice && bid <= cfg.maxPrice) orders.push({ side: 'bid', price: bid, size: bidSize, clientId: 100 + i });
-    if (askSize > 0 && ask <= cfg.maxPrice && ask >= cfg.minPrice) orders.push({ side: 'ask', price: ask, size: askSize, clientId: 200 + i });
+    if (askSize > 0 && ask <= cfg.maxPrice) orders.push({ side: 'ask', price: ask, size: askSize, clientId: 200 + i });
   }
-  return { fair, orders };
+  return { fair, edge, orders };
 }
 
 /** Same set of (side, price, size)? Used to skip requotes that would change nothing. */

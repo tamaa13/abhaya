@@ -116,7 +116,6 @@ export const USER_OFFSETS = {
   legCount: fieldOffset('UserAccount', 'leg_count'),
   collateral: fieldOffset('UserAccount', 'collateral_e6'),
   locked: fieldOffset('UserAccount', 'locked_e6'),
-  rollMaxPremium: fieldOffset('UserAccount', 'roll_max_premium_e6'),
   perps: fieldOffset('UserAccount', 'perps'),
   legs: fieldOffset('UserAccount', 'legs'),
 } as const;
@@ -134,7 +133,8 @@ export interface PerpPositionRaw {
 export interface OutcomePositionRaw {
   market: PublicKey;
   qty: bigint;
-  lockedQty: bigint;
+  /** Per-leg auto-roll cap (INTERFACE v0.2 §5.1); 0 = off. */
+  rollMaxPremiumE6: bigint;
   costE6: bigint;
   strikeE6: bigint;
   expiryTs: bigint;
@@ -152,7 +152,6 @@ export interface UserAccountRaw {
   lockedE6: bigint;
   totalDepositedE6: bigint;
   totalWithdrawnE6: bigint;
-  rollMaxPremiumE6: bigint;
   perps: PerpPositionRaw[];
   legs: OutcomePositionRaw[];
 }
@@ -175,7 +174,7 @@ export function decodeUserAccount(d: Buffer): UserAccountRaw {
     .map((l) => ({
       market: l.market as PublicKey,
       qty: l.qty as bigint,
-      lockedQty: l.locked_qty as bigint,
+      rollMaxPremiumE6: l.roll_max_premium_e6 as bigint,
       costE6: l.cost_e6 as bigint,
       strikeE6: l.strike_e6 as bigint,
       expiryTs: l.expiry_ts as bigint,
@@ -193,7 +192,6 @@ export function decodeUserAccount(d: Buffer): UserAccountRaw {
     lockedE6: u.locked_e6 as bigint,
     totalDepositedE6: u.total_deposited_e6 as bigint,
     totalWithdrawnE6: u.total_withdrawn_e6 as bigint,
-    rollMaxPremiumE6: u.roll_max_premium_e6 as bigint,
     perps,
     legs,
   };

@@ -20,9 +20,15 @@ export interface MmDeps {
   clock: () => number | null;
   perpCfg?: Partial<Record<Asset, PerpQuoteConfig>>;
   outcomeCfg?: OutcomeQuoteConfig;
-  /** Max price age (wall seconds) before quotes are pulled. Sponsored BTC updates ~every 65 s. */
-  maxPriceAge?: number;
+  /**
+   * Max price age (wall seconds) before an asset's quotes are pulled. Defaults match the
+   * program's max_oracle_age_sec (INTERFACE §4: SOL 90, BTC 120): past that the program
+   * rejects margin checks anyway.
+   */
+  maxPriceAge?: Partial<Record<Asset, number>>;
   minRequoteSec?: { perp: number; outcome: number };
+  /** Markets requoted in parallel (default 4). */
+  concurrency?: number;
 }
 
 export interface MmState {
@@ -43,7 +49,7 @@ export interface MmReport {
 export async function mmTick(d: MmDeps, s: MmState, wallNow: number, markets: readonly Market[]): Promise<MmReport> {
   const r: MmReport = { requoted: 0, pulled: 0, skipped: 0, errors: [] };
   const minReq = d.minRequoteSec ?? { perp: 3, outcome: 10 };
-  const maxAge = d.maxPriceAge ?? 150;
+  const maxAge = { SOL: 90, BTC: 120, ...(d.maxPriceAge ?? {}) } as Record<Asset, number>;
   const now = d.clock();
   if (now === null) return r;
 
@@ -51,7 +57,7 @@ export async function mmTick(d: MmDeps, s: MmState, wallNow: number, markets: re
   for (const a of d.assets) {
     try {
       const q = await d.prices.get(a);
-      quotes.set(a, wallNow - q.publishTime > maxAge ? null : q);
+      quotes.set(a, wallNow - q.publishTime > maxAge[a] ? null : q);
       if (quotes.get(a) === null) d.log.warn('stale price: pulling quotes', { asset: a, age: wallNow - q.publishTime });
     } catch (e) {
       quotes.set(a, null);
@@ -89,8 +95,13 @@ export async function mmTick(d: MmDeps, s: MmState, wallNow: number, markets: re
     r.requoted++;
   };
 
-  for (const m of markets) {
-    if (!d.assets.includes(m.asset)) continue;
+  try {
+    await d.engine.prefetch?.(markets.map((m) => m.id));
+  } catch (e) {
+    r.errors.push(`prefetch: ${errMsg(e)}`);
+  }
+  const one = async (m: Market): Promise<void> => {
+    if (!d.assets.includes(m.asset)) return;
     const q = quotes.get(m.asset) ?? null;
     try {
       if (m.kind === 'perp') {
@@ -98,14 +109,14 @@ export async function mmTick(d: MmDeps, s: MmState, wallNow: number, markets: re
         const inv = own.perp?.marketId === m.id ? own.perp.size : 0;
         const cfg = d.perpCfg?.[m.asset] ?? DEFAULT_PERP_QUOTES[m.asset];
         await apply(m.id, q ? perpQuotes(q.price, q.conf, inv, cfg) : [], minReq.perp);
-        continue;
+        return;
       }
       const om = m as OutcomeMarket;
-      if (om.settled) continue;
+      if (om.settled) return;
       const sg = om.sigma ?? sigma.get(om.asset);
       if (!q || sg === undefined) {
         await apply(om.id, [], 0);
-        continue;
+        return;
       }
       const own = await d.engine.ownAccount(om.id);
       const pos = own.outcomes.find((p) => p.marketId === om.id);
@@ -117,6 +128,10 @@ export async function mmTick(d: MmDeps, s: MmState, wallNow: number, markets: re
     } catch (e) {
       r.errors.push(`${m.id}: ${errMsg(e)}`);
     }
-  }
+  };
+  // Perps first, then outcomes nearest expiry first; a few in flight at once.
+  const order = [...markets].sort((a, b) => (a.kind === 'perp' ? -1 : b.kind === 'perp' ? 1 : a.expiry - b.expiry));
+  const conc = Math.max(1, d.concurrency ?? 4);
+  for (let i = 0; i < order.length; i += conc) await Promise.all(order.slice(i, i + conc).map(one));
   return r;
 }

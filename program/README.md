@@ -1,7 +1,7 @@
 # Abhaya program
 
 Solana program (Anchor) for Abhaya: perps and outcome contracts in one margin account.
-Status: **live on devnet** (commit `27b24ce`). Interface: [`INTERFACE.md`](INTERFACE.md) (v0.1).
+Status: **live on devnet** (commit `17abd27`, INTERFACE v0.2.1). Interface: [`INTERFACE.md`](INTERFACE.md) (v0.1).
 
 - Devnet program ID: `VfmiYzf4agsZeQeSLtCNpjyubV7Qbe6fxaiiMkdLxRK`
   ([deploy tx](https://explorer.solana.com/tx/3aq7L8ekX5zNgibw3mzkXATX9AaUc9M4mgPj6rB6cu9aANauMAHrwUd9AzQZLrxxkHZraZt6UtcNUJU4ebYA3pd9?cluster=devnet))
@@ -104,8 +104,48 @@ Smoke test (`scripts/devnet/smoke.ts`). The test owner holds **0 SOL** throughou
 
 On-chain IDL: program-metadata account `F6iavihMXxGeAgL49G8kC1NZDgmC9qrnQDDZYcwkVhaf` (seed `idl`, zlib). It decompresses byte-for-byte to `client/src/idl/abhaya.json`, so explorers can decode Abhaya transactions. The first three upload attempts hit HTTP 429 on the public RPC; their partial accounts were closed and the rent reclaimed. The upload then succeeded through a rate-limited private RPC.
 
-Not yet done:
-- **`roll_protection` is still a stub** (stretch goal).
+### Upgrade to v0.2 (auto-roll), 2 Dec 2026 22:2x WIB
+
+Commit `178f1fe`; `.so` is 516,504 bytes, sha256 `a591b4af8874cd45165faa2657fa648a80c7b6449d85033a698f89f866651270`.
+- Upgrade: [3mSwiP…](https://explorer.solana.com/tx/3mSwiP1GiTYYFnzAURRFaf8Fp1YFwxa2Wd5LdMQ3MRCi5d4i79S9UDHDAtbfWHmuoqHbmxnTdQFRFfhawGnb5UjX?cluster=devnet). Programdata auto-extended to 516,504 bytes; no buffers left.
+- On-chain IDL `F6iavihMXxGeAgL49G8kC1NZDgmC9qrnQDDZYcwkVhaf` updated; it decompresses byte-for-byte to `client/src/idl/abhaya.json`.
+- Smoke test re-run against the live ab-bots market maker (perp IOC crosses its quotes).
+- First devnet auto-roll cycle:
+  - A user with 0 SOL buys 10 YES "SOL above $72.00" on an hourly market and opts in with a 5 USDC cap.
+  - In the window before expiry, the ab-bots keeper signs `roll_protection`.
+  - It closes 10 @ $0.14, opens 10 @ $0.46 on the next hourly, premium 3.2 USDC ≤ cap, 11,462 CU.
+  - The opt-in moved to the new leg.
+
+| Step | Transaction |
+|---|---|
+| `smoke_init_user` | [3ybYAN…](https://explorer.solana.com/tx/3ybYAN4sSe9zfJi6qiX1TW6rkcTjHF8BjSNCMNjLw9RiuibYcVh9bw8e3nsPWKeAYHTxRpXPfWzEsjuCy58uwVJp?cluster=devnet) |
+| `smoke_faucet_1000_usdc` | [2zpDFu…](https://explorer.solana.com/tx/2zpDFuuw31DDeneUVT1MA13TrbTnBMiF4Ys1fDYqcuNDGZxpq9eDXr14LzPLYG99Ud6nE1TSDrjEpjti6DZw5Tbt?cluster=devnet) |
+| `smoke_deposit_500_usdc` | [upJ6WN…](https://explorer.solana.com/tx/upJ6WNBpdBzBKYX9JtY2zQGhcnRDrJtfE4MpC9ENdiq3ctbnS7iPECgq4KfWcGMeKWvP6vDif1GCSwcHNSviwyc?cluster=devnet) |
+| `smoke_place_postonly_bid` | [2dbKau…](https://explorer.solana.com/tx/2dbKauGb2cgKc9JcN35mjmwya4Lpiwx4CAD74B8DHKVhc8XemoUXTrwDzzZiY3AZB2YRAxQTpr3YeyRUm5vtKbKD?cluster=devnet) |
+| `smoke_cancel_all` | [5UAY4z…](https://explorer.solana.com/tx/5UAY4zekctv6DMCGt57xtzDDm4vHD75CLeqU9ghBHz8XSPS9Er547h9XyukjZqhrBnCdgu1jFqgz5cPF36tRRMSt?cluster=devnet) |
+| `smoke_open_0.01_sol_long` | [2Fj9xa…](https://explorer.solana.com/tx/2Fj9xavKbVxXNrRFERaWv4JWs85JFe81vkXamgfWAWKfMJ4LR6yCMc8MUUNFPKkKeoMFm9kGupdur4mzTcA5y2Vn?cluster=devnet) |
+| `smoke_close_reduce_only` | [3YBaMF…](https://explorer.solana.com/tx/3YBaMFedfg11JT6G12w6Qc4GuHtstDTWMXYGupE7mV5LBP5nmCxeeYSAcoMmTncWyFxJS9qdaHVWUCAuYtbXaYcr?cluster=devnet) |
+| `smoke_withdraw_100_usdc` | [31A6XE…](https://explorer.solana.com/tx/31A6XEFuNYjCUcwkqybZRuU3VJufvTnchSiSFzRFMJEyGTjs9WtVkDwc9egt7LRsu81gdrUZhJrTbkJnZZHZYHJW?cluster=devnet) |
+| `roll_user_init` | [3DGCfq…](https://explorer.solana.com/tx/3DGCfqpVW7LW7jcpX3qMXauTgQZQJ8ckQ1ph6i6JesNJZtZXbBDqvkpahF4VwfzZkR4tz4wTnJ7KXdLT85T4Adoq?cluster=devnet) |
+| `roll_user_deposit_100` | [4EpHz7…](https://explorer.solana.com/tx/4EpHz7vQXTvvTTYjmzwdMGwGrRHJ3tLi16pawcD3Sf6XL86wKkXWqGcTWY8yHJJoV1naV8aqkfzcYKf6SEuHJj6J?cluster=devnet) |
+| `roll_user_buy_protection` | [NBvrqy…](https://explorer.solana.com/tx/NBvrqyjAe4PXeoLpwojDoNik1v1cVs2KUkUfh1HMCv42AADP2c4TxcJDSiz4TpVLxaJ1UicmYaXy85tMeJxp49c?cluster=devnet) |
+| `roll_user_set_auto_roll` | [4QoN2K…](https://explorer.solana.com/tx/4QoN2KgHbtyAK1dCH83eKNmKpGEmMbG6U3G4fNv3VjUdySj5EbKPx6RHongWcPaCJhnyS1EJK2koBv6pP5z9x5to?cluster=devnet) |
+| `roll_protection` | [5UhnNo…](https://explorer.solana.com/tx/5UhnNoFeZzF57LyYDfHGfm8FuCANUDBTgN1B1zMg9zX9GVzXUrtVDJKuxPQ43c1gcaegnyy19VjeYdwyYtmYSWiM?cluster=devnet) |
+
+### Upgrade to v0.2.1 (close empty markets), 2 Dec 2026 22:5x WIB
+
+Commit `17abd27`; `.so` is 517,560 bytes, sha256 `93ea4449d4926b0b11ccca1c437f7a9ce12245a3513bfe68ef98228107a3a964`.
+- Upgrade: [4Mj6Bp…](https://explorer.solana.com/tx/4Mj6BpssEBMQJmZnqF9HbYQqeZwDzM7m1S7V1LWgCq9upQfomqyGw4cxyx4PAkpaSvNkUZZrHcNTaGkXcTuY5MPs?cluster=devnet). No buffers left. On-chain IDL updated (byte-identical, includes `MarketClosed`).
+- Proof run with `scripts/devnet/close_demo.ts`, signed and paid by the ab-bots keeper. The refusals were sent with `skipPreflight`, so the failed transactions are on-chain:
+
+| Step | Outcome | Transaction |
+|---|---|---|
+| `close_refused_open_interest` | refused: MarketHasHolders | [2eDQxE…](https://explorer.solana.com/tx/2eDQxEsPWMEJNVutm5dpy7p83hxFCZV5Fz9zjgtepdQMuSuG8zdN4sKdSTdXBaaRzLZVHMU9VqDCZwEbjvr7F3FZ?cluster=devnet) |
+| `close_refused_resting_orders` | refused: MarketHasHolders | [3MQ6s2…](https://explorer.solana.com/tx/3MQ6s2YVNUrSrKMxZ3YyxLiZevx5fWreNSmqy43U1L6nwEw3ZPaLZvkuLPQ41nnZUGKZzKxqLjrVq8WhEMPUQ5km?cluster=devnet) |
+| `close_demo_list_empty_market` | listed | [5Vse8D…](https://explorer.solana.com/tx/5Vse8DCRoozWMALwsP1T72ZHuVP8XydZg2RVeZGemrrntzZ6ZF14iUmo4vK1EDTL3Hp7g1LxpSfLWvNjE661prXZ?cluster=devnet) |
+| `close_empty_market` | closed | [k3YGov…](https://explorer.solana.com/tx/k3YGoviXtvrTeqR8UnR8tH64RhdwgHzDMYySY1rGw2ri4KFjZyEgQknuYcZxV4uSGt6i14xVCVxDE4hGyJHM4ZW?cluster=devnet) |
+
+Closing the empty market returned its 22,000,800 lamports of rent to the keeper; the keeper's net cost was 5,000 lamports in fees.
 
 ### Disclosures (mocks and fallbacks)
 
