@@ -10,7 +10,8 @@
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "node --test 'shared/test/**/*.test.ts' 'test/**/*.test.ts'",
-    "spike:pyth": "node --env-file-if-exists=.env scripts/spike-pyth.ts"
+    "spike:pyth": "node --env-file-if-exists=.env scripts/spike-pyth.ts",
+    "fixture:replay": "node --env-file-if-exists=.env scripts/fetch-replay-fixture.ts"
   },
   "dependencies": {
     "@abhaya/shared": "workspace:*",
