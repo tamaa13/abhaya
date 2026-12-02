@@ -2,10 +2,10 @@
   "program": "VfmiYzf4agsZeQeSLtCNpjyubV7Qbe6fxaiiMkdLxRK",
   "cluster": "devnet",
   "current": {
-    "commit": "78b546b",
-    "sha256": "3b9f5dcc75c344740de8bf4be76689d39256978c2db9373fee309622e83aa497",
-    "so_bytes": 568776,
-    "upgrade_tx": "4RT4r6Dh6UXC4sRwgnvGAGqXjKKauxyNzdSdzziEpJBVejPgZS7uNPosNGGuuAayYue2kQcFXiSXLJie7YUb7A1U"
+    "commit": "b4575d9",
+    "sha256": "d0487996f4f0981614bcb81cd5f1993fbaf1f2ba9e7df8f2d25b8779a0933d00",
+    "so_bytes": 570072,
+    "upgrade_tx": "7W91ThzBWG6oor4EvryT98RH7PNVJkzqSvFg1bh1oKr5DjXChLYAxdy4RwrCpmCNVVwiZ1RkNXJCxug2bai3CTR"
   },
   "steps": [
     {

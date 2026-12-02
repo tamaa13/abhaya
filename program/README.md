@@ -1,7 +1,7 @@
 # Abhaya program
 
 Solana program (Anchor) for Abhaya: perps and outcome contracts in one margin account.
-Status: **live on devnet** (commit `78b546b`, INTERFACE v0.5). Security notes: [SECURITY.md](SECURITY.md). Interface: [`INTERFACE.md`](INTERFACE.md) (v0.5).
+Status: **live on devnet** (commit `b4575d9`, INTERFACE v0.5.1). Security notes: [SECURITY.md](SECURITY.md). Interface: [`INTERFACE.md`](INTERFACE.md) (v0.5.1).
 
 - Devnet program ID: `VfmiYzf4agsZeQeSLtCNpjyubV7Qbe6fxaiiMkdLxRK`
   ([deploy tx](https://explorer.solana.com/tx/3aq7L8ekX5zNgibw3mzkXATX9AaUc9M4mgPj6rB6cu9aANauMAHrwUd9AzQZLrxxkHZraZt6UtcNUJU4ebYA3pd9?cluster=devnet))
@@ -256,6 +256,14 @@ Commit `d9fa6e2` fixes the independent review's C1 (critical), H1, H2 and M2 (se
 |---|---|---|
 | `c1_refused_bid_u32max_ticks` | refused: badPrice (priceTicks 4294967295) | [5yvab5…](https://explorer.solana.com/tx/5yvab56bM1RfgGqYoaiAMe1WYg6eXY2hnhVwXB6wM4saGwwGybCxgJtw7QqsqEX3gyAUvRB4yUHjXg26o9mT2stp?cluster=devnet) |
 | `c1_refused_bid_10pct_above_oracle` | refused: badPrice (priceTicks 79326) | [2XiKgJ…](https://explorer.solana.com/tx/2XiKgJKfxHvxGShHHtHb4MLCmtdQvMUk8XbsZjDozVCuFCut583Q3sGZ5PPwHt6MuMkYewvjA5jzskbMAfhMydkz?cluster=devnet) |
+
+### Upgrade to v0.5.1 (third review fixes), 3 Dec 2026 01:13 WIB
+
+Commit `b4575d9`; `.so` is 570,072 bytes, sha256 `d0487996f4f0981614bcb81cd5f1993fbaf1f2ba9e7df8f2d25b8779a0933d00` (fixes in [SECURITY.md](SECURITY.md) §8c).
+- Upgrade: [7W91Th…](https://explorer.solana.com/tx/7W91ThzBWG6oor4EvryT98RH7PNVJkzqSvFg1bh1oKr5DjXChLYAxdy4RwrCpmCNVVwiZ1RkNXJCxug2bai3CTR?cluster=devnet). No buffers left; on-chain IDL updated and byte-identical.
+- No layout, argument, event or error changes. ab-bots confirmed beforehand that its keeper's roll targets already satisfy the new series-cadence rule.
+- `npm run verify` right after: code hash = `b4575d9`; vault 408,938 USDC ≥ owed (surplus 1 micro-USDC); perps net 0; insurance 50,000 USDC.
+- The F3 fix (roll cadence) is proven by LiteSVM (`tests/review3.rs::f3_keeper_chain_rolls_are_refused`), not on devnet: isolating it there needs a keeper-listed market seconds before an expiry, and any earlier R4a refuses the roll first.
 
 ### Upgrade to v0.5 (order time in force, wider roll window), 3 Dec 2026 00:29 WIB
 
