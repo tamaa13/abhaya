@@ -528,11 +528,11 @@ input[type="range"].lev {
 }
 input[type="range"].lev::-webkit-slider-runnable-track {
   height: 1px;
-  background: transparent;
+  background: var(--track, transparent);
 }
 input[type="range"].lev::-moz-range-track {
   height: 1px;
-  background: transparent;
+  background: var(--track, transparent);
 }
 input[type="range"].lev::-webkit-slider-thumb {
   -webkit-appearance: none;
