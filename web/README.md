@@ -6,7 +6,7 @@ margin and moves your liquidation price away. Next.js 16 (App Router), React 19,
 ```bash
 pnpm install
 pnpm dev        # http://localhost:3200
-pnpm test       # engine mirror: 8 tests
+pnpm test       # 22 tests: one-engine identity, ticket, evidence, program PDAs, relay rules
 pnpm typecheck
 ```
 
@@ -37,9 +37,52 @@ What `web/` decides itself, in `src/lib/engine/quote.ts`, is only what to price:
 at the margin posted and move liquidation twice the engine's scenario range further away (SOL 15%, BTC 7.5%), capped
 at four times that range in payout; the default strike is the cheapest listed one that manages both.
 
+## Two clients, one interface
+
+The pages talk to one interface, `AbhayaClient` (`src/lib/client/types.ts`). Which implementation runs is one setting:
+
+| `NEXT_PUBLIC_ABHAYA_CLIENT` | client | what it is |
+|---|---|---|
+| unset / `mock` (default) | `src/lib/client/mock.ts` | a browser stand-in (see "What is mocked" below) |
+| `devnet` | `src/lib/client/chain.ts` | the Abhaya program on Solana devnet (`VfmiYzf4agsZeQeSLtCNpjyubV7Qbe6fxaiiMkdLxRK`) |
+
+```bash
+cp .env.example .env.local      # fill in ABHAYA_RPC_URL and ABHAYA_FEE_PAYER_PATH
+NEXT_PUBLIC_ABHAYA_CLIENT=devnet ABHAYA_DIST_DIR=.next-devnet pnpm exec next dev -p 3201
+node --import tsx scripts/devnet-smoke.ts http://localhost:3201   # a 0-SOL owner through the relay, on devnet
+```
+
+### The devnet client
+
+- **Reads** go through `/api/rpc`, a proxy to the server's RPC endpoint (its URL can hold an API key, so it never
+  reaches the browser). It forwards a short list of read methods and refuses the rest (`requestAirdrop`,
+  `sendTransaction`, program-account scans of other programs): `src/app/api/rpc/route.ts`.
+  Config (σ, margin parameters, fees), the Pyth oracle accounts, every Market with its book, the owner's margin account
+  and USDC token account are decoded in `src/lib/chain/read.ts` with the program's IDL.
+- **Writes** are built in `src/lib/chain/tx.ts` with the relay as fee payer, signed by the owner, and posted to
+  `/api/relay`, which co-signs and sends. The owner never needs SOL. The relay co-signs only this program's user
+  instructions, with its key as fee payer and rent payer and nowhere else; the rule and its tests are
+  `src/lib/server/relay.ts` and `relay.test.ts` (a transfer of the relay's own SOL is refused, as are keeper and admin
+  instructions, a forged signature, a second owner). Account-creating transactions are rate-limited per caller.
+- **What was run on devnet from this app** (2 Dec 2026, relay `BY9KfSQvm2EUqJJFotW5F8qKEy2rsMbsCfBdCtkyech6`, owners with 0 SOL):
+  - script: init_user + faucet + deposit in one transaction [`42oAU2Zc…`](https://explorer.solana.com/tx/42oAU2ZcQdCqdSPdoeZKxFxT1qHEMrefHiPKPd8AR5jcMFGAp9nCrHGff9mnbY7uumXdJfRwwfvjAqhuJgUhoys2?cluster=devnet), withdraw [`rSXSPaCR…`](https://explorer.solana.com/tx/rSXSPaCRkEyuaDswYNbRm4CKrqQXhcZnKP547YKBLrd8rzLY8BEcnXCygRDnqSg3s2WM4h7aCVLAfGqGh8tzKoc?cluster=devnet)
+  - browser: deposit + `place_protected` + `set_auto_roll` in one transaction, one owner signature (1.391 SOL long with
+    16 contracts of "SOL below 68"), 41,730 compute units [`4UVMLPMd…`](https://explorer.solana.com/tx/4UVMLPMdHK2V5oR5VkH9i3fhXzTTVbi4icZJ8QBiMBkRmqCUPVbhuU1jVBiVVMd7iek537ydPCkbbyt6eqSZujSr?cluster=devnet);
+    reduce-only close [`3DD39XLe…`](https://explorer.solana.com/tx/3DD39XLe9UTcFWaNwShXzgLzAnLBdzGSHHanukQvTxQwZKTVuJHiYwSbiUdJDLfvvEuYNHaeD4PJBfEM2LqgRovS?cluster=devnet); withdraw [`j87pFWFi…`](https://explorer.solana.com/tx/j87pFWFiTVSmVK6nFQPHsYYhCgTcZBvkcUWCdGkL3rMZqhjvHuyE3tjArghoEbzQ8B8BaiH2tNHQSv8JhzNqy1z?cluster=devnet)
+- **Still a stand-in in devnet mode:**
+  - Sign-in is a **test wallet**: a devnet keypair made in the browser and kept in its localStorage
+    (`src/lib/session.ts`). Privy (email, embedded wallet, Solflare / Phantom) is not wired in yet.
+  - The chart's history and the 24h figures still come from Coinbase; the price the ticket trades on is the oracle's.
+  - History is this browser's own log of what it sent, plus what it sees change (a settlement, a liquidation). The
+    program keeps events in transaction logs, not in an account.
+  - Closing is two transactions: the close, then a withdraw of what is free (the amount is only known after the close).
+  - What the ticket shows before signing is the shared engine's preview with the program's own parameters and books;
+    the program's margin check decides. Every order deposits a 0.5% buffer so a price move before the block does not
+    fail it; the buffer stays free in the account.
+
 ## What is mocked today
 
-Nothing in this app talks to Solana yet. Every item below is a stand-in, and each file says so at its top.
+In the default (mock) client nothing talks to Solana. Every item below is a stand-in, and each file says so at its top.
 
 | what | stand-in | file | replaced by |
 |---|---|---|---|

@@ -2,7 +2,8 @@
 // ./sim.ts (the keeper's and market maker's own rules). Replaced by a read of the program's accounts on devnet.
 
 import type { Venue } from "@/lib/client/types";
-import { ASSETS, type Asset } from "@/lib/engine/params";
+import { DEFAULT_MARGIN_PARAMS } from "@/lib/engine/margin";
+import { ASSETS, LIQ_FEE, TAKER_FEE, type Asset } from "@/lib/engine/params";
 import { listedMarkets, outcomeBook, perpBook, type Book, type OutcomeMarket } from "./sim";
 
 const EMPTY: Book = { bids: [], asks: [] };
@@ -22,6 +23,8 @@ export function mockVenue(price: Record<Asset, number | null>, sigma: Record<Ass
     now,
     price,
     sigma,
+    params: DEFAULT_MARGIN_PARAMS,
+    fees: { taker: TAKER_FEE, liquidation: LIQ_FEE },
     markets,
     book(m) {
       const px = price[m.asset];

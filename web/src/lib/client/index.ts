@@ -1,5 +1,5 @@
 "use client";
-// Which client the pages use, and the two hooks they read through. Switching to devnet is this one setting:
+// The client the pages use, and the two hooks they read through. Switching to devnet is one setting (./mode.ts):
 //   NEXT_PUBLIC_ABHAYA_CLIENT=devnet   the program, through ./chain.ts
 //   (anything else)                    the browser mock, ./mock.ts
 
@@ -9,18 +9,23 @@ import { usePrices } from "@/lib/prices/store";
 import { mockVenue } from "@/lib/venue/mock";
 import { useSigma } from "@/lib/venue/sigma";
 import { mockClient } from "./mock";
+import { CLIENT_MODE } from "./mode";
 import { EMPTY_ACCOUNT, type AbhayaClient, type AccountState, type Venue } from "./types";
 
-export const CLIENT_MODE: "mock" | "devnet" = process.env.NEXT_PUBLIC_ABHAYA_CLIENT === "devnet" ? "devnet" : "mock";
+export { CLIENT_MODE };
 
-/** the client in force. (The devnet client is not wired to a wallet yet: ./chain.ts says what exists.) */
-export const client: AbhayaClient = mockClient;
+// The devnet client pulls in the Solana libraries, so it is only loaded when it is the one in force. The condition
+// is spelled out on the environment variable itself so the bundler can drop the branch from the mock build.
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const chain: typeof import("./chain") | null = process.env.NEXT_PUBLIC_ABHAYA_CLIENT === "devnet" ? (require("./chain") as typeof import("./chain")) : null;
+
+export const client: AbhayaClient = chain ? chain.chainClient : mockClient;
 
 const emptyAccount = () => EMPTY_ACCOUNT;
 export const useAccount = (): AccountState => useSyncExternalStore(client.subscribe, client.account, emptyAccount);
 
-/** the venue, rebuilt when a price, σ or the second changes */
-export function useVenue(): Venue {
+/** the mock venue: rebuilt when a price, σ or the second changes */
+function useMockVenue(): Venue {
   const prices = usePrices();
   const sigma = useSigma();
   const now = useNow();
@@ -28,6 +33,25 @@ export function useVenue(): Venue {
   const btc = prices.BTC?.price ?? null;
   const sec = Math.floor(now / 1000);
   return useMemo(() => mockVenue({ SOL: sol, BTC: btc }, sigma, sec), [sol, btc, sigma, sec]);
+}
+
+const chainVersion = () => chain!.chainStatus().version;
+const zero = () => 0;
+/** the devnet venue: rebuilt when the chain state or the second changes */
+function useChainVenue(): Venue {
+  const version = useSyncExternalStore(client.subscribe, chainVersion, zero);
+  const sec = Math.floor(useNow() / 1000);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- `version` is the dependency: chainVenue reads the store it counts
+  return useMemo(() => chain!.chainVenue(sec), [version, sec]);
+}
+
+// (the mode is fixed at build time, so the same hook runs on every render)
+export const useVenue: () => Venue = chain ? useChainVenue : useMockVenue;
+
+/** devnet only: the last read of the chain failed */
+export function useChainStale(): boolean {
+  const stale = () => (chain ? chain.chainStatus().stale : false);
+  return useSyncExternalStore(client.subscribe, stale, () => false);
 }
 
 export * from "./types";

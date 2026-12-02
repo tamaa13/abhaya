@@ -16,6 +16,8 @@ const config: NextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
   devIndicators: false,
+  // (a second dev server, say one on devnet beside the mock one, needs its own build folder)
+  distDir: process.env.ABHAYA_DIST_DIR || ".next",
   outputFileTracingRoot: repo,
   turbopack: {
     root: repo,
@@ -26,6 +28,8 @@ const config: NextConfig = {
       "@abhaya/bots/mm/quotes": "../bots/src/mm/quotes.ts",
       "@abhaya/program/idl.json": "../program/client/src/idl/abhaya.json",
       "@abhaya/program/idl": "../program/client/src/idl/abhaya.ts",
+      // (@anchor-lang/core's browser build mentions Node's fs in a helper this app never calls)
+      fs: { browser: "./src/lib/chain/empty.ts" },
     },
   },
 };

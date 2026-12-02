@@ -40,6 +40,14 @@ export const FALLBACK_SIGMA: Readonly<Record<Asset, number>> = { SOL: 0.737, BTC
 export const TAKER_FEE = 0.0005;
 /** liquidation fee, as a share of the liquidated notional (program Config `liq_fee_bps`, proposal 100) */
 export const LIQ_FEE = 0.01;
+/**
+ * Extra collateral the ticket deposits with every order, as a share of the position: the margin check runs on the
+ * oracle price in the block, a few seconds after the preview, and at full leverage any move against the order would
+ * fail it. The buffer stays in the margin account, free, and comes back when the position is closed.
+ */
+export const BUFFER = 0.005;
+/** what switching auto-renew on sets as the most one renewal may spend: three times what the protection cost, at least $5 */
+export const rollCeiling = (cost: number) => Math.max(5, Math.ceil(cost * 3 * 100) / 100);
 /** a sub-account holds at most this many outcome positions (program UserAccount.legs) */
 export const MAX_LEGS = 8;
 

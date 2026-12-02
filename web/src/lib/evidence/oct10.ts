@@ -11,7 +11,7 @@
 import tape from "@/content/oct10-2025.json";
 import { EMPTY_ACCOUNT, type AccountState, type Venue } from "@/lib/client/types";
 import { summarize } from "@/lib/client/view";
-import { marginParams, plainCap, type Asset } from "@/lib/engine/params";
+import { plainCap, type Asset } from "@/lib/engine/params";
 import { quote, type Protection, type Quote } from "@/lib/engine/quote";
 import { mockVenue } from "@/lib/venue/mock";
 
@@ -57,14 +57,14 @@ export function night(asset: Asset = "SOL"): Night {
   const sigma = { SOL: tape.sigma.SOL, BTC: tape.sigma.BTC };
   const venueAt = (px: number, ms: number): Venue => mockVenue({ SOL: asset === "SOL" ? px : null, BTC: asset === "BTC" ? px : null }, sigma, Math.floor(ms / 1000), false);
   const v0 = venueAt(price, bars[open].t);
-  const leverage = plainCap(marginParams(asset));
+  const leverage = plainCap(v0.params[asset]);
   const q = quote({ asset, side: "long", notional: NOTIONAL, leverage, expiry: null, strike: null }, EMPTY_ACCOUNT, v0);
   if (!q || !q.with) throw new Error("no protection listed for the 10 Oct 2025 open");
   const protection = q.with;
 
   // the two accounts as they stand right after the order: the fee and the protection's cost have left the deposit
   const perp = { asset, size: q.size, entry: q.entry, openedAt: bars[open].t, bareLiquidation: q.without.liquidation };
-  const bareAccount: AccountState = { ...EMPTY_ACCOUNT, collateral: q.posted + q.spread, perps: { [asset]: perp } };
+  const bareAccount: AccountState = { ...EMPTY_ACCOUNT, collateral: q.posted + q.buffer + q.spread, perps: { [asset]: perp } };
   const withLegs = (p: Protection): AccountState => ({ ...bareAccount, legs: [{ market: p.market, qty: p.contracts, cost: p.cost, openedAt: bars[open].t }] });
 
   const run = (account: AccountState, levelAtOpen: number | null): Fate => {

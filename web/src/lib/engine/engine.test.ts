@@ -8,7 +8,7 @@ import { mockVenue } from "@/lib/venue/mock";
 import { listedMarkets, outcomeBook, take, walk } from "@/lib/venue/sim";
 import * as engine from "./margin";
 import * as model from "./model";
-import { marginParams, plainCap, protectedCap } from "./params";
+import { BUFFER, marginParams, plainCap, protectedCap } from "./params";
 import { payoff, quote } from "./quote";
 
 const NOW = 1_796_220_000; // 2 Dec 2026 13:20 UTC
@@ -76,14 +76,15 @@ for (const side of ["long", "short"] as const) {
     // the cost is what the book charges for exactly those contracts
     assert.ok(close(w.cost, w.fills.reduce((s, l) => s + l.price * l.size, 0)));
     assert.equal(w.fills.reduce((s, l) => s + l.size, 0), w.contracts);
-    // a fresh account pays everything from the wallet
-    assert.ok(close(q.deposit.with, q.posted + q.fee + q.spread + w.cost));
+    // a fresh account pays everything from the wallet: margin, the price-move buffer, fee, spread, protection
+    assert.ok(close(q.buffer, BUFFER * q.notional));
+    assert.ok(close(q.deposit.with, q.posted + q.buffer + q.fee + q.spread + w.cost));
     // one contract fewer does not reach the room target: the count is the fewest
     const fewer = quote({ asset: "SOL", side, notional: 500, leverage: 10, expiry: w.market.expiry, strike: w.market.strike }, EMPTY_ACCOUNT, v)!.with!;
     assert.equal(fewer.contracts, w.contracts);
     const dir = side === "long" ? 1 : -1;
     const P = marginParams("SOL");
-    const pf = (n: number) => ({ collateral: q.posted + q.spread, perpSize: dir * q.size, perpEntry: q.entry, outcomes: [{ side: w.market.side, strike: w.market.strike, tauSeconds: w.market.expiry - NOW, sigma: 0.737, yes: n, no: 0 }] });
+    const pf = (n: number) => ({ collateral: q.posted + q.buffer + q.spread, perpSize: dir * q.size, perpEntry: q.entry, outcomes: [{ side: w.market.side, strike: w.market.strike, tauSeconds: w.market.expiry - NOW, sigma: 0.737, yes: n, no: 0 }] });
     const target = q.without.liquidation! - dir * q.targetRoom * q.price;
     const at = (n: number) => engine.liquidationPrice(pf(n), q.price, P)!;
     assert.ok(dir > 0 ? at(w.contracts) <= target : at(w.contracts) >= target);
@@ -123,7 +124,7 @@ test("account summary: equity counts legs at min(model, bid); maintenance equity
   const w = q.with!;
   const account: AccountState = {
     ...EMPTY_ACCOUNT,
-    collateral: q.posted + q.spread,
+    collateral: q.posted + q.buffer + q.spread,
     perps: { SOL: { asset: "SOL", size: q.size, entry: q.entry, openedAt: 0, bareLiquidation: null } },
     legs: [{ market: w.market, qty: w.contracts, cost: w.cost, openedAt: 0 }],
   };
@@ -138,7 +139,8 @@ test("account summary: equity counts legs at min(model, bid); maintenance equity
 test("10 Oct 2025: the bare 10x SOL long is liquidated at 20:59 UTC; the ticket's default protection meets its room target", () => {
   const n = night("SOL");
   assert.equal(n.price, 205.44);
-  assert.ok(close(n.quote.without.liquidation!, 205.44 * (1 - 1 / 10) / 0.95, 1e-6), "the closed form: S0 (1 - 1/L) / 0.95");
+  // the closed form for a bare long: equity m + q(S - S0) meets maintenance 0.05 q S, with m = (1/L + buffer) of the position
+  assert.ok(close(n.quote.without.liquidation!, (205.44 * (1 - 1 / 10 - BUFFER)) / 0.95, 1e-6), "S0 (1 - 1/L - buffer) / 0.95");
   assert.ok(n.bare.liquidated);
   assert.equal(new Date(n.bars[n.bare.liquidated!.i].t).toISOString(), "2025-10-10T20:59:00.000Z");
   assert.equal(n.low.price, 176.85);

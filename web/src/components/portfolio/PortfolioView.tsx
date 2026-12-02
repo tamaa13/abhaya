@@ -4,11 +4,10 @@ import { useState } from "react";
 import { Arrow, Button, Label, Rule, Status, Switch } from "@/components/ui";
 import { Odometer } from "@/components/ui/Odometer";
 import { client, protectionOf, summarize, useAccount, useVenue, type AccountEvent, type Leg } from "@/lib/client";
-import { DEFAULT_ROLL_PREMIUM } from "@/lib/client/mock";
 import { cx } from "@/lib/cx";
-import { ASSETS, type Asset } from "@/lib/engine/params";
+import { ASSETS, rollCeiling, type Asset } from "@/lib/engine/params";
 import { rollWindow } from "@/lib/engine/quote";
-import { cents, clock, left, pct, price as fmtPrice, size as fmtSize, usd, usdSigned, when } from "@/lib/format";
+import { clock, left, pct, price as fmtPrice, size as fmtSize, usd, usdSigned, when } from "@/lib/format";
 import { requestSignIn, useSession } from "@/lib/session";
 
 export function PortfolioView() {
@@ -140,9 +139,9 @@ export function PortfolioView() {
         <h2 className="text-title font-medium text-fg">Protection</h2>
         <label className="flex items-center gap-3">
           <span className={cx("text-[14px]", account.rollMaxPremium > 0 ? "text-fg" : "text-fg-2")}>
-            {account.rollMaxPremium > 0 ? `Renews by itself, up to ${cents(account.rollMaxPremium)} a contract` : "Does not renew"}
+            {account.rollMaxPremium > 0 ? `Renews by itself, up to ${usd(account.rollMaxPremium, true)} a renewal` : "Does not renew"}
           </span>
-          <Switch label="Renew protection automatically" checked={account.rollMaxPremium > 0} onChange={(v) => run("roll", () => client.setAutoRoll(v ? DEFAULT_ROLL_PREMIUM : 0))} />
+          <Switch label="Renew protection automatically" checked={account.rollMaxPremium > 0} onChange={(v) => run("roll", () => client.setAutoRoll(v ? rollCeiling(protecting.reduce((sum, l) => sum + l.cost, 0)) : 0))} />
         </label>
       </div>
       <Rule strong className="mt-4" />
@@ -176,7 +175,7 @@ export function PortfolioView() {
       {/* everything else held in outcome markets */}
       {others.length > 0 && (
         <>
-          <SectionHead title="Predictions" />
+          <SectionHead title="Outcome positions" />
           <ul>
             {others.map((l) => (
               <OtherLeg key={l.market.id} l={l} now={venue.now} />
@@ -222,7 +221,14 @@ function EventRow({ e }: { e: AccountEvent }) {
     <li className="enter grid grid-cols-[4.5rem_minmax(0,1fr)] items-baseline gap-x-4 border-b border-rule py-3 sm:grid-cols-[4.5rem_minmax(0,1fr)_auto]">
       <span className="tabular font-mono text-[12px] text-fg-2">{clock(e.at)}</span>
       <span className={cx("text-[15px] leading-snug", key ? "font-medium text-fg" : "text-fg-2")}>{e.text}</span>
-      {e.sig && <span className="font-mono text-[11px] text-fg-3 max-sm:col-start-2">{e.sig.slice(0, 13)}…</span>}
+      {e.sig &&
+        (e.sig.startsWith("mock:") ? (
+          <span className="font-mono text-[11px] text-fg-3 max-sm:col-start-2">{e.sig.slice(0, 13)}…</span>
+        ) : (
+          <a href={`https://explorer.solana.com/tx/${e.sig}?cluster=devnet`} target="_blank" rel="noreferrer" className="ulink font-mono text-[11px] text-fg-2 hover:text-fg max-sm:col-start-2">
+            {e.sig.slice(0, 8)}… ↗
+          </a>
+        ))}
     </li>
   );
 }

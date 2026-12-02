@@ -5,7 +5,7 @@ import { Arrow, Button, Choices, Label, Rule, Segmented, Status, Switch } from "
 import { Odometer } from "@/components/ui/Odometer";
 import { client, summarize, useAccount, useVenue } from "@/lib/client";
 import { cx } from "@/lib/cx";
-import { ASSETS, ASSET_INFO, marginParams, plainCap, protectedCap, type Asset } from "@/lib/engine/params";
+import { ASSETS, ASSET_INFO, plainCap, protectedCap, type Asset } from "@/lib/engine/params";
 import { payoff, quote, type Side } from "@/lib/engine/quote";
 import { cents, left, lev, pct, pctSigned, price as fmtPrice, size as fmtSize, usd, when } from "@/lib/format";
 import { usePrices } from "@/lib/prices/store";
@@ -14,15 +14,14 @@ import { PayoffChart } from "./PayoffChart";
 import { PriceChart, type Level } from "./PriceChart";
 
 export function TradeView({ asset }: { asset: Asset }) {
-  const P = marginParams(asset);
-  const plain = plainCap(P);
-  const cap = protectedCap(P);
   const prices = usePrices();
   const venue = useVenue();
+  const plain = plainCap(venue.params[asset]);
+  const cap = protectedCap(venue.params[asset]);
   const session = useSession();
   const account = useAccount();
   const tick = prices[asset];
-  const px = tick?.price ?? 0;
+  const px = venue.price[asset] ?? 0;
 
   const [side, setSide] = useState<Side>("long");
   const [amount, setAmount] = useState("500");
@@ -90,7 +89,7 @@ export function TradeView({ asset }: { asset: Asset }) {
     }
   };
 
-  const change = tick ? (tick.price - tick.open24h) / tick.open24h : 0;
+  const change = tick ? ((px || tick.price) - tick.open24h) / tick.open24h : 0;
   const hurt = side === "long" ? "below" : "above";
 
   // the one primary action, and what stands in its way (said plainly)
@@ -294,7 +293,7 @@ export function TradeView({ asset }: { asset: Asset }) {
         </div>
         {q && (
           <p className="tabular mt-1.5 text-right text-[12px] leading-snug text-fg-2">
-            {usd(q.posted, true)} margin{buying && w ? ` + ${usd(w.cost, true)} protection` : ""} + {usd(q.fee + q.spread, true)} fee and spread
+            {usd(q.posted, true)} margin{buying && w ? ` + ${usd(w.cost, true)} protection` : ""} + {usd(q.fee + q.spread, true)} fee and spread + {usd(q.buffer, true)} buffer against price moves (stays yours)
           </p>
         )}
         {q && s.free > 0.005 && need > deposit + 0.005 && <p className="mt-1 text-right text-[12px] text-fg-2">{usd(need - deposit, true)} of it from what is free in your account.</p>}
