@@ -17,9 +17,8 @@ test('plan lists every enabled series ladder once, and is idempotent', () => {
   const series: SeriesConfig[] = DEFAULT_SERIES.map((s) => ({ ...s, enabled: s.series !== 'demo-10m' }));
   const first = planNewMarkets({ now: NOW, assets: ['SOL', 'BTC'], spot, sigma, series, existing: [] });
   // 5 strikes per asset per expiry, one market per strike. Expiries at Wed 13:44Z:
-  // hourly 14:00, 15:00; daily Thu 08:00, Fri 08:00; weekly Fri 08:00 (shared → merged), Fri 11 Dec 08:00
-  // → 5 distinct expiries × 2 assets × 5 strikes = 50
-  assert.equal(first.length, 50);
+  // hourly 14:00, 15:00; daily Thu 08:00; weekly Fri 08:00 → 4 expiries × 2 assets × 5 strikes = 40
+  assert.equal(first.length, 40);
   const keys = first.map((m) => `${m.asset}:${m.side}:${m.strike}:${m.expiry}`);
   assert.equal(new Set(keys).size, keys.length, 'no duplicate (asset, side, strike, expiry): PDAs would collide');
   const fri = Date.UTC(2026, 11, 4, 8) / 1000;
@@ -36,6 +35,14 @@ test('plan lists every enabled series ladder once, and is idempotent', () => {
   const later = planNewMarkets({ now: NOW + 3600, assets: ['SOL', 'BTC'], spot, sigma, series, existing });
   assert.equal(later.length, 10);
   assert.ok(later.every((m) => m.series === 'predict-hourly'));
+});
+
+test('a daily and weekly ladder on the same Friday expiry merge into one set of markets', () => {
+  const thu = Date.UTC(2026, 11, 3, 9) / 1000; // after Thursday's daily cut: next daily = Fri 08:00 = next weekly
+  const series = DEFAULT_SERIES.filter((s) => s.series.startsWith('protect'));
+  const plan = planNewMarkets({ now: thu, assets: ['SOL'], spot, sigma, series, existing: [] });
+  assert.equal(plan.length, 5);
+  assert.ok(plan.every((m) => m.series === 'protect-weekly' && m.expiry === Date.UTC(2026, 11, 4, 8) / 1000));
 });
 
 test('demo series is off by default and small when on', () => {
@@ -97,9 +104,9 @@ test('auto-roll moves expiring protection to the next expiry, nearest strike, on
   ];
   const perp = { marketId: 'SOL-PERP', asset: 'SOL' as const, size: 5, entry: 72, fundingOwed: 0 };
   const accounts: AccountSnapshot[] = [
-    { address: 'opt', owner: 'x', collateral: 100, perp, outcomes: [{ marketId: 'old', yes: 40, no: 0 }], autoRoll: { enabled: true, maxPremiumPerContract: 0.3 } },
-    { address: 'off', owner: 'x', collateral: 100, perp, outcomes: [{ marketId: 'old', yes: 40, no: 0 }], autoRoll: { enabled: false, maxPremiumPerContract: 0.3 } },
-    { address: 'flat', owner: 'x', collateral: 100, outcomes: [{ marketId: 'old', yes: 40, no: 0 }], autoRoll: { enabled: true, maxPremiumPerContract: 0.3 } },
+    { address: 'opt', owner: 'x', collateral: 100, perp, outcomes: [{ marketId: 'old', yes: 40, no: 0 }], autoRoll: { enabled: true, maxPremiumPerRoll: 0.3 } },
+    { address: 'off', owner: 'x', collateral: 100, perp, outcomes: [{ marketId: 'old', yes: 40, no: 0 }], autoRoll: { enabled: false, maxPremiumPerRoll: 0.3 } },
+    { address: 'flat', owner: 'x', collateral: 100, outcomes: [{ marketId: 'old', yes: 40, no: 0 }], autoRoll: { enabled: true, maxPremiumPerRoll: 0.3 } },
   ];
   assert.deepEqual(planRolls(accounts, markets, T1 - 3 * 3600), [], 'outside the window');
   const r = planRolls(accounts, markets, T1 - 600);
@@ -135,7 +142,7 @@ test('keeper tick on SimEngine: lists, settles after T (late flagged), cranks fu
   };
   const deps = { engine, prices, settlement, log: quiet, assets: ['SOL', 'BTC'] as const, series: S };
   const r1 = await keeperTick(deps, clock);
-  assert.equal(r1.listed, 50);
+  assert.equal(r1.listed, 40);
   assert.equal(r1.errors.length, 0);
   // 14:00 expiry passes; feed publishes at 14:00:31 → normal settle of both assets' hourly ladders
   clock = Date.UTC(2026, 11, 2, 14, 0, 40) / 1000;
@@ -169,7 +176,7 @@ test('auto-roll crosses daily → weekly label for continuous cover, never into 
     address: 'a', owner: 'x', collateral: 100,
     perp: { marketId: 'SOL-PERP', asset: 'SOL', size: 2, entry: 72, fundingOwed: 0 },
     outcomes: [{ marketId: 'thu', yes: 10, no: 0 }],
-    autoRoll: { enabled: true, maxPremiumPerContract: 0.5 },
+    autoRoll: { enabled: true, maxPremiumPerRoll: 0.5 },
   };
   assert.deepEqual(planRolls([acct], markets, thu - 300), [{ account: 'a', from: 'thu', to: 'fri', contracts: 10 }]);
 });

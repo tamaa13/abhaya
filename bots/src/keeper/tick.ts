@@ -34,12 +34,14 @@ export interface TickReport {
   funded: number;
   liquidated: number;
   rolled: number;
+  claimed: number;
   closed: number;
+  unwound: number;
   errors: string[];
 }
 
 export async function keeperTick(d: KeeperDeps, now: number): Promise<TickReport> {
-  const r: TickReport = { listed: 0, settledGroups: 0, late: 0, funded: 0, liquidated: 0, rolled: 0, closed: 0, errors: [] };
+  const r: TickReport = { listed: 0, settledGroups: 0, late: 0, funded: 0, liquidated: 0, rolled: 0, claimed: 0, closed: 0, unwound: 0, errors: [] };
   const step = async (name: string, f: () => Promise<void>) => {
     try {
       await f();
@@ -119,8 +121,20 @@ export async function keeperTick(d: KeeperDeps, now: number): Promise<TickReport
     }
   });
 
+  await step('unwind liquidator inventory', async () => {
+    const sigs = await d.engine.unwindLiquidatorInventory();
+    r.unwound = sigs.length;
+    if (sigs.length) d.log.info('liquidator inventory unwound', { sigs });
+  });
+
+  // Claim every holder of a settled market (live and replay), then close it for rent.
+  for (const m of markets) {
+    if (m.kind !== 'outcome' || !m.settled || (m.holders ?? 0) === 0) continue;
+    await step(`claim ${m.id}`, async () => {
+      r.claimed += await d.engine.claimAll(m.id);
+    });
+  }
   for (const m of closable(markets)) {
-    if (m.replay) continue;
     await step(`close ${m.id}`, async () => {
       await d.engine.closeMarket(m.id);
       r.closed++;

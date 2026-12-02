@@ -27,12 +27,14 @@ export interface SeriesConfig {
 /**
  * 5 strikes per asset per expiry (PM decision 2 Dec 2026, devnet rent). Protect ladders
  * are wider (0.75σ√τ steps) so their outer strikes sit near 10x–20x liquidation distances.
- * The 10-minute demo series only runs with DEMO_MODE=1; settled markets are closed.
+ * Lean lookahead (next 2 hourly, next daily, next weekly) keeps the rent float at ~50
+ * markets / 1.13 SOL peak (a simulated week); the 10-minute demo series only runs with
+ * DEMO_MODE=1 (+20 markets). Settled markets are claimed and closed.
  */
 export const DEFAULT_SERIES: readonly SeriesConfig[] = [
   { series: 'predict-hourly', enabled: true, lookahead: 2, sides: 'above', ladder: { levels: 2, sigmaStep: 0.5 } },
-  { series: 'protect-daily', enabled: true, lookahead: 2, sides: 'protect', ladder: { levels: 2, sigmaStep: 0.75 } },
-  { series: 'protect-weekly', enabled: true, lookahead: 2, sides: 'protect', ladder: { levels: 2, sigmaStep: 0.75 } },
+  { series: 'protect-daily', enabled: true, lookahead: 1, sides: 'protect', ladder: { levels: 2, sigmaStep: 0.75 } },
+  { series: 'protect-weekly', enabled: true, lookahead: 1, sides: 'protect', ladder: { levels: 2, sigmaStep: 0.75 } },
   { series: 'demo-10m', enabled: false, lookahead: 2, sides: 'protect', ladder: { levels: 2, sigmaStep: 0.75 } },
 ];
 

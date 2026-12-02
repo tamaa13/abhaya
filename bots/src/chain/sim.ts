@@ -90,8 +90,18 @@ export function simEngine(opts: { sigma?: Partial<Record<Asset, number>>; now?: 
         m.settled = true;
         m.settlementPrice = price.price;
         m.closable = true;
+        m.holders = 0;
       }
       return sig('settleOutcomes', { ids, price: price.price, publishTime: price.publishTime, late: price.late, priceKind: price.kind });
+    },
+    async claimAll(id) {
+      const m = markets.get(id);
+      if (m && m.kind === 'outcome') m.holders = 0;
+      sig('claimAll', { id });
+      return 0;
+    },
+    async unwindLiquidatorInventory() {
+      return [];
     },
     async crankFunding(id) {
       const m = markets.get(id);
@@ -124,8 +134,8 @@ export function simEngine(opts: { sigma?: Partial<Record<Asset, number>>; now?: 
     async rollProtection(address, from, to) {
       return sig('rollProtection', { address, from, to });
     },
-    async pushReplayPrices(points: ReplayPricePoint[]) {
-      return sig('pushReplayPrices', { points });
+    async pushReplayPrices(points: ReplayPricePoint[], o?: { reset?: boolean }) {
+      return sig('pushReplayPrices', { points, reset: o?.reset ?? false });
     },
   };
 }

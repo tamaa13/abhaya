@@ -70,29 +70,34 @@ function pointsAt(t: number): ReplayPricePoint[] {
   return ASSETS.map((asset) => {
     const p = priceAt(paths[asset]!, t);
     if (!p) throw new Error(`no ${asset} price at replay ${t}`);
-    return { asset, price: p.price, replayTs: t };
+    return { asset, price: p.price, replayTs: t, sourceTs: Math.floor(p.t / 60) * 60 };
   });
 }
 
-// 1. Start the replay clock at `start` and list the replay ladders off the start price.
-await engine.pushReplayPrices(pointsAt(cfg.start));
+// 1. Start (reset) the replay clock at `start`. Ladders are laid off the start price and
+//    listed lazily, two expiries ahead, to keep the devnet rent float at ~20 markets; the
+//    keeper claims and closes settled replay markets like live ones.
+await engine.pushReplayPrices(pointsAt(cfg.start), { reset: true });
 const startPx = Object.fromEntries(pointsAt(cfg.start).map((p) => [p.asset, p.price])) as Record<Asset, number>;
-const listing: NewOutcomeMarket[] = [];
-const existing = new Set(
-  (await engine.listMarkets()).filter((m): m is OutcomeMarket => m.kind === 'outcome' && m.replay).map((m) => `${m.asset}:${m.strike}:${m.expiry}`),
-);
-for (const asset of ASSETS) {
-  for (const expiry of expiries) {
-    for (const strike of replayStrikes(startPx[asset])) {
-      if (existing.has(`${asset}:${strike}:${expiry}`)) continue;
-      listing.push({ asset, side: 'below', strike, expiry, series: 'replay', replay: true, sigma: sigma[asset]! });
+async function listReplay(upto: number): Promise<void> {
+  const existing = new Set(
+    (await engine.listMarkets()).filter((m): m is OutcomeMarket => m.kind === 'outcome' && m.replay).map((m) => `${m.asset}:${m.strike}:${m.expiry}`),
+  );
+  const listing: NewOutcomeMarket[] = [];
+  for (const expiry of expiries.slice(0, upto)) {
+    for (const asset of ASSETS) {
+      for (const strike of replayStrikes(startPx[asset])) {
+        if (existing.has(`${asset}:${strike}:${expiry}`)) continue;
+        listing.push({ asset, side: 'below', strike, expiry, series: 'replay', replay: true, sigma: sigma[asset]! });
+      }
     }
   }
-}
-if (listing.length) {
+  if (!listing.length) return;
   await engine.createOutcomeMarkets(listing);
-  log.info('replay markets listed', { count: listing.length, startPx });
+  log.info('replay markets listed', { count: listing.length, expiries: [...new Set(listing.map((m) => new Date(m.expiry * 1000).toISOString()))], startPx });
 }
+let listedUpto = 2;
+await listReplay(listedUpto);
 
 // 2. Run the clock.
 const wallStart = Date.now();
@@ -122,6 +127,7 @@ while (!stop) {
         const sig = await engine.settleOutcomes(ids, { asset, expiry: e, kind: 'replay', price, publishTime: e, late: false });
         log.info('replay settled', { asset, expiry: new Date(e * 1000).toISOString(), price, markets: ids.length, sig });
       }
+      if (listedUpto < expiries.length) await listReplay(++listedUpto);
     }
     if (t > lastT) {
       await engine.pushReplayPrices(pointsAt(t));

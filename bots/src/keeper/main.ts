@@ -35,7 +35,7 @@ while (!stop) {
   const started = Date.now();
   try {
     const r = await keeperTick({ engine, prices, settlement, log, assets: ASSETS, series }, Math.floor(started / 1000));
-    if (r.listed || r.settledGroups || r.funded || r.liquidated || r.rolled || r.closed) log.info('tick', { ...r, ms: Date.now() - started });
+    if (r.listed || r.settledGroups || r.funded || r.liquidated || r.rolled || r.claimed || r.closed || r.unwound) log.info('tick', { ...r, ms: Date.now() - started });
   } catch (e) {
     log.error('tick crashed', { err: errMsg(e) });
   }

@@ -4,6 +4,18 @@
  */
 import { Connection, Keypair } from '@solana/web3.js';
 import { readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+
+export type BotRole = 'keeper' | 'mm' | 'replay';
+
+/** Keys live outside the repo: ~/.config/abhaya/bots/<role>.json (0600), or ABHAYA_KEYS_DIR. */
+export function keysDir(): string {
+  return process.env.ABHAYA_KEYS_DIR ?? join(homedir(), '.config', 'abhaya', 'bots');
+}
+export function keyPath(role: BotRole): string {
+  return process.env[`${role.toUpperCase()}_KEYPAIR`] ?? join(keysDir(), `${role}.json`);
+}
 
 export const GENESIS = {
   mainnet: '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d',

@@ -33,8 +33,12 @@ export interface OutcomeMarket {
   sigma?: number;
   settled: boolean;
   settlementPrice?: number;
-  /** Rent can be reclaimed (settled, no open orders, all positions claimed). */
+  /** Rent can be reclaimed (settled, holders == 0). */
   closable?: boolean;
+  /** UserAccounts still holding a leg here (claim cranks bring it to 0). */
+  holders?: number;
+  /** settle_outcome used an update later than T + 120 s. */
+  settledLate?: boolean;
 }
 
 export type Market = PerpMarket | OutcomeMarket;
@@ -78,14 +82,27 @@ export interface OutcomePosition {
   no: number;
 }
 
+export interface PerpHolding {
+  marketId: string;
+  asset: Asset;
+  size: number;
+  entry: number;
+  fundingOwed: number;
+}
+
 export interface AccountSnapshot {
   address: string;
   owner: string;
   collateral: number;
-  perp?: { marketId: string; asset: Asset; size: number; entry: number; fundingOwed: number };
+  /** Cash reserved by resting outcome orders (excluded from equity). */
+  locked?: number;
+  /** Largest perp position (by notional). */
+  perp?: PerpHolding;
+  /** Other perp positions in the same sub-account (margin is summed across assets). */
+  extraPerps?: PerpHolding[];
   outcomes: OutcomePosition[];
-  /** On-chain auto-roll opt-in, if the program supports it. */
-  autoRoll?: { enabled: boolean; maxPremiumPerContract: number };
+  /** On-chain auto-roll opt-in: max net premium per roll (USDC), 0 = off. */
+  autoRoll?: { enabled: boolean; maxPremiumPerRoll: number };
 }
 
 /** A price the program will accept for settling outcomes of `asset` expiring at `expiry`. */
@@ -110,6 +127,8 @@ export interface ReplayPricePoint {
   price: number;
   /** Replay (historical) unix seconds: the program's replay clock. */
   replayTs: number;
+  /** Open time of the historical 1-minute bar this price comes from. */
+  sourceTs?: number;
 }
 
 export interface Engine {
@@ -125,6 +144,8 @@ export interface Engine {
   setSigma(asset: Asset, sigma: number): Promise<string>;
 
   settleOutcomes(marketIds: string[], price: SettlementPrice): Promise<string>;
+  /** Crank `claim` for every holder of a settled market; returns the number of claims sent. */
+  claimAll(marketId: string): Promise<number>;
   crankFunding(perpMarketId: string): Promise<string>;
 
   getBook(marketId: string): Promise<BookSnapshot>;
@@ -139,8 +160,10 @@ export interface Engine {
 
   listAccounts(): Promise<AccountSnapshot[]>;
   liquidate(accountAddress: string): Promise<string>;
+  /** Close perp inventory the keeper's liquidator sub-accounts took over (IOC, reduce-only). */
+  unwindLiquidatorInventory(): Promise<string[]>;
   rollProtection(accountAddress: string, fromMarketId: string, toMarketId: string): Promise<string>;
 
   /** Replay mode: write the ReplayOracle(s) and advance the replay clock, one tx. */
-  pushReplayPrices(points: ReplayPricePoint[]): Promise<string>;
+  pushReplayPrices(points: ReplayPricePoint[], opts?: { reset?: boolean }): Promise<string>;
 }
