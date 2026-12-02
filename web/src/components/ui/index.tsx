@@ -35,17 +35,18 @@ export function Status({ tone = "idle", children, className }: { tone?: Tone; ch
   );
 }
 
-type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & { variant?: "solid" | "line" | "quiet"; arrow?: boolean; full?: boolean };
+type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & { variant?: "solid" | "line" | "quiet"; arrow?: boolean; full?: boolean; small?: boolean };
 
 /** solid: the page's one primary action, a block of ink. line: a boxed secondary. quiet: words with a growing rule. */
-export function Button({ variant = "solid", arrow = false, full = false, className, children, ...rest }: ButtonProps) {
+export function Button({ variant = "solid", arrow = false, full = false, small = false, className, children, ...rest }: ButtonProps) {
   return (
     <button
       {...rest}
       className={cx(
-        "group inline-flex items-center justify-between gap-4 text-[15px] font-medium tracking-[-0.01em] transition-[background-color,color,border-color,opacity] duration-200 ease-out disabled:opacity-45",
+        "group inline-flex items-center justify-between gap-4 font-medium tracking-[-0.01em] transition-[background-color,color,border-color,opacity] duration-200 ease-out disabled:opacity-45",
+        small ? "text-[14px]" : "text-[15px]",
         variant === "solid" && "h-13 bg-fg px-5 text-bg enabled:hover:bg-fg/85 enabled:active:bg-fg/75",
-        variant === "line" && "h-11 border border-rule-strong px-4 text-fg enabled:hover:border-fg enabled:active:bg-press",
+        variant === "line" && cx("border border-rule-strong text-fg enabled:hover:border-fg enabled:active:bg-press", small ? "h-9 px-3.5" : "h-11 px-4"),
         variant === "quiet" && "ulink text-fg",
         full && "w-full",
         className,

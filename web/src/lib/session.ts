@@ -41,6 +41,10 @@ export function signOut() {
   set(OUT);
 }
 
+/** ask the header to open its sign-in panel (the ticket's button does, when you are signed out) */
+export const SIGN_IN_EVENT = "abhaya:sign-in";
+export const requestSignIn = () => window.dispatchEvent(new Event(SIGN_IN_EVENT));
+
 export const useSession = () =>
   useSyncExternalStore(
     (f) => {

@@ -19,7 +19,7 @@ export function Odometer({ value, className }: { value: string; className?: stri
           );
         return (
           <span key={`d${key}`} aria-hidden className="relative inline-block h-[1em] overflow-clip">
-            <span className="invisible">0</span>
+            <span className="invisible">{c}</span>
             <span className="absolute left-0 top-0 flex flex-col transition-transform duration-[700ms] ease-out" style={{ transform: `translateY(${-d}em)` }}>
               {DIGITS.split("").map((n) => (
                 <span key={n} className="h-[1em]">
