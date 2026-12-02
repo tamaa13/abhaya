@@ -14,7 +14,7 @@ import { connectGuarded } from '../lib/cluster.ts';
 import { errMsg, logger } from '../lib/log.ts';
 import { hermesSource, sponsoredSource } from '../price/sources.ts';
 import { PublicKey } from '@solana/web3.js';
-import { DEFAULT_SERIES } from './plan.ts';
+import { DEFAULT_SERIES, RECENTER } from './plan.ts';
 import { sponsoredSettlement } from './settlement.ts';
 import { keeperTick } from './tick.ts';
 
@@ -22,7 +22,12 @@ const log = logger('keeper');
 const ASSETS: Asset[] = ['SOL', 'BTC'];
 const TICK_MS = Number(process.env.KEEPER_TICK_MS ?? 5000);
 const demo = process.env.DEMO_MODE === '1';
-const series = DEFAULT_SERIES.map((s) => (s.series === 'demo-10m' ? { ...s, enabled: demo } : s));
+const recenter = process.env.PROTECT_RECENTER === '1';
+const series = DEFAULT_SERIES.map((s) => {
+  if (s.series === 'demo-10m') return { ...s, enabled: demo };
+  if (recenter && s.ladder.kind === 'pct') return { ...s, ladder: { ...s.ladder, recenter: s.series === 'protect-weekly' ? RECENTER.weekly : RECENTER.daily } };
+  return s;
+});
 
 const { conn, cluster } = await connectGuarded();
 const engine = await makeEngine('keeper', conn, cluster, log);
