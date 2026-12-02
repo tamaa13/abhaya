@@ -1,54 +1,59 @@
 /**
- * Reference scenario margin, DESIGN.md §4 + §12. The PROGRAM IS THE SOURCE OF TRUTH;
- * this mirror exists so the web ticket can show "without vs with protection" before
- * signing, and so the keeper can pre-filter liquidation candidates. Parameters must be
- * kept in step with the program's constants (see bots/README.md).
+ * Reference scenario margin: a float mirror of the program's fixed-point engine
+ * (program/programs/abhaya/src/math/margin.rs, `asset_risk`). The PROGRAM IS THE SOURCE
+ * OF TRUTH. This mirror lets the web ticket show "without vs with protection" before
+ * signing, and lets the keeper pre-filter liquidation candidates. Keep in step with the
+ * program; the cross-check vectors (shared/vectors) exist for that.
  *
- *   E(S)  = C + q·(S − entry) − funding + Σ credit_i(S)
- *   IM    = max(minImFrac·|q|·S,  max(0, −min_s ΔE(s)) + bufferFrac·|q|·S)
- *   MM    = mmFrac · IM            (at current S)
- *   liquidatable iff E(S) < MM(S)
- *
- * Scenarios: 7 evenly spaced moves in [−range, +range]; outcomes are re-valued with the
- * lognormal model in each scenario (never the book). Current outcome credit uses
- * min(best bid, model) × (1 − h) when a book top is given, else model × (1 − h).
- *
- * Defaults reproduce the LOCKED leverage caps (§12):
- *   no protection   IM = range + buffer  → SOL 7.5%+2.5% = 10% (10x), BTC 3.75%+1.25% = 5% (20x)
- *   with protection IM ≥ minImFrac        → SOL 5% (20x), BTC 2.5% (40x)
+ * Per underlying, components are the perp and each outcome leg (YES and NO netted to one
+ * signed quantity). Every component is monotone in S. Scenario points are a symmetric
+ * grid over ±range plus K(1−δ), K(1+δ) for each leg strike strictly inside the grid,
+ * sorted by price. For every interval between adjacent points, each component
+ * contributes its WORSE endpoint:
+ *   worst = min_i [ min(perp_i, perp_i+1) + (1 − h) Σ_legs min(leg_i, leg_i+1) ]
+ * a true lower bound of ΔE over the whole range (no strike between grid points can buy
+ * unearned credit).
+ *   leg ΔE per contract at S = (v(S) − err) − (v(S0) + err)   (model error widened against the account)
+ *   IM = buffer·N + max(worst_loss, floor·N)      N = |q|·S0; IM = 0 with no perp
+ *   MM = IM / 2
+ *   E  = C + q·(S0 − entry) − funding + Σ |q_leg| · min(v0 − err, book bid of held side) · (1 − h)
+ *   liquidatable iff E < MM
+ * SOL: range 7.5%, buffer = floor = 2.5% → unprotected 10% IM (10x), minimum 5% (20x).
+ * BTC: range 3.75%, buffer = floor = 1.25% → 20x / 40x.
  */
 import type { Asset } from './feeds.ts';
 import type { OutcomeSide } from './fairValue.ts';
 import { yesFairValue } from './fairValue.ts';
 import type { BookTop } from './credit.ts';
-import { outcomeCredit } from './credit.ts';
 
 export interface MarginParams {
   /** Scenario half-range as a fraction of spot (SOL 0.075, BTC 0.0375). */
   scenarioRange: number;
-  /** Number of scenarios (odd, includes 0). */
+  /** Grid points (odd, includes 0). Program: 7. */
   scenarioCount: number;
-  /** Buffer added to the worst scenario loss, fraction of notional. */
+  /** Strike-adjacent offset δ (fraction). Program: 5 bps. */
+  strikeEps: number;
+  /** Buffer, fraction of perp notional. */
   bufferFrac: number;
-  /** IM floor, fraction of notional = 1 / max protected leverage. */
-  minImFrac: number;
-  /** MM as a fraction of IM. */
-  mmFrac: number;
+  /** Floor on the worst loss, fraction of perp notional. Max leverage = 1 / (buffer + floor). */
+  floorFrac: number;
   /** Outcome haircut h. */
   haircut: number;
+  /** Model error per contract, widened against the account. Program: NCDF_ERR_E9 = 1e-5. */
+  modelErr: number;
   /**
-   * 'points': worst ΔE over the scenario points only (DESIGN.md §4 as written).
-   * 'interval': worst over each interval between adjacent points of the sum of each
-   *   component's worse endpoint. Every component (perp, each outcome side) is monotone
-   *   in S, so this is a true lower bound of ΔE on the whole range: an outcome struck just
-   *   inside a grid point cannot earn credit the grid would miss. Same 7 evaluations.
+   * 'interval' (program): the interval bound above, with strike-adjacent points.
+   * 'points': grid points only, no interval bound (DESIGN.md §4 as first written; gameable;
+   *   kept only to demonstrate the gap).
    */
   scenarioMode: 'points' | 'interval';
 }
 
+const COMMON = { scenarioCount: 7, strikeEps: 0.0005, haircut: 0.1, modelErr: 1e-5, scenarioMode: 'interval' } as const;
+
 export const DEFAULT_MARGIN_PARAMS: Readonly<Record<Asset, MarginParams>> = {
-  SOL: { scenarioRange: 0.075, scenarioCount: 7, bufferFrac: 0.025, minImFrac: 1 / 20, mmFrac: 0.5, haircut: 0.1, scenarioMode: 'interval' },
-  BTC: { scenarioRange: 0.0375, scenarioCount: 7, bufferFrac: 0.0125, minImFrac: 1 / 40, mmFrac: 0.5, haircut: 0.1, scenarioMode: 'interval' },
+  SOL: { ...COMMON, scenarioRange: 0.075, bufferFrac: 0.025, floorFrac: 0.025 },
+  BTC: { ...COMMON, scenarioRange: 0.0375, bufferFrac: 0.0125, floorFrac: 0.0125 },
 };
 
 export interface OutcomeHolding {
@@ -57,12 +62,11 @@ export interface OutcomeHolding {
   /** Seconds to expiry. */
   tauSeconds: number;
   sigma: number;
+  /** YES and NO are netted (YES + NO redeem for 1 USDC): the leg is yes − no. */
   yes: number;
   no: number;
-  /** Book top for the min(bid, model) credit rule; omit to use model only. */
+  /** Book top for the min(book, model) credit rule. Omit to use the model only (previews). */
   top?: BookTop;
-  /** Optional per-market credit cap, USD. */
-  capUsd?: number;
 }
 
 export interface Portfolio {
@@ -76,106 +80,142 @@ export interface Portfolio {
   outcomes: OutcomeHolding[];
 }
 
-function modelCredit(o: OutcomeHolding, spot: number, haircut: number): number {
-  const v = yesFairValue({ spot, strike: o.strike, sigma: o.sigma, tauSeconds: o.tauSeconds, side: o.side });
-  const raw = (o.yes * v + o.no * (1 - v)) * (1 - haircut);
-  return o.capUsd === undefined ? raw : Math.min(raw, o.capUsd);
+interface Leg {
+  absQty: number;
+  isYes: boolean;
+  o: OutcomeHolding;
+  v0: number;
 }
 
-function currentCredit(o: OutcomeHolding, spot: number, haircut: number): number {
-  if (!o.top) return modelCredit(o, spot, haircut);
-  const v = yesFairValue({ spot, strike: o.strike, sigma: o.sigma, tauSeconds: o.tauSeconds, side: o.side });
-  const c = { yes: o.yes, no: o.no, modelYes: v, top: o.top, haircut };
-  return outcomeCredit(o.capUsd === undefined ? c : { ...c, capUsd: o.capUsd });
+function legsOf(p: Portfolio, spot: number): Leg[] {
+  const out: Leg[] = [];
+  for (const o of p.outcomes) {
+    const q = o.yes - o.no;
+    if (q === 0) continue;
+    const isYes = q > 0;
+    out.push({ absQty: Math.abs(q), isYes, o, v0: heldValue(o, isYes, spot) });
+  }
+  return out;
 }
 
-/** Model-valued equity at spot S (used for scenarios and liquidation-price search). */
-export function modelEquity(p: Portfolio, spot: number, params: MarginParams): number {
-  let e = p.collateral + p.perpSize * (spot - p.perpEntry) - (p.fundingOwed ?? 0);
-  for (const o of p.outcomes) e += modelCredit(o, spot, params.haircut);
-  return e;
+function heldValue(o: OutcomeHolding, isYes: boolean, s: number): number {
+  const yes = yesFairValue({ spot: s, strike: o.strike, sigma: o.sigma, tauSeconds: o.tauSeconds, side: o.side });
+  return isYes ? yes : 1 - yes;
 }
 
-/** Equity at spot S with the min(bid, model) credit rule. */
+function bookCap(leg: Leg): number | null {
+  const t = leg.o.top;
+  if (!t) return null; // model only
+  if (leg.isYes) return t.bestYesBid ?? 0;
+  return t.bestYesAsk === null ? 0 : 1 - t.bestYesAsk;
+}
+
+/** Current outcome credit: Σ |q| · min(v0 − err, book cap) · (1 − h). */
+export function legsCredit(p: Portfolio, spot: number, params: MarginParams): number {
+  let c = 0;
+  for (const leg of legsOf(p, spot)) {
+    const vLo = Math.max(0, leg.v0 - params.modelErr);
+    const cap = bookCap(leg);
+    c += leg.absQty * (cap === null ? vLo : Math.min(vLo, cap));
+  }
+  return c * (1 - params.haircut);
+}
+
+/** Equity at spot S: C + perp PnL − funding + current outcome credit. */
 export function equity(p: Portfolio, spot: number, params: MarginParams): number {
-  let e = p.collateral + p.perpSize * (spot - p.perpEntry) - (p.fundingOwed ?? 0);
-  for (const o of p.outcomes) e += currentCredit(o, spot, params.haircut);
-  return e;
+  return p.collateral + p.perpSize * (spot - p.perpEntry) - (p.fundingOwed ?? 0) + legsCredit(p, spot, params);
 }
 
+/** Grid moves (fractions of S0). */
 export function scenarioMoves(params: MarginParams): number[] {
   const n = params.scenarioCount;
-  if (n < 1 || n % 2 === 0) throw new RangeError('scenarioCount must be odd and ≥ 1');
-  if (n === 1) return [0];
+  if (n < 3 || n % 2 === 0) throw new RangeError('scenarioCount must be odd and ≥ 3');
   const half = (n - 1) / 2;
   return Array.from({ length: n }, (_, i) => ((i - half) / half) * params.scenarioRange);
+}
+
+/** Sorted scenario prices: grid, plus strike-adjacent points in 'interval' mode. */
+export function scenarioPrices(p: Portfolio, spot: number, params: MarginParams): number[] {
+  const grid = scenarioMoves(params).map((m) => spot * (1 + m));
+  if (params.scenarioMode === 'points') return grid;
+  const lo = grid[0]!;
+  const hi = grid[grid.length - 1]!;
+  const extra: number[] = [];
+  for (const leg of legsOf(p, spot)) {
+    for (const k of [leg.o.strike * (1 - params.strikeEps), leg.o.strike * (1 + params.strikeEps)]) if (k > lo && k < hi) extra.push(k);
+  }
+  return [...grid, ...extra].sort((a, b) => a - b);
 }
 
 export interface MarginResult {
   equity: number;
   initialMargin: number;
   maintenanceMargin: number;
-  /** Worst scenario ΔE (≤ 0) and the move that produced it. */
+  /** Worst ΔE (≤ 0) and the move (fraction of S0) at the outer end of its interval. */
   worstLoss: number;
   worstMove: number;
   notional: number;
+  legsCredit: number;
   /** notional / IM, or Infinity with no perp. */
   effectiveLeverage: number;
   liquidatable: boolean;
   freeCollateral: number;
-}
-
-/** ΔE of each component (perp first, then each outcome) at each scenario move. */
-function componentDeltas(p: Portfolio, spot: number, params: MarginParams, moves: number[]): number[][] {
-  const perp = moves.map((m) => p.perpSize * spot * m);
-  const outs = p.outcomes.map((o) => {
-    const now = modelCredit(o, spot, params.haircut);
-    return moves.map((m) => modelCredit(o, spot * (1 + m), params.haircut) - now);
-  });
-  return [perp, ...outs];
+  scenarios: number;
 }
 
 export function margin(p: Portfolio, spot: number, params: MarginParams): MarginResult {
-  const notional = Math.abs(p.perpSize) * spot;
-  const moves = scenarioMoves(params);
-  const comps = componentDeltas(p, spot, params, moves);
-  let worstLoss = 0;
-  let worstMove = 0;
-  if (params.scenarioMode === 'points' || moves.length === 1) {
-    moves.forEach((m, i) => {
-      const d = comps.reduce((s, c) => s + c[i]!, 0);
-      if (d < worstLoss) {
-        worstLoss = d;
-        worstMove = m;
+  const credit = legsCredit(p, spot, params);
+  const e = p.collateral + p.perpSize * (spot - p.perpEntry) - (p.fundingOwed ?? 0) + credit;
+  if (p.perpSize === 0) {
+    // Outcome legs are fully paid: no IM without a perp (program behaviour).
+    return { equity: e, initialMargin: 0, maintenanceMargin: 0, worstLoss: 0, worstMove: 0, notional: 0, legsCredit: credit, effectiveLeverage: Number.POSITIVE_INFINITY, liquidatable: false, freeCollateral: e, scenarios: 0 };
+  }
+  const legs = legsOf(p, spot);
+  const keep = 1 - params.haircut;
+  const prices = scenarioPrices(p, spot, params);
+  const perp = prices.map((s) => p.perpSize * (s - spot));
+  const legD = legs.map((leg) => {
+    const v0Hi = Math.min(1, leg.v0 + params.modelErr);
+    return prices.map((s) => leg.absQty * (Math.max(0, heldValue(leg.o, leg.isYes, s) - params.modelErr) - v0Hi));
+  });
+  let worst = 0;
+  let worstAt = spot;
+  if (params.scenarioMode === 'points') {
+    prices.forEach((s, i) => {
+      const d = perp[i]! + keep * legD.reduce((acc, c) => acc + c[i]!, 0);
+      if (d < worst) {
+        worst = d;
+        worstAt = s;
       }
     });
   } else {
-    for (let i = 0; i + 1 < moves.length; i++) {
-      const d = comps.reduce((s, c) => s + Math.min(c[i]!, c[i + 1]!), 0);
-      if (d < worstLoss) {
-        worstLoss = d;
-        // report the outer end of the interval
-        worstMove = Math.abs(moves[i]!) > Math.abs(moves[i + 1]!) ? moves[i]! : moves[i + 1]!;
+    for (let i = 0; i + 1 < prices.length; i++) {
+      const d = Math.min(perp[i]!, perp[i + 1]!) + keep * legD.reduce((acc, c) => acc + Math.min(c[i]!, c[i + 1]!), 0);
+      if (d < worst) {
+        worst = d;
+        worstAt = Math.abs(prices[i]! - spot) > Math.abs(prices[i + 1]! - spot) ? prices[i]! : prices[i + 1]!;
       }
     }
   }
-  const im = notional === 0 && worstLoss === 0 ? 0 : Math.max(params.minImFrac * notional, -worstLoss + params.bufferFrac * notional);
-  const mm = params.mmFrac * im;
-  const e = equity(p, spot, params);
+  const notional = Math.abs(p.perpSize) * spot;
+  const im = params.bufferFrac * notional + Math.max(-worst, params.floorFrac * notional);
+  const mm = im / 2;
   return {
     equity: e,
     initialMargin: im,
     maintenanceMargin: mm,
-    worstLoss,
-    worstMove,
+    worstLoss: worst,
+    worstMove: worstAt / spot - 1,
     notional,
-    effectiveLeverage: im > 0 ? notional / im : Number.POSITIVE_INFINITY,
+    legsCredit: credit,
+    effectiveLeverage: notional / im,
     liquidatable: e < mm,
     freeCollateral: e - im,
+    scenarios: prices.length,
   };
 }
 
-/** Liquidation condition evaluated with model credit (the book at a future price is unknown). */
+/** Model-only health (the book at a future price is unknown): equity − MM. */
 function healthAt(p: Portfolio, s: number, params: MarginParams): number {
   const r = margin({ ...p, outcomes: p.outcomes.map((o) => ({ ...o, top: undefined })) }, s, params);
   return r.equity - r.maintenanceMargin;

@@ -4051,20 +4051,21 @@
     "outcomes": []
    },
    "params": {
-    "scenarioRange": 0.075,
     "scenarioCount": 7,
-    "bufferFrac": 0.025,
-    "minImFrac": 0.05,
-    "mmFrac": 0.5,
+    "strikeEps": 0.0005,
     "haircut": 0.1,
-    "scenarioMode": "interval"
+    "modelErr": 0.00001,
+    "scenarioMode": "interval",
+    "scenarioRange": 0.075,
+    "bufferFrac": 0.025,
+    "floorFrac": 0.025
    },
    "expect": {
     "equity": 80,
-    "initialMargin": 72.31,
-    "maintenanceMargin": 36.155,
-    "worstLoss": -54.2325,
-    "worstMove": -0.075,
+    "initialMargin": 72.30999999999996,
+    "maintenanceMargin": 36.15499999999998,
+    "worstLoss": -54.23249999999996,
+    "worstMove": -0.07499999999999996,
     "liquidatable": false
    }
   },
@@ -4079,20 +4080,21 @@
     "outcomes": []
    },
    "params": {
-    "scenarioRange": 0.075,
     "scenarioCount": 7,
-    "bufferFrac": 0.025,
-    "minImFrac": 0.05,
-    "mmFrac": 0.5,
+    "strikeEps": 0.0005,
     "haircut": 0.1,
-    "scenarioMode": "interval"
+    "modelErr": 0.00001,
+    "scenarioMode": "interval",
+    "scenarioRange": 0.075,
+    "bufferFrac": 0.025,
+    "floorFrac": 0.025
    },
    "expect": {
     "equity": 80,
-    "initialMargin": 72.31,
-    "maintenanceMargin": 36.155,
-    "worstLoss": -54.2325,
-    "worstMove": 0.075,
+    "initialMargin": 72.30999999999996,
+    "maintenanceMargin": 36.15499999999998,
+    "worstLoss": -54.23249999999996,
+    "worstMove": 0.07499999999999996,
     "liquidatable": false
    }
   },
@@ -4107,20 +4109,21 @@
     "outcomes": []
    },
    "params": {
-    "scenarioRange": 0.0375,
     "scenarioCount": 7,
-    "bufferFrac": 0.0125,
-    "minImFrac": 0.025,
-    "mmFrac": 0.5,
+    "strikeEps": 0.0005,
     "haircut": 0.1,
-    "scenarioMode": "interval"
+    "modelErr": 0.00001,
+    "scenarioMode": "interval",
+    "scenarioRange": 0.0375,
+    "bufferFrac": 0.0125,
+    "floorFrac": 0.0125
    },
    "expect": {
     "equity": 3000,
     "initialMargin": 2987.5,
     "maintenanceMargin": 1493.75,
     "worstLoss": -2240.625,
-    "worstMove": -0.0375,
+    "worstMove": -0.03749999999999998,
     "liquidatable": false
    }
   },
@@ -4144,20 +4147,21 @@
     ]
    },
    "params": {
-    "scenarioRange": 0.075,
     "scenarioCount": 7,
-    "bufferFrac": 0.025,
-    "minImFrac": 0.05,
-    "mmFrac": 0.5,
+    "strikeEps": 0.0005,
     "haircut": 0.1,
-    "scenarioMode": "interval"
+    "modelErr": 0.00001,
+    "scenarioMode": "interval",
+    "scenarioRange": 0.075,
+    "bufferFrac": 0.025,
+    "floorFrac": 0.025
    },
    "expect": {
-    "equity": 68.96933388424912,
-    "initialMargin": 38.412011894671735,
-    "maintenanceMargin": 19.206005947335868,
-    "worstLoss": -20.334511894671735,
-    "worstMove": -0.049999999999999996,
+    "equity": 68.96825388424912,
+    "initialMargin": 37.775862201638226,
+    "maintenanceMargin": 18.887931100819113,
+    "worstLoss": -19.698362201638226,
+    "worstMove": -0.07499999999999996,
     "liquidatable": false
    }
   },
@@ -4181,20 +4185,21 @@
     ]
    },
    "params": {
-    "scenarioRange": 0.075,
     "scenarioCount": 7,
-    "bufferFrac": 0.025,
-    "minImFrac": 0.05,
-    "mmFrac": 0.5,
+    "strikeEps": 0.0005,
     "haircut": 0.1,
-    "scenarioMode": "interval"
+    "modelErr": 0.00001,
+    "scenarioMode": "interval",
+    "scenarioRange": 0.075,
+    "bufferFrac": 0.025,
+    "floorFrac": 0.025
    },
    "expect": {
-    "equity": 70.70468046150037,
-    "initialMargin": 60.23533249863514,
-    "maintenanceMargin": 30.11766624931757,
-    "worstLoss": -42.15783249863514,
-    "worstMove": -0.075,
+    "equity": 70.70414046150037,
+    "initialMargin": 58.76891249863526,
+    "maintenanceMargin": 29.38445624931763,
+    "worstLoss": -40.69141249863526,
+    "worstMove": -0.0729705434932929,
     "liquidatable": false
    }
   },
@@ -4218,20 +4223,21 @@
     ]
    },
    "params": {
-    "scenarioRange": 0.075,
     "scenarioCount": 7,
-    "bufferFrac": 0.025,
-    "minImFrac": 0.05,
-    "mmFrac": 0.5,
+    "strikeEps": 0.0005,
     "haircut": 0.1,
-    "scenarioMode": "points"
+    "modelErr": 0.00001,
+    "scenarioMode": "points",
+    "scenarioRange": 0.075,
+    "bufferFrac": 0.025,
+    "floorFrac": 0.025
    },
    "expect": {
-    "equity": 70.70468046150037,
-    "initialMargin": 44.57808218973797,
-    "maintenanceMargin": 22.289041094868985,
-    "worstLoss": -26.500582189737973,
-    "worstMove": -0.075,
+    "equity": 70.70414046150037,
+    "initialMargin": 44.57916218973793,
+    "maintenanceMargin": 22.289581094868964,
+    "worstLoss": -26.501662189737928,
+    "worstMove": -0.07499999999999996,
     "liquidatable": false
    }
   },
@@ -4256,20 +4262,21 @@
     ]
    },
    "params": {
-    "scenarioRange": 0.0375,
     "scenarioCount": 7,
-    "bufferFrac": 0.0125,
-    "minImFrac": 0.025,
-    "mmFrac": 0.5,
+    "strikeEps": 0.0005,
     "haircut": 0.1,
-    "scenarioMode": "interval"
+    "modelErr": 0.00001,
+    "scenarioMode": "interval",
+    "scenarioRange": 0.0375,
+    "bufferFrac": 0.0125,
+    "floorFrac": 0.0125
    },
    "expect": {
-    "equity": 1272.2351928265932,
-    "initialMargin": 2600.6786811337665,
-    "maintenanceMargin": 1300.3393405668833,
-    "worstLoss": -1838.1786811337665,
-    "worstMove": 0.0375,
+    "equity": 1002.2198928265932,
+    "initialMargin": 2600.7092811337734,
+    "maintenanceMargin": 1300.3546405668867,
+    "worstLoss": -1838.2092811337736,
+    "worstMove": 0.03750000000000009,
     "liquidatable": true
    }
   },
@@ -4297,20 +4304,21 @@
     ]
    },
    "params": {
-    "scenarioRange": 0.075,
     "scenarioCount": 7,
-    "bufferFrac": 0.025,
-    "minImFrac": 0.05,
-    "mmFrac": 0.5,
+    "strikeEps": 0.0005,
     "haircut": 0.1,
-    "scenarioMode": "interval"
+    "modelErr": 0.00001,
+    "scenarioMode": "interval",
+    "scenarioRange": 0.075,
+    "bufferFrac": 0.025,
+    "floorFrac": 0.025
    },
    "expect": {
     "equity": 34.5,
-    "initialMargin": 18,
-    "maintenanceMargin": 9,
-    "worstLoss": -9,
-    "worstMove": -0.024999999999999998,
+    "initialMargin": 18.001799999999985,
+    "maintenanceMargin": 9.000899999999993,
+    "worstLoss": -9.001799999999985,
+    "worstMove": -0.02499999999999991,
     "liquidatable": false
    }
   }

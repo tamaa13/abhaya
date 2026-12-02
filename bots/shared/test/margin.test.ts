@@ -42,7 +42,7 @@ test('protection lowers IM (floored at the protected cap) and pushes liquidation
   const prot: Portfolio = { ...base, outcomes: [hedge] };
   const withP = margin(prot, spot, SOL);
   assert.ok(withP.initialMargin < plain.initialMargin, `${withP.initialMargin} !< ${plain.initialMargin}`);
-  assert.ok(withP.initialMargin >= SOL.minImFrac * withP.notional - 1e-9, 'IM never below the 20x floor');
+  assert.ok(withP.initialMargin >= (SOL.bufferFrac + SOL.floorFrac) * withP.notional - 1e-9, 'IM never below the 20x floor');
   assert.ok(withP.effectiveLeverage <= 20 + 1e-9);
   // Same cash outlay: unprotected account posts IM; protected posts IM_p and pays `cost` for the hedge.
   const lpPlain = liquidationPrice({ ...base, collateral: plain.initialMargin }, spot, SOL)!;
@@ -50,12 +50,24 @@ test('protection lowers IM (floored at the protected cap) and pushes liquidation
   assert.ok(lpProt < lpPlain, `protected liq ${lpProt} should be below plain ${lpPlain}`);
 });
 
-test('no perp → no liquidation price; outcome-only account has zero IM', () => {
+test('no perp → no liquidation price; outcome-only account has zero IM (legs are fully paid, as in the program)', () => {
   const p: Portfolio = { collateral: 5, perpSize: 0, perpEntry: 0, outcomes: [{ side: 'above', strike: 70, tauSeconds: 3600, sigma: 0.6, yes: 10, no: 0 }] };
   assert.equal(liquidationPrice(p, 72, SOL), null);
   const r = margin(p, 72, SOL);
   assert.equal(r.notional, 0);
-  assert.ok(r.worstLoss < 0, 'outcome value still moves across scenarios');
+  assert.equal(r.initialMargin, 0);
+  assert.ok(r.legsCredit > 0 && r.equity > 5, 'the leg still counts as credit');
+});
+
+test('YES and NO in one market are netted; NO credit uses 1 − best YES ask', () => {
+  const o = { side: 'below' as const, strike: 69, tauSeconds: 86400, sigma: 0.65 };
+  const top = { bestYesBid: 0.05, bestYesAsk: 0.12 };
+  const both = margin({ collateral: 0, perpSize: 1, perpEntry: 72, outcomes: [{ ...o, yes: 100, no: 30, top }] }, 72, SOL);
+  const net = margin({ collateral: 0, perpSize: 1, perpEntry: 72, outcomes: [{ ...o, yes: 70, no: 0, top }] }, 72, SOL);
+  assert.ok(close(both.initialMargin, net.initialMargin) && close(both.equity, net.equity));
+  const no = margin({ collateral: 0, perpSize: 1, perpEntry: 72, outcomes: [{ ...o, yes: 0, no: 10, top }] }, 72, SOL);
+  const v = yesFairValue({ spot: 72, ...o });
+  assert.ok(close(no.legsCredit, 10 * Math.min(1 - v - 1e-5, 1 - 0.12) * 0.9));
 });
 
 test('book bid below model reduces current equity but not scenario IM', () => {

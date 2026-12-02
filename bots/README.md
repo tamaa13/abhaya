@@ -14,7 +14,7 @@ Off-chain services for Abhaya, written in TypeScript and run on Node 24 with pnp
 
 - **Runs today, against real devnet prices, with `--dry-run`:** every service. Dry-run uses `SimEngine`, an in-memory stand-in for the program (see [Mocks](#mocks-and-fallbacks)). It records what the bots *would* send. It does no matching and no margin.
 - **Pending:** the Anchor adapter (`ENGINE=anchor`, the default). It lands when ab-program publishes the IDL. Until then `ENGINE=anchor` exits with an explicit error (`src/chain/index.ts`). The bots code against `src/chain/engine.ts`, so the adapter is a thin translation layer.
-- **Tests:** `pnpm test` runs 45 tests, covering the shared math, keeper planning, settlement, MM quoting, the replay player and the cluster guard.
+- **Tests:** `pnpm test` runs 47 tests, covering the shared math, keeper planning, settlement, MM quoting, the replay player and the cluster guard.
 
 ## Quick start
 
@@ -144,15 +144,20 @@ There are no Node or browser APIs, so it imports anywhere: `import { yesFairValu
 
 **Margin credit** (`shared/src/credit.ts:39`): `min(best bid, model) × (1 − h)`, with an optional cap.
 
-**Reference scenario margin** (`shared/src/margin.ts:138`). The program is the source of truth; this mirror is for the web ticket's "without vs with protection" preview and for the keeper's pre-filter.
-- The defaults reproduce the locked caps:
-  - Unprotected: IM = range + buffer. SOL 7.5% + 2.5% = 10x; BTC 3.75% + 1.25% = 20x.
-  - Protected: IM is floored at SOL 5% (20x) and BTC 2.5% (40x).
-- MM = 50% of IM. The haircut is 10%, a placeholder until ab-program's constants land.
-- **Interval-bound scenarios.** IM evaluated only at the 7 scenario points can be gamed.
+**Reference scenario margin** (`shared/src/margin.ts:166`). This is a float mirror of the program's fixed-point `asset_risk` (`program/programs/abhaya/src/math/margin.rs`). The program is the source of truth; this mirror is for the web ticket's "without vs with protection" preview and for the keeper's pre-filter.
+- **Same rules as the program:**
+  - a 7-point grid over ±range, plus scenario points at K(1±5 bps) for each strike inside the grid;
+  - the interval bound;
+  - YES and NO netted per market;
+  - model error 1e-5 per contract, widened against the account;
+  - haircut 10%;
+  - IM = buffer + max(worst loss, floor), MM = IM / 2;
+  - IM = 0 with no perp.
+- **The constants reproduce the locked caps.** SOL: range 7.5%, buffer = floor = 2.5%, so 10x unprotected and 20x maximum. BTC: 3.75% and 1.25%, so 20x and 40x.
+- **Interval-bound scenarios.** IM evaluated only at the 7 grid points can be gamed.
   - Example: 60× "SOL below 67, 1 day" for $0.78 lifted a 10-SOL long from 10x to 16.2x, because 67 sits just inside the −7.5% point.
-  - Every component is monotone in S, so summing each component's worse endpoint per interval gives a true lower bound. The same trade then gives 12.0x, while a real hedge still reaches ~19–20x.
-  - Proof over 200 random portfolios against a 1501-point brute force: `shared/test/margin.test.ts:70` and `:96`.
+  - Every component is monotone in S, so summing each component's worse endpoint per interval gives a true lower bound. The same trade then gives 12.3x, while a real hedge (120× below 69, 3 days, $26.63) reaches 19.1x.
+  - Proof over 200 random portfolios against a 1501-point brute force: `shared/test/margin.test.ts:82` and `:108`.
 
 ## Data sources
 
@@ -207,7 +212,11 @@ Measured cadence over 90 s on 2 Dec 2026 (`scripts/sample-sponsored.ts`): **SOL 
 | Before the event (to 10 Oct 2025) | 62.2% / 62.3% | 28.2% / 28.0% |
 | Trailing (to 2 Dec 2026) | 73.7% / 73.5% | 58.2% / 57.9% |
 
-**Why not Pyth for the replay?** Historical Pyth data now needs a key (above). Replay markets read a **ReplayOracle** written by the replay authority, on a **replay clock**, not by Pyth. Replay markets are labelled as a replay everywhere. Whether October 2025 Pyth updates could still be verified on-chain today is left to ab-program to confirm; this README makes no claim about it.
+**Why not Pyth for the replay?**
+- Historical Pyth data now needs a key (above).
+- October 2025 Pyth updates can no longer pass on-chain verification. Per ab-program's spike (`program/README.md`, "Settlement at an exact timestamp"), the Pyth receiver's Wormhole guardian sets were re-created on 26 Aug 2026.
+- So replay markets read a **ReplayOracle** written by the replay authority, on a **replay clock**, not Pyth.
+- Replay markets are labelled as a replay everywhere.
 
 ## Mocks and fallbacks
 
@@ -220,7 +229,7 @@ Every one is listed here, per the repo rules.
 | Coinbase/Binance public candles instead of Pyth history | `src/lib/candles.ts`, `src/vol/estimate.ts` | replay fixture, σ |
 | Replay prices from Coinbase via the ReplayOracle, not Pyth | `src/replay/*` | "Replay 10 Oct 2025" mode only |
 | `ohlc` replay path assumes intra-minute order: O→H→L→C for down bars, O→L→H→C for up bars (`REPLAY_PATH=close` uses closes only) | `src/replay/player.ts:29` | showing wicks inside a minute |
-| Margin parameters (haircut 10%, buffers) are placeholders | `shared/src/margin.ts` | until ab-program's constants land |
+| Float mirror of the program's fixed-point margin (constants as of ab-program commit `4b977f3`) | `shared/src/margin.ts`, `shared/vectors/abhaya-math.json` | web previews and keeper pre-filter only; the program decides |
 
 ## Proof index
 
@@ -230,7 +239,8 @@ Every one is listed here, per the repo rules.
 | Fair value matches the closed form | `shared/test/shared.test.ts:56` |
 | Locked caps: SOL 10x/20x, BTC 20x/40x | `shared/test/margin.test.ts:16`, `:35` |
 | Protection lowers IM and moves liquidation away | `shared/test/margin.test.ts:35` |
-| Interval-bound IM is sound and closes the grid gap | `shared/test/margin.test.ts:70`, `:96` |
+| Interval-bound IM is sound and closes the grid gap | `shared/test/margin.test.ts:82`, `:108` |
+| Cross-check vectors stay in sync with the code | `shared/test/vectors.test.ts:6` (`pnpm vectors`) |
 | No colliding markets; ladders listed once | `test/keeper.test.ts:16` |
 | Settlement: first update ≥ T, `late` past T+120 s, no admin price | `test/keeper.test.ts:110`, `:121` |
 | Keeper end to end on SimEngine (list → settle → fund → close) | `test/keeper.test.ts:121` |

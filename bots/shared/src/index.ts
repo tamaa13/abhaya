@@ -20,5 +20,5 @@ export { EXPIRY_SERIES, nextExpiries, isExpiryOf, seriesPeriodSeconds } from './
 export type { ExpirySeries } from './schedule.ts';
 export { PYTH_FEED_IDS } from './feeds.ts';
 export type { Asset } from './feeds.ts';
-export { DEFAULT_MARGIN_PARAMS, margin, equity, modelEquity, scenarioMoves, liquidationPrice } from './margin.ts';
+export { DEFAULT_MARGIN_PARAMS, margin, equity, legsCredit, scenarioMoves, scenarioPrices, liquidationPrice } from './margin.ts';
 export type { MarginParams, MarginResult, OutcomeHolding, Portfolio } from './margin.ts';
