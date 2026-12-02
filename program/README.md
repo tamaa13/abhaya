@@ -1,7 +1,7 @@
 # Abhaya program
 
 Solana program (Anchor) for Abhaya: perps and outcome contracts in one margin account.
-Status: **live on devnet** (commit `d9fa6e2`, INTERFACE v0.3). Security notes: [SECURITY.md](SECURITY.md). Interface: [`INTERFACE.md`](INTERFACE.md) (v0.1).
+Status: **live on devnet** (commit `78b546b`, INTERFACE v0.5). Security notes: [SECURITY.md](SECURITY.md). Interface: [`INTERFACE.md`](INTERFACE.md) (v0.5).
 
 - Devnet program ID: `VfmiYzf4agsZeQeSLtCNpjyubV7Qbe6fxaiiMkdLxRK`
   ([deploy tx](https://explorer.solana.com/tx/3aq7L8ekX5zNgibw3mzkXATX9AaUc9M4mgPj6rB6cu9aANauMAHrwUd9AzQZLrxxkHZraZt6UtcNUJU4ebYA3pd9?cluster=devnet))
@@ -256,6 +256,31 @@ Commit `d9fa6e2` fixes the independent review's C1 (critical), H1, H2 and M2 (se
 |---|---|---|
 | `c1_refused_bid_u32max_ticks` | refused: badPrice (priceTicks 4294967295) | [5yvab5…](https://explorer.solana.com/tx/5yvab56bM1RfgGqYoaiAMe1WYg6eXY2hnhVwXB6wM4saGwwGybCxgJtw7QqsqEX3gyAUvRB4yUHjXg26o9mT2stp?cluster=devnet) |
 | `c1_refused_bid_10pct_above_oracle` | refused: badPrice (priceTicks 79326) | [2XiKgJ…](https://explorer.solana.com/tx/2XiKgJKfxHvxGShHHtHb4MLCmtdQvMUk8XbsZjDozVCuFCut583Q3sGZ5PPwHt6MuMkYewvjA5jzskbMAfhMydkz?cluster=devnet) |
+
+### Upgrade to v0.5 (order time in force, wider roll window), 3 Dec 2026 00:29 WIB
+
+Commit `78b546b`; `.so` is 568,776 bytes, sha256 `3b9f5dcc75c344740de8bf4be76689d39256978c2db9373fee309622e83aa497` (changes listed in [INTERFACE.md](INTERFACE.md) v0.5).
+- Upgrade: [4RT4r6…](https://explorer.solana.com/tx/4RT4r6Dh6UXC4sRwgnvGAGqXjKKauxyNzdSdzziEpJBVejPgZS7uNPosNGGuuAayYue2kQcFXiSXLJie7YUb7A1U?cluster=devnet). No buffers left; on-chain IDL updated and byte-identical. Additive: no existing instruction's arguments changed, and v0.4 TS clients still decode the new events.
+- `npm run verify` right after: code hash = `78b546b`; vault 408,547.97 USDC ≥ owed (surplus 0); no negative collateral; perps net 0; insurance 50,000 USDC.
+- **Expired-order proof on devnet** (`scripts/devnet/expiry_proof.ts`). A fresh maker rests a 0.01 SOL ask inside the SOL-PERP spread, expiring 8 s ahead on the cluster clock. Once the clock passes expiry, the order is still in the book. A fresh taker then sends an IOC bid at exactly that price and passes the maker. Result: 0 fills, `OrderCancelled` with reason 3 (expired), the maker's open lots back to 0, and the taker flat.
+
+| Step | Transaction |
+|---|---|
+| `v05_expiring_ask_placed` (expires_at 1796232704) | [2tPMQx…](https://explorer.solana.com/tx/2tPMQx43vnRB1CZN4SD5MphT23MtteS9biFuuUT7ZYjTSnVbhXaUUMwyqfGEHuE6JZEce6Ar4aapKCraMgegf7E2?cluster=devnet) |
+| `v05_expired_ask_cancelled_not_filled` | [4axoer…](https://explorer.solana.com/tx/4axoerERw8jg6y278KAP8KwKrWFCie3CZWxxQdAXYDpSN9HiLEqvTugpY5rYRFqf4rkUvbqkVev1XytdaN6QR2DP?cluster=devnet) |
+
+### Upgrade to v0.4 (second review fixes), 3 Dec 2026 00:04 WIB
+
+Commit `4b53023`; `.so` is 560,328 bytes, sha256 `33babe27ad0010751f678c50cc69c356b155d56bd6eab5503ebf2a4ca909e4f6` (fixes listed in [SECURITY.md](SECURITY.md) §8b).
+- Upgrade: [3CVCrG…](https://explorer.solana.com/tx/3CVCrG6xsUfmFRS8RyFsUE5xpEaCp58f6sWWgZkJZEUoh4KbfSpw47q34KNqYUchjSjs2448fvLY82oWpa4MXGUw?cluster=devnet). No buffers left; on-chain IDL updated and byte-identical.
+- Sequenced with ab-bots: their liquidator was adapted and tested on localnet against the same binary before the upgrade, and restarted right after.
+- `npm run verify` right after: code hash = `4b53023`; vault 403,247.97 USDC ≥ owed (surplus 0); no negative collateral; perps net 0; insurance 50,000 USDC.
+- **R2 proof on devnet.** A fresh account with 10.76 USDC of free cash plus 92 in-the-money YES contracts (leg credit) tries to rest a 0.02 BTC bid. It is refused because resting perp orders must be backed by cash, not leg credit. A cash-backed 0.001 BTC bid is accepted (then cancelled).
+
+| Step | Outcome | Transaction |
+|---|---|---|
+| `r2_refused_unbacked_resting_bid_0.02btc` | refused: insufficientCollateral | [5mBboq…](https://explorer.solana.com/tx/5mBboqdihijXUxUcWtbDGq1ZBrhZMDs6REWn1ijH8EV81d7WAGswuxqN7E74BTqwyDMiNRUYwQVyeDpnsWzBXZFp?cluster=devnet) |
+| `r2_accepted_cash_backed_bid_0.001btc` | accepted | [W1hgQV…](https://explorer.solana.com/tx/W1hgQVU6okmkZ2oCtUfssgnZWCrVCaoa7p4MFLv8x4TLRRnzjRVmXBrLsaLedgkxbU5RZrVf6PNUunqArpAComi?cluster=devnet) |
 
 ### Insurance fund (2 Dec 2026 ~23:25 WIB)
 

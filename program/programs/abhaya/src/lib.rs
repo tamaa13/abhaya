@@ -109,6 +109,16 @@ pub mod abhaya {
         instructions::trade::handle_place_orders(ctx, orders)
     }
 
+    /// v0.5: like place_orders, with a time in force for the whole batch (see trade.rs).
+    pub fn place_orders_with_expiry<'info>(ctx: Context<'info, PlaceOrder<'info>>, orders: Vec<OrderArgs>, expires_at: i64) -> Result<()> {
+        instructions::trade::handle_place_orders_with_expiry(ctx, orders, expires_at)
+    }
+
+    /// v0.5, permissionless: cancel expired orders whose owners are passed in remaining_accounts.
+    pub fn prune_expired<'info>(ctx: Context<'info, PruneExpired<'info>>) -> Result<()> {
+        instructions::trade::handle_prune_expired(ctx)
+    }
+
     pub fn cancel_order(ctx: Context<CancelOrder>, order_id: u64, client_order_id: u64) -> Result<()> {
         instructions::trade::handle_cancel_order(ctx, order_id, client_order_id)
     }
@@ -134,6 +144,17 @@ pub mod abhaya {
 
     pub fn liquidate<'info>(ctx: Context<'info, Liquidate<'info>>, max_lots: u64) -> Result<()> {
         instructions::perp::handle_liquidate(ctx, max_lots)
+    }
+
+    /// Permissionless bad-debt waterfall for a flat, cash-short account.
+    pub fn resolve_bankruptcy(ctx: Context<ResolveBankruptcy>) -> Result<()> {
+        instructions::perp::handle_resolve_bankruptcy(ctx)
+    }
+
+    /// Permissionless: cancel the resting orders (on one market) of an account that fails the
+    /// initial check with its orders counted.
+    pub fn cancel_unbacked<'info>(ctx: Context<'info, CancelUnbacked<'info>>) -> Result<()> {
+        instructions::perp::handle_cancel_unbacked(ctx)
     }
 
     // ---------- outcomes ----------

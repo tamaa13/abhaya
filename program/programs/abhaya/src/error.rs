@@ -66,4 +66,12 @@ pub enum AbhayaError {
     SigmaStale,
     #[msg("Outside the auto-roll window before expiry")]
     RollWindow,
+    #[msg("Account still holds a perp position or resting perp orders")]
+    StillHasPositions,
+    #[msg("Account is not bankrupt (collateral covers its reservations)")]
+    NotBankrupt,
+    #[msg("Account passes the initial margin check; its orders cannot be cancelled by others")]
+    AccountHealthy,
+    #[msg("Order expiry is not in the future")]
+    OrderExpired,
 }

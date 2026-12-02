@@ -28,7 +28,8 @@ pub struct MarketSnap {
 }
 
 impl MarketSnap {
-    pub fn of(key: Pubkey, m: &Market) -> Self {
+    /// `now`: clock time; expired orders don't count as best bid/ask.
+    pub fn of(key: Pubkey, m: &Market, now: i64) -> Self {
         MarketSnap {
             key,
             asset: m.asset,
@@ -39,8 +40,8 @@ impl MarketSnap {
             ln_strike_q32: m.ln_strike_q32,
             expiry_ts: m.expiry_ts,
             sigma_override_bps: m.sigma_override_bps,
-            best_bid_ticks: if m.bid_count > 0 { m.bids[0].price_ticks } else { 0 },
-            best_ask_ticks: if m.ask_count > 0 { m.asks[0].price_ticks } else { 0 },
+            best_bid_ticks: crate::engine::book::best_live_ticks(m, crate::args::ORDER_BID, now),
+            best_ask_ticks: crate::engine::book::best_live_ticks(m, crate::args::ORDER_ASK, now),
             tick_e6: m.tick_e6,
             cum_funding: m.cum_funding,
             cum_loss_long: m.cum_loss_long,
@@ -92,7 +93,7 @@ impl MarginCtx {
                     drop(data);
                     let loader = AccountLoader::<Market>::try_from(info)?;
                     let m = loader.load()?;
-                    self.put_market(MarketSnap::of(key, &m))?;
+                    self.put_market(MarketSnap::of(key, &m, clock_now))?;
                     continue;
                 }
             }

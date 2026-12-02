@@ -61,7 +61,14 @@ pub struct UserAccount {
     /// Market.cum_loss_long / cum_loss_short at the last settlement, by asset.
     pub loss_snap_long: [i64; 2],
     pub loss_snap_short: [i64; 2],
-    pub _reserved: [u8; 32],
+    /// Covered by insurance / socialization in resolve_bankruptcy; repaid first from later claims.
+    pub debt_e6: u64,
+    /// Realized losses (incl. fees) from liquidations, by asset, since the last resolution: the
+    /// weights for routing a socialized loss to the asset that produced it.
+    pub liq_loss_e6: [u64; 2],
+    /// Side of the liquidated position by asset (1 long, 2 short; 0 none).
+    pub liq_side: [u8; 2],
+    pub _pad2: [u8; 6],
 }
 
 const _: () = assert!(core::mem::size_of::<PerpPosition>() == 48);

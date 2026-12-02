@@ -85,6 +85,52 @@ export type Abhaya = {
       ]
     },
     {
+      "name": "cancelUnbacked",
+      "docs": [
+        "Permissionless: cancel the resting orders (on one market) of an account that fails the",
+        "initial check with its orders counted."
+      ],
+      "discriminator": [
+        234,
+        237,
+        49,
+        216,
+        181,
+        186,
+        203,
+        49
+      ],
+      "accounts": [
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "target",
+          "writable": true
+        },
+        {
+          "name": "market",
+          "writable": true
+        }
+      ],
+      "args": []
+    },
+    {
       "name": "claim",
       "docs": [
         "Permissionless crank: pay out a settled leg."
@@ -808,7 +854,6 @@ export type Abhaya = {
         },
         {
           "name": "config",
-          "writable": true,
           "pda": {
             "seeds": [
               {
@@ -836,50 +881,6 @@ export type Abhaya = {
         {
           "name": "perpMarket",
           "writable": true
-        },
-        {
-          "name": "vault",
-          "writable": true,
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  118,
-                  97,
-                  117,
-                  108,
-                  116
-                ]
-              }
-            ]
-          }
-        },
-        {
-          "name": "insurance",
-          "writable": true,
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  105,
-                  110,
-                  115,
-                  117,
-                  114,
-                  97,
-                  110,
-                  99,
-                  101
-                ]
-              }
-            ]
-          }
-        },
-        {
-          "name": "tokenProgram",
-          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
         }
       ],
       "args": [
@@ -1059,6 +1060,73 @@ export type Abhaya = {
       ]
     },
     {
+      "name": "placeOrdersWithExpiry",
+      "docs": [
+        "v0.5: like place_orders, with a time in force for the whole batch (see trade.rs)."
+      ],
+      "discriminator": [
+        143,
+        42,
+        200,
+        234,
+        206,
+        31,
+        107,
+        54
+      ],
+      "accounts": [
+        {
+          "name": "owner",
+          "signer": true,
+          "relations": [
+            "user"
+          ]
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "user",
+          "writable": true
+        },
+        {
+          "name": "market",
+          "writable": true
+        }
+      ],
+      "args": [
+        {
+          "name": "orders",
+          "type": {
+            "vec": {
+              "defined": {
+                "name": "orderArgs"
+              }
+            }
+          }
+        },
+        {
+          "name": "expiresAt",
+          "type": "i64"
+        }
+      ]
+    },
+    {
       "name": "placeProtected",
       "docs": [
         "Atomic perp + protection in one instruction and one margin check."
@@ -1132,6 +1200,29 @@ export type Abhaya = {
       ]
     },
     {
+      "name": "pruneExpired",
+      "docs": [
+        "v0.5, permissionless: cancel expired orders whose owners are passed in remaining_accounts."
+      ],
+      "discriminator": [
+        71,
+        179,
+        7,
+        112,
+        97,
+        80,
+        32,
+        177
+      ],
+      "accounts": [
+        {
+          "name": "market",
+          "writable": true
+        }
+      ],
+      "args": []
+    },
+    {
       "name": "readOracle",
       "docs": [
         "Read SOL/USD and BTC/USD Pyth prices (Full verification, max age) and log them."
@@ -1160,6 +1251,100 @@ export type Abhaya = {
           "type": "u64"
         }
       ]
+    },
+    {
+      "name": "resolveBankruptcy",
+      "docs": [
+        "Permissionless bad-debt waterfall for a flat, cash-short account."
+      ],
+      "discriminator": [
+        82,
+        253,
+        187,
+        29,
+        102,
+        19,
+        35,
+        248
+      ],
+      "accounts": [
+        {
+          "name": "config",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "target",
+          "writable": true
+        },
+        {
+          "name": "solPerpMarket",
+          "writable": true
+        },
+        {
+          "name": "btcPerpMarket",
+          "writable": true
+        },
+        {
+          "name": "vault",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "insurance",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  105,
+                  110,
+                  115,
+                  117,
+                  114,
+                  97,
+                  110,
+                  99,
+                  101
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "tokenProgram",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        }
+      ],
+      "args": []
     },
     {
       "name": "resumeMarket",
@@ -1730,6 +1915,19 @@ export type Abhaya = {
   ],
   "events": [
     {
+      "name": "bankruptcyResolved",
+      "discriminator": [
+        94,
+        86,
+        196,
+        195,
+        106,
+        72,
+        227,
+        169
+      ]
+    },
+    {
       "name": "claimed",
       "discriminator": [
         217,
@@ -1740,6 +1938,19 @@ export type Abhaya = {
         150,
         248,
         33
+      ]
+    },
+    {
+      "name": "debtRepaid",
+      "discriminator": [
+        145,
+        11,
+        56,
+        225,
+        154,
+        212,
+        54,
+        105
       ]
     },
     {
@@ -2085,6 +2296,26 @@ export type Abhaya = {
       "code": 6031,
       "name": "rollWindow",
       "msg": "Outside the auto-roll window before expiry"
+    },
+    {
+      "code": 6032,
+      "name": "stillHasPositions",
+      "msg": "Account still holds a perp position or resting perp orders"
+    },
+    {
+      "code": 6033,
+      "name": "notBankrupt",
+      "msg": "Account is not bankrupt (collateral covers its reservations)"
+    },
+    {
+      "code": 6034,
+      "name": "accountHealthy",
+      "msg": "Account passes the initial margin check; its orders cannot be cancelled by others"
+    },
+    {
+      "code": 6035,
+      "name": "orderExpired",
+      "msg": "Order expiry is not in the future"
     }
   ],
   "types": [
@@ -2336,6 +2567,50 @@ export type Abhaya = {
       }
     },
     {
+      "name": "bankruptcyResolved",
+      "docs": [
+        "Bad-debt waterfall, run by resolve_bankruptcy once the account holds no perp and no resting",
+        "perp order. deficit = cash shortfall (locked - collateral)."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "user",
+            "type": "pubkey"
+          },
+          {
+            "name": "deficitE6",
+            "type": "u64"
+          },
+          {
+            "name": "insuranceE6",
+            "type": "u64"
+          },
+          {
+            "name": "socializedE6",
+            "docs": [
+              "Socialized per asset (0 SOL, 1 BTC) to the side opposite the liquidated position."
+            ],
+            "type": {
+              "array": [
+                "u64",
+                2
+              ]
+            }
+          },
+          {
+            "name": "badDebtE6",
+            "type": "u64"
+          },
+          {
+            "name": "debtAfterE6",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
       "name": "claimed",
       "type": {
         "kind": "struct",
@@ -2479,6 +2754,34 @@ export type Abhaya = {
                 2
               ]
             }
+          }
+        ]
+      }
+    },
+    {
+      "name": "debtRepaid",
+      "docs": [
+        "A claim credited to an account with debt repays the debt first (into the market fee pool,",
+        "swept to the insurance fund)."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "user",
+            "type": "pubkey"
+          },
+          {
+            "name": "market",
+            "type": "pubkey"
+          },
+          {
+            "name": "amountE6",
+            "type": "u64"
+          },
+          {
+            "name": "debtAfterE6",
+            "type": "u64"
           }
         ]
       }
@@ -2997,7 +3300,10 @@ export type Abhaya = {
     {
       "name": "order",
       "docs": [
-        "One resting order (64 bytes)."
+        "One resting order (64 bytes).",
+        "v0.5: `order_id` was a u64; its high half is now `expires_at`. Order ids never exceeded",
+        "u32 (enforced at insert), so every order written before v0.5 reads as expires_at = 0",
+        "(good till cancelled) with the same id, price and size."
       ],
       "serialization": "bytemuck",
       "repr": {
@@ -3015,7 +3321,14 @@ export type Abhaya = {
           },
           {
             "name": "orderId",
-            "type": "u64"
+            "type": "u32"
+          },
+          {
+            "name": "expiresAt",
+            "docs": [
+              "Unix seconds; the order can fill only while clock < expires_at. 0 = good till cancelled."
+            ],
+            "type": "u32"
           },
           {
             "name": "clientOrderId",
@@ -3097,6 +3410,14 @@ export type Abhaya = {
           {
             "name": "remainingLots",
             "type": "u64"
+          },
+          {
+            "name": "reason",
+            "docs": [
+              "v0.5: CANCEL_* reason (0 owner, 1 self-trade, 2 out of band, 3 expired, 4 evicted from a",
+              "full book, 5 forced: liquidation / cancel_unbacked, 6 market settled)."
+            ],
+            "type": "u8"
           }
         ]
       }
@@ -3133,6 +3454,13 @@ export type Abhaya = {
           {
             "name": "qtyLots",
             "type": "u64"
+          },
+          {
+            "name": "expiresAt",
+            "docs": [
+              "v0.5: unix s after which the order can't fill; 0 = good till cancelled."
+            ],
+            "type": "i64"
           }
         ]
       }
@@ -3525,6 +3853,13 @@ export type Abhaya = {
           {
             "name": "late",
             "type": "bool"
+          },
+          {
+            "name": "expiryTs",
+            "docs": [
+              "The market's expiry T, so lag = publish_time - expiry_ts is auditable after close."
+            ],
+            "type": "i64"
           }
         ]
       }
@@ -3710,11 +4045,43 @@ export type Abhaya = {
             }
           },
           {
-            "name": "reserved",
+            "name": "debtE6",
+            "docs": [
+              "Covered by insurance / socialization in resolve_bankruptcy; repaid first from later claims."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "liqLossE6",
+            "docs": [
+              "Realized losses (incl. fees) from liquidations, by asset, since the last resolution: the",
+              "weights for routing a socialized loss to the asset that produced it."
+            ],
+            "type": {
+              "array": [
+                "u64",
+                2
+              ]
+            }
+          },
+          {
+            "name": "liqSide",
+            "docs": [
+              "Side of the liquidated position by asset (1 long, 2 short; 0 none)."
+            ],
             "type": {
               "array": [
                 "u8",
-                32
+                2
+              ]
+            }
+          },
+          {
+            "name": "pad2",
+            "type": {
+              "array": [
+                "u8",
+                6
               ]
             }
           }
@@ -3845,10 +4212,10 @@ export type Abhaya = {
     {
       "name": "rollWindowMaxSec",
       "docs": [
-        "Auto-roll window: the keeper may roll only in the last min(1 h, life/4) before expiry."
+        "Auto-roll window: the keeper may roll only in the last min(6 h, life/4) before expiry (v0.5; was 1 h)."
       ],
       "type": "i64",
-      "value": "3600"
+      "value": "21600"
     },
     {
       "name": "solUsdFeedId",

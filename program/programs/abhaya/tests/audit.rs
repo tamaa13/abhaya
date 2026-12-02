@@ -1,7 +1,7 @@
 //! Regression tests for the self-audit fixes (SECURITY.md lists each finding).
 mod common;
 
-use abhaya::{args::*, error::AbhayaError as E, state::*};
+use abhaya::{args::*, error::AbhayaError as E, events::{BankruptcyResolved, DebtRepaid}, state::*};
 use common::*;
 use solana_signer::Signer;
 
@@ -20,7 +20,7 @@ fn a1_position_caps() {
     // 8 resting perp bids of u32::MAX lots stay under 2^36; margin refuses them first
     let orders: Vec<OrderArgs> = (0..8).map(|_| order(ORDER_BID, 71_000, u32::MAX as u64, ORDER_LIMIT)).collect();
     let ix = env.orders_ix(&whale, perp, orders.clone(), &[perp, env.sol_oracle]);
-    env.fails_with(&[ix], &[&p, &whale], E::InsufficientMargin); // 8 fit the cap; margin refuses
+    env.fails_with(&[ix], &[&p, &whale], E::InsufficientCollateral); // 8 fit the cap; cash backing refuses
     // outcome leg: two orders of u32::MAX contracts exceed MAX_LEG_QTY before any cash check
     let ix = env.orders_ix(&whale, out, vec![order(ORDER_BID, 1, u32::MAX as u64, ORDER_LIMIT), order(ORDER_BID, 1, 1, ORDER_LIMIT)], &[out, env.sol_oracle]);
     env.fails_with(&[ix], &[&p, &whale], E::BadQty);
@@ -154,10 +154,11 @@ fn c1_resting_orders_carry_band_charge() {
     let p = env.payer.insecure_clone();
     let perp = market_pda(0, 0, 0, 0);
     let ctx = [perp, env.sol_oracle];
-    // 10 SOL @ $72 resting: scenario IM 10% ($72) + band 5% ($36) = $108
+    // 10 SOL @ $72 resting: scenario IM 10% ($72) + band 5% ($36) = $108, and (R2) the same $108
+    // must be free CASH (unprotected 10% + band 5% of resting notional)
     let (a, _) = env.new_user(107 * USDC);
     let ix = env.order_ix(&a, perp, order(ORDER_BID, 72_000, 10_000, ORDER_POST_ONLY), &ctx, &[]);
-    env.fails_with(&[ix], &[&p, &a], E::InsufficientMargin);
+    env.fails_with(&[ix], &[&p, &a], E::InsufficientCollateral);
     let (b, _) = env.new_user(109 * USDC);
     let ix = env.order_ix(&b, perp, order(ORDER_BID, 72_000, 10_000, ORDER_POST_ONLY), &ctx, &[]);
     env.ok(&[ix], &[&p, &b]);
@@ -187,6 +188,8 @@ fn h1_partial_liquidation_gets_no_insurance() {
     let liq0 = env.user(&ul).collateral_e6;
     let ix = env.liquidate_ix(&liq, ua, perp, 1, &ctx);
     env.ok(&[ix], &[&p, &liq]);
+    let ix = env.resolve_ix(ua);
+    env.fails_with(&[ix], &[&p], E::StillHasPositions);
     assert_eq!(env.token_balance(&insurance_pda()), ins0, "no insurance while positions remain");
     assert_eq!(env.user(&ul).collateral_e6 - liq0, 0, "bankrupt target pays no liquidator reward");
     // price recovers: A can no longer walk away with insurance money
@@ -198,10 +201,6 @@ fn h1_partial_liquidation_gets_no_insurance() {
     let coll = env.user(&ua).collateral_e6;
     assert!(coll < 80 * USDC as i64, "A deposited 80, now holds {coll}");
     env.check_conservation(&[ua, umm, ul], &[perp]);
-    // a full liquidation of a bankrupt account is still covered
-    env.set_price(0, 6_200_000_000, now);
-    let ix = env.order_ix(&a, perp, order(ORDER_BID, 62_000, 10_000, ORDER_LIMIT), &ctx, &[]);
-    let _ = env.send(&[ix], &[&p, &a]);
 }
 
 /// H2 (high): settlement accepts only the asset's configured (sponsored) price account, not any
@@ -268,4 +267,297 @@ fn m2_roll_constraints() {
     let ix = env.roll_ix(&k, ua, old, same, RollArgs { close_price_ticks: 0, open_price_ticks: 50, contracts: 0 }, &ctx, &[umm]);
     env.ok(&[ix], &[&p, &k]);
     assert_eq!(env.events::<abhaya::events::ProtectionRolled>()[0].opened_contracts, 100);
+}
+
+// ---------------- second independent review (SECURITY.md §8b) ----------------
+const SOLA: u8 = 0;
+const BTCA: u8 = 1;
+fn raw(usd_milli: i64) -> i64 {
+    usd_milli * 100_000
+}
+fn btc_raw(usd: i64) -> i64 {
+    usd * 100_000_000
+}
+
+/// R1: an under-margined account may still reduce, but not dump its position to a sibling at the
+/// band edge (equity would go negative / health would worsen).
+#[test]
+fn r1_reduce_only_band_dump_is_refused() {
+    let mut env = Env::new();
+    env.init_protocol();
+    let p = env.payer.insecure_clone();
+    let perp = market_pda(SOLA, 0, 0, 0);
+    let ctx = [perp, env.sol_oracle];
+    let (mm, umm) = env.new_user(50_000 * USDC);
+    let (a, ua) = env.new_user(100 * USDC);
+    let (b, ub) = env.new_user(500 * USDC);
+    let ix = env.order_ix(&mm, perp, order(ORDER_ASK, 72_000, 13_000, ORDER_POST_ONLY), &ctx, &[]);
+    env.ok(&[ix], &[&p, &mm]);
+    let ix = env.order_ix(&a, perp, order(ORDER_BID, 72_000, 13_000, ORDER_IOC), &ctx, &[umm]);
+    env.ok(&[ix], &[&p, &a]);
+    env.set_time(env.now + 10);
+    env.set_price(SOLA, raw(66_500), env.now); // below MM, equity still positive
+    let ix = env.order_ix(&b, perp, order(ORDER_BID, 63_175, 11_000, ORDER_POST_ONLY), &ctx, &[]);
+    env.ok(&[ix], &[&p, &b]);
+    let dump = OrderArgs { reduce_only: true, ..order(ORDER_ASK, 63_175, 11_000, ORDER_IOC) };
+    let ix = env.order_ix(&a, perp, dump, &ctx, &[ub]);
+    env.fails_with(&[ix], &[&p, &a], E::InsufficientMargin);
+    // closing near the oracle improves health and is still allowed
+    let ix = env.order_ix(&b, perp, order(ORDER_BID, 66_450, 11_000, ORDER_POST_ONLY), &ctx, &[]);
+    env.ok(&[ix], &[&p, &b]);
+    let close = OrderArgs { reduce_only: true, ..order(ORDER_ASK, 66_450, 11_000, ORDER_IOC) };
+    let ix = env.order_ix(&a, perp, close, &ctx, &[ub]);
+    env.ok(&[ix], &[&p, &a]);
+    assert_eq!(env.user(&ua).perps[0].base_lots, 2_000);
+}
+
+/// R2: liquidation cancels the target's resting orders on EVERY perp market (the other one must be
+/// passed writable), so no order survives a bailout to be filled by a sibling.
+#[test]
+fn r2_liquidation_cancels_orders_on_other_perp() {
+    let mut env = Env::new();
+    env.init_protocol();
+    let p = env.payer.insecure_clone();
+    let sp = market_pda(SOLA, 0, 0, 0);
+    let bp = market_pda(BTCA, 0, 0, 0);
+    let ctx = [sp, bp, env.sol_oracle, env.btc_oracle];
+    let (funder, _) = env.new_user(0);
+    env.fund_insurance(&funder, 1_000 * USDC);
+    let (mm, umm) = env.new_user(50_000 * USDC);
+    let (a, ua) = env.new_user(300 * USDC);
+    let (liq, ul) = env.new_user(5_000 * USDC);
+    let ix = env.order_ix(&mm, sp, order(ORDER_ASK, 72_000, 13_000, ORDER_POST_ONLY), &[sp, env.sol_oracle], &[]);
+    env.ok(&[ix], &[&p, &mm]);
+    let ix = env.order_ix(&a, sp, order(ORDER_BID, 72_000, 13_000, ORDER_IOC), &ctx, &[umm]);
+    env.ok(&[ix], &[&p, &a]);
+    let ix = env.order_ix(&a, bp, order(ORDER_BID, 600_000, 200, ORDER_POST_ONLY), &ctx, &[]);
+    env.ok(&[ix], &[&p, &a]); // backed by cash: 0.02 BTC x 60k x 10% = 120
+    env.set_time(env.now + 10);
+    env.set_price(SOLA, raw(45_000), env.now);
+    env.set_price(BTCA, btc_raw(60_000), env.now);
+    let ix = env.liquidate_ix(&liq, ua, sp, 13_000, &ctx);
+    env.fails_with(&[ix], &[&p, &liq], E::MissingMarginAccount);
+    let ix = env.liquidate_ix_w(&liq, ua, sp, 13_000, &ctx, &[bp]);
+    env.ok(&[ix], &[&p, &liq]);
+    let au = env.user(&ua);
+    assert_eq!((au.perps[0].base_lots, au.perps[1].open_bid_lots), (0, 0), "BTC bid cancelled with the SOL liquidation");
+    assert_eq!(env.market(&bp).bid_count, 0);
+    let ix = env.resolve_ix(ua);
+    env.ok(&[ix], &[&p]);
+    env.check_conservation(&[ua, umm, ul], &[sp, bp]);
+    env.check_no_shortfall(&[ua, umm, ul], &[sp, bp], [45_000_000, 60_000_000_000]);
+}
+
+/// R2b: resting perp orders must be backed by free cash, not by outcome-leg credit that can expire
+/// worthless; and anyone can cancel the orders of an account that fails the initial check.
+#[test]
+fn r2b_resting_orders_need_cash_and_can_be_cancelled_when_unbacked() {
+    let mut env = Env::new();
+    env.init_protocol();
+    let p = env.payer.insecure_clone();
+    let sp = market_pda(SOLA, 0, 0, 0);
+    let bp = market_pda(BTCA, 0, 0, 0);
+    let t = env.now + 600;
+    let out = env.init_market(SOLA, SIDE_ABOVE, 72_000_000, t, SERIES_DEMO10M);
+    let (s, us) = env.new_user(1_000 * USDC);
+    let (a, ua) = env.new_user(110 * USDC);
+    let ix = env.orders_ix(&s, out, vec![order(ORDER_ASK, 50, 200, ORDER_POST_ONLY), order(ORDER_BID, 49, 1, ORDER_POST_ONLY)], &[out, env.sol_oracle]);
+    env.ok(&[ix], &[&p, &s]);
+    let ctx = [sp, bp, out, env.sol_oracle, env.btc_oracle];
+    let ix = env.order_ix(&a, out, order(ORDER_BID, 50, 200, ORDER_IOC), &ctx, &[us]);
+    env.ok(&[ix], &[&p, &a]);
+    // 10 USDC cash + leg credit no longer backs a 0.02 BTC resting bid
+    let ix = env.order_ix(&a, bp, order(ORDER_BID, 600_000, 200, ORDER_POST_ONLY), &ctx, &[]);
+    env.fails_with(&[ix], &[&p, &a], E::InsufficientCollateral);
+    // a healthy account's orders cannot be cancelled by others; once it fails the initial check
+    // (price move), anyone can cancel them
+    let (c, uc) = env.new_user(120 * USDC);
+    let (d, ud) = env.new_user(10_000 * USDC);
+    let ix = env.order_ix(&d, sp, order(ORDER_ASK, 72_000, 10_000, ORDER_POST_ONLY), &[sp, env.sol_oracle], &[]);
+    env.ok(&[ix], &[&p, &d]);
+    let ix = env.order_ix(&c, sp, order(ORDER_BID, 72_000, 10_000, ORDER_IOC), &[sp, env.sol_oracle], &[ud]);
+    env.ok(&[ix], &[&p, &c]); // long 10 SOL, IM $72
+    let ix = env.order_ix(&c, sp, order(ORDER_ASK, 72_500, 2_000, ORDER_POST_ONLY), &[sp, env.sol_oracle], &[]);
+    env.ok(&[ix], &[&p, &c]); // resting ask, cash-backed ($21.6)
+    let ix = env.cancel_unbacked_ix(uc, sp, &[sp, env.sol_oracle]);
+    env.fails_with(&[ix], &[&p], E::AccountHealthy);
+    env.set_time(env.now + 10);
+    env.set_price(SOLA, raw(66_000), env.now); // equity ~ $60 < IM ~ $66
+    let ix = env.cancel_unbacked_ix(uc, sp, &[sp, env.sol_oracle]);
+    env.ok(&[ix], &[&p]);
+    let cu = env.user(&uc);
+    assert_eq!((cu.perps[0].open_ask_lots, cu.perps[0].base_lots), (0, 10_000), "orders cancelled, position untouched");
+    assert_eq!(env.market(&sp).ask_count, 0, "c's resting ask is gone (d's ask was fully filled)");
+    let _ = ua;
+}
+
+/// R3: the socialized loss goes to the asset that produced it (weights = realized liquidation
+/// losses per asset), regardless of which market made the account flat.
+#[test]
+fn r3_socialized_loss_routed_to_the_loss_making_asset() {
+    let mut env = Env::new();
+    env.init_protocol();
+    let p = env.payer.insecure_clone();
+    let sp = market_pda(SOLA, 0, 0, 0);
+    let bp = market_pda(BTCA, 0, 0, 0);
+    let ctx = [sp, bp, env.sol_oracle, env.btc_oracle];
+    let (funder, _) = env.new_user(0);
+    env.fund_insurance(&funder, 10 * USDC);
+    let (s, us) = env.new_user(5_000 * USDC);
+    let (w, uw) = env.new_user(5_000 * USDC);
+    let (v, uv) = env.new_user(5_000 * USDC);
+    let (a, ua) = env.new_user(130 * USDC);
+    let (liq, ul) = env.new_user(5_000 * USDC);
+    let ix = env.order_ix(&s, sp, order(ORDER_ASK, 72_000, 13_000, ORDER_POST_ONLY), &[sp, env.sol_oracle], &[]);
+    env.ok(&[ix], &[&p, &s]);
+    let ix = env.order_ix(&a, sp, order(ORDER_BID, 72_000, 13_000, ORDER_IOC), &ctx, &[us]);
+    env.ok(&[ix], &[&p, &a]);
+    let ix = env.order_ix(&v, bp, order(ORDER_BID, 600_000, 1_001, ORDER_POST_ONLY), &[bp, env.btc_oracle], &[]);
+    env.ok(&[ix], &[&p, &v]);
+    let ix = env.order_ix(&w, bp, order(ORDER_ASK, 600_000, 1_000, ORDER_IOC), &[bp, env.btc_oracle], &[uv]);
+    env.ok(&[ix], &[&p, &w]);
+    let ix = env.order_ix(&a, bp, order(ORDER_ASK, 600_000, 1, ORDER_IOC), &ctx, &[uv]);
+    env.ok(&[ix], &[&p, &a]);
+    env.set_time(env.now + 10);
+    env.set_price(SOLA, raw(60_000), env.now);
+    env.set_price(BTCA, btc_raw(60_000), env.now);
+    // the attacker's ordering: SOL first, the 1 BTC lot last
+    let ix = env.liquidate_ix(&liq, ua, sp, 13_000, &ctx);
+    env.ok(&[ix], &[&p, &liq]);
+    let ix = env.liquidate_ix(&liq, ua, bp, 1, &ctx);
+    env.ok(&[ix], &[&p, &liq]);
+    let ix = env.resolve_ix(ua);
+    env.ok(&[ix], &[&p]);
+    let r = env.events::<BankruptcyResolved>().into_iter().next().unwrap();
+    println!("deficit {} insurance {} socialized SOL {} BTC {}", r.deficit_e6, r.insurance_e6, r.socialized_e6[0], r.socialized_e6[1]);
+    assert!(r.socialized_e6[0] > 99 * r.socialized_e6[1], "the SOL loss is charged to SOL shorts, not BTC longs");
+    assert!(env.market(&sp).cum_loss_short > 0);
+    let bpm = env.market(&bp);
+    let owed_v = abhaya::engine::risk::loss_owed_e12(&env.user(&uv), 1, bpm.cum_loss_long, bpm.cum_loss_short) / 1_000_000;
+    assert!(owed_v <= 1_000, "victim BTC long pays at most the BTC lot's own loss share: {owed_v}");
+    env.check_conservation(&[us, uw, uv, ua, ul], &[sp, bp]);
+}
+
+/// R4a: no chain of rolls inside one window: the new expiry must lie beyond the new leg's window.
+#[test]
+fn r4a_no_chain_rolls() {
+    let mut env = Env::new();
+    env.init_protocol();
+    let p = env.payer.insecure_clone();
+    let k = env.keeper.insecure_clone();
+    let t = env.now + 4 * 3_600;
+    let old = env.init_market(SOLA, SIDE_BELOW, 71_000_000, t, SERIES_DAILY);
+    let n1 = env.init_market(SOLA, SIDE_BELOW, 71_000_000, t + 1, SERIES_DEMO10M);
+    let ctx = [old, n1, env.sol_oracle];
+    let (mm, umm) = env.new_user(10_000 * USDC);
+    for m in [old, n1] {
+        let ix = env.order_ix(&mm, m, order(ORDER_ASK, 30, 1_000, ORDER_POST_ONLY), &[m, env.sol_oracle], &[]);
+        env.ok(&[ix], &[&p, &mm]);
+    }
+    let (a, ua) = env.new_user(200 * USDC);
+    let ix = env.order_ix(&a, old, order(ORDER_BID, 30, 100, ORDER_IOC), &ctx, &[umm]);
+    env.ok(&[ix], &[&p, &a]);
+    let ix = env.auto_roll_ix(&a, old, 30 * USDC);
+    env.ok(&[ix], &[&p, &a]);
+    env.set_time(t - 1_200);
+    env.set_price(SOLA, raw(71_200), env.now);
+    let ix = env.roll_ix(&k, ua, old, n1, RollArgs { close_price_ticks: 0, open_price_ticks: 30, contracts: 0 }, &ctx, &[umm]);
+    env.fails_with(&[ix], &[&p, &k], E::WrongMarket);
+}
+
+/// R4b: a roll closes exactly the contracts it re-opens; the rest of the old leg is kept.
+#[test]
+fn r4b_roll_closes_only_what_it_reopens() {
+    let mut env = Env::new();
+    env.init_protocol();
+    let p = env.payer.insecure_clone();
+    let k = env.keeper.insecure_clone();
+    let t = env.now + 4 * 3_600;
+    let old = env.init_market(SOLA, SIDE_BELOW, 71_000_000, t, SERIES_DAILY);
+    let new = env.init_market(SOLA, SIDE_BELOW, 71_000_000, t + 24 * 3_600, SERIES_DAILY);
+    let ctx = [old, new, env.sol_oracle];
+    let (mm, umm) = env.new_user(10_000 * USDC);
+    let ix = env.order_ix(&mm, old, order(ORDER_ASK, 40, 1_000, ORDER_POST_ONLY), &[old, env.sol_oracle], &[]);
+    env.ok(&[ix], &[&p, &mm]);
+    let (a, ua) = env.new_user(200 * USDC);
+    let ix = env.order_ix(&a, old, order(ORDER_BID, 40, 100, ORDER_IOC), &ctx, &[umm]);
+    env.ok(&[ix], &[&p, &a]);
+    let ix = env.auto_roll_ix(&a, old, 5 * USDC);
+    env.ok(&[ix], &[&p, &a]);
+    env.set_time(t - 1_200);
+    env.set_price(SOLA, raw(71_200), env.now);
+    let ix = env.orders_ix(&mm, old, vec![order(ORDER_BID, 25, 1_000, ORDER_POST_ONLY)], &[old, env.sol_oracle]);
+    env.ok(&[ix], &[&p, &mm]);
+    let ix = env.orders_ix(&mm, new, vec![order(ORDER_ASK, 45, 1_000, ORDER_POST_ONLY)], &[new, env.sol_oracle]);
+    env.ok(&[ix], &[&p, &mm]);
+    let ix = env.roll_ix(&k, ua, old, new, RollArgs { close_price_ticks: 25, open_price_ticks: 45, contracts: 1 }, &ctx, &[umm]);
+    env.ok(&[ix], &[&p, &k]);
+    let ev = env.events::<abhaya::events::ProtectionRolled>().into_iter().next().unwrap();
+    let u = env.user(&ua);
+    let old_q = u.legs.iter().find(|l| l.market == old).map(|l| l.qty).unwrap_or(0);
+    let new_q = u.legs.iter().find(|l| l.market == new).map(|l| l.qty).unwrap_or(0);
+    assert_eq!((ev.closed_contracts, ev.opened_contracts, old_q, new_q), (1, 1, 99, 1));
+}
+
+/// R5 / L6: the bankruptcy deficit is the CASH shortfall (legs don't hide it), the covered amount
+/// becomes debt, and claims from the kept legs repay it first; no hidden shortfall either way.
+#[test]
+fn r5_kept_legs_repay_debt_and_leave_no_hidden_shortfall() {
+    for legs_win in [false, true] {
+        let mut env = Env::new();
+        env.init_protocol();
+        let p = env.payer.insecure_clone();
+        let sp = market_pda(SOLA, 0, 0, 0);
+        let t = env.now + 600;
+        let out = env.init_market(BTCA, SIDE_ABOVE, 60_000_000_000, t, SERIES_DEMO10M);
+        let ctx = [sp, out, env.sol_oracle, env.btc_oracle];
+        let (funder, _) = env.new_user(0);
+        env.fund_insurance(&funder, 1_000 * USDC);
+        let (mm, umm) = env.new_user(50_000 * USDC);
+        let (a, ua) = env.new_user(200 * USDC);
+        let (liq, ul) = env.new_user(5_000 * USDC);
+        let ix = env.orders_ix(&mm, out, vec![order(ORDER_ASK, 50, 200, ORDER_POST_ONLY), order(ORDER_BID, 49, 1, ORDER_POST_ONLY)], &[out, env.btc_oracle]);
+        env.ok(&[ix], &[&p, &mm]);
+        let ix = env.order_ix(&mm, sp, order(ORDER_ASK, 72_000, 25_000, ORDER_POST_ONLY), &[sp, env.sol_oracle], &[]);
+        env.ok(&[ix], &[&p, &mm]);
+        let ix = env.order_ix(&a, out, order(ORDER_BID, 50, 200, ORDER_IOC), &ctx, &[umm]);
+        env.ok(&[ix], &[&p, &a]);
+        let ix = env.order_ix(&a, sp, order(ORDER_BID, 72_000, 13_000, ORDER_IOC), &ctx, &[umm]);
+        env.ok(&[ix], &[&p, &a]);
+        env.set_time(env.now + 10);
+        env.set_price(SOLA, raw(60_000), env.now);
+        env.set_price(BTCA, btc_raw(60_000), env.now);
+        let ix = env.liquidate_ix(&liq, ua, sp, 13_000, &ctx);
+        env.ok(&[ix], &[&p, &liq]);
+        let ix = env.resolve_ix(ua);
+        env.ok(&[ix], &[&p]);
+        let r = env.events::<BankruptcyResolved>().into_iter().next().unwrap();
+        let a1 = env.user(&ua);
+        assert_eq!(a1.collateral_e6, a1.locked_e6 as i64, "cash made whole (legs not counted)");
+        assert_eq!(a1.debt_e6, r.deficit_e6);
+        let users = [ua, umm, ul];
+        env.check_no_shortfall(&users, &[sp, out], [60_000_000, 60_000_000_000]);
+        // the 200 kept legs settle
+        env.set_time(t + 5);
+        env.set_price(BTCA, btc_raw(if legs_win { 60_100 } else { 59_900 }), t + 1);
+        let ix = env.settle_ix(out, env.btc_oracle);
+        env.ok(&[ix], &[&p]);
+        let fees0 = env.market(&out).fees_e6;
+        let ix = env.claim_ix(out, ua);
+        env.ok(&[ix], &[&p]);
+        let a2 = env.user(&ua);
+        if legs_win {
+            let rep = env.events::<DebtRepaid>().into_iter().next().unwrap();
+            assert_eq!(rep.amount_e6, r.deficit_e6.min(200 * USDC));
+            assert_eq!(env.market(&out).fees_e6, fees0 + rep.amount_e6, "repayment goes to the fee pool -> insurance");
+            assert_eq!(a2.debt_e6, r.deficit_e6 - rep.amount_e6);
+            assert_eq!(a2.collateral_e6, (200 * USDC - rep.amount_e6) as i64);
+        } else {
+            assert_eq!((a2.collateral_e6, a2.debt_e6), (0, r.deficit_e6));
+        }
+        let ix = env.claim_ix(out, umm);
+        env.ok(&[ix], &[&p]);
+        env.check_conservation(&users, &[sp, out]);
+        env.check_no_shortfall(&users, &[sp, out], [60_000_000, 60_000_000_000]);
+    }
 }

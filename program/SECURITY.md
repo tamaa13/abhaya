@@ -1,6 +1,6 @@
 # Abhaya program: security notes
 
-Status: **hackathon devnet build. Not audited.** This file is the authors' self-review plus one independent AI review pass (§8), which found a critical bug that has since been fixed. It is not a professional audit. Do not deploy to mainnet or hold real funds with it.
+Status: **hackathon devnet build. Not audited.** This file is the authors' self-review plus two independent AI review passes (§8, §8b). The first found a critical bug and both found economic holes; all are fixed or documented here. It is not a professional audit. Do not deploy to mainnet or hold real funds with it.
 
 - Program: `VfmiYzf4agsZeQeSLtCNpjyubV7Qbe6fxaiiMkdLxRK` (devnet). Commits are referenced inline.
 - Upgrade authority: a single devnet deployer key (`NoXPcq…`). On mainnet this would be a multisig with a timelock.
@@ -32,7 +32,7 @@ Trust assumptions:
 | `deposit`, `withdraw`, `place_order(s)`, `cancel_*`, `place_protected`, `set_auto_roll` | `has_one = owner` on the UserAccount |
 | `faucet` (devnet feature only) | owner signer; mint authority is the Config PDA |
 | `liquidate` | `liquidator.owner == liquidator_owner` signer; target ≠ liquidator |
-| `settle_outcome`, `claim`, `crank_funding`, `sweep_fees`, `fund_insurance` | permissionless by design; each only moves value according to fixed rules |
+| `settle_outcome`, `claim`, `crank_funding`, `sweep_fees`, `fund_insurance`, `resolve_bankruptcy`, `cancel_unbacked`, `prune_expired` | permissionless by design; each only moves value according to fixed rules (`cancel_unbacked` only for accounts failing the initial check, `prune_expired` only for expired orders) |
 
 Every instruction that creates an account takes a separate `payer` signer, so a relay can pay rent without gaining authority over the account.
 
@@ -94,7 +94,7 @@ Margin-engine properties (`src/math/margin.rs`, `tests/vectors.rs`):
 | A2 | `set_asset` could change `lots_per_unit` / `tick_e6` after positions exist, silently re-scaling every open notional | Frozen once the asset's perp market exists | `a2_set_asset_cannot_rescale_live_positions` |
 | A3 | Settlement did not apply the confidence check used everywhere else | conf ≤ 2% of price at settlement | `a3_settlement_confidence_check` |
 | A4 | Book-full DoS: 64 one-contract orders (64 × $0.01 of reserved cash) could lock a market maker out of a book side | A strictly better order evicts the worst resting order, releasing its owner's reservation (owner passed writable); otherwise `BookFull` | `a4_book_full_eviction` |
-| A5 | Bad debt beyond the insurance fund was undefined: left as negative collateral, borne by whoever withdrew last | Waterfall: own collateral → insurance → socialized loss to the opposite side through a one-sided per-lot index → `Config.bad_debt_e6`. Bankrupt accounts pay only the liquidator's half of the fee | `bad_debt_gap_through_bankruptcy` |
+| A5 | Bad debt beyond the insurance fund was undefined: left as negative collateral, borne by whoever withdrew last | Waterfall (since v0.4 in `resolve_bankruptcy`): own collateral → insurance → socialized loss to the opposite side of the asset that produced it, through a one-sided per-lot index → `Config.bad_debt_e6`. Covered amount recorded as `debt_e6` | `bad_debt_gap_through_bankruptcy`, `r3_*`, `r5_*` |
 | A6 | With a book-capped credit, liquidation could be triggered by pulling bids from a thin outcome book | Maintenance values protection by the model only; initial checks keep min(bid, model) | `protection_opens_and_saves_the_position` |
 | A7 | Self-trade cancel freed the taker's leg slot mid-match (found by the fuzz test) | The slot is never freed while in use | `fuzz_invariants` |
 
@@ -128,20 +128,28 @@ From `cu_report_per_instruction` and `worst_case_compute_units`. All values are 
 ## 7. Known limitations (honest list)
 
 - **L1. Makers are not re-margined at fill.**
-  - Resting perp orders pass the initial check at their worst side when placed, including a band charge, and can only fill inside the oracle band (C1). The loss of a fill is therefore pre-funded at placement; a later price move is handled by liquidation.
+  - Resting perp orders pass the initial check at their worst side, including a band charge, and must be backed by free cash (R2). They only fill inside the oracle band (C1), and anyone may cancel the orders of an account that fails the initial check (`cancel_unbacked`).
+  - Residual: cash backing can still be eroded by realized losses on the other asset or by funding before someone cancels.
   - Outcome makers reserve worst-case cash, so their fills are always funded.
 - **L2. Reserved outcome cash is not segregated from perp losses.** Realized perp losses can take collateral below `locked_e6`. A later outcome maker fill is then paid from an under-water account, and the deficit flows into the liquidation / bad-debt waterfall.
 - **L3. Funding uses the book mid,** which a thin book lets anyone move. Impact is capped at 500 ppm/hour (0.05%/h).
-- **L4. Settlement uses the configured sponsored feed** (after H2), with the first update at or after T that someone submits.
-  - If our keeper is slow, a settler can still choose among the few sponsored updates published since T (SOL ~32 s, BTC ~65 s cadence).
-  - Anything later than T + 120 s is flagged `settled_late`.
-  - An exact-T proof (posting the Hermes update with prev_publish_time < T ≤ publish_time) needs a Pyth API key we don't have.
+- **L4. Settlement uses the sponsored price at call time.** `settle_outcome` reads the configured sponsored price account (after H2) when it is called and requires publish_time ≥ T. That account holds only the latest update, so **if settlement is late, the price used is the one at the time of the call, not the price at T.**
+  - Normal case: the keeper settles within seconds (devnet lag 2 s, `npm run verify` prints it). A slow settler can still choose among the few sponsored updates published since T (SOL ~32 s, BTC ~65 s cadence).
+  - Anything later than T + 120 s is flagged `settled_late` (on the Market account and in the `Settled` event, which since v0.4 also carries `expiry_ts`).
+  - Mitigation: redundant settlers. The keeper, a standby keeper and the web app's auto-settle all call the permissionless `settle_outcome` right after T.
+  - Ideal fix, deferred: post a Pyth update whose publish_time lies in [T, T + 2 s] (Hermes, prev_publish_time < T ≤ publish_time) and settle from it. That needs a Pyth API key, which we don't have.
 - **L5. σ is a keeper parameter,** not an on-chain estimator. If σ is older than 6 h, new model-reliant risk pauses; liquidation keeps the last σ.
-- **L6. Bankrupt accounts keep their outcome legs.** If a leg later pays out, the account profits after insurance or the opposite side covered its deficit.
-  - Planned fix: a `debt_e6` field set to the covered amount. Claims and settlements credited to the account first repay the insurance fund until it is zero.
-  - Not built: it needs token accounts in `claim` / `withdraw`, which changes the interface.
+- **L6. (fixed in v0.4)** Bankrupt accounts keep their outcome legs, but the covered amount is recorded as `debt_e6`, and claims repay it first (into the fee pool, swept to insurance). Remaining limitation: only claims repay debt. New deposits and perp profits of that account don't.
 - **L7. Liquidation is a takeover at the oracle price,** not a sale on the book. It needs a liquidator with margin, and the liquidator chooses the size: there is no "liquidate to health" sizing.
 - **L8. Book capacity** is 64 orders per side. Eviction (A4) needs the evicted owner's account in the transaction.
+- **L15. Order expiry (v0.5) cleans up lazily.**
+  - An expired order can never fill and sets no price: the outcome credit cap (best bid), the funding mid, the post-only cross check and the roll estimate all read the live book. So an expired high bid can't keep other accounts' protection credit up, and a dead quote can't steer funding.
+  - It keeps its owner's reservations (open lots, cash backing, outcome escrow) until it is removed: by a taker that passes the owner's account, by the owner (`cancel_order` / `cancel_all`), or by anyone with `prune_expired`. That errs on the safe side for solvency; the cost falls on the owner.
+  - A taker that doesn't pass the owner steps past the dead order, so the book can be "crossed with dead orders" (a live order resting beyond an expired one). Book readers should skip orders with `expires_at != 0 && expires_at <= now`.
+  - Expiry uses the cluster clock (`Clock::unix_timestamp`), which can differ from wall-clock time by seconds; market makers should keep a margin. `expires_at` is a u32 (year 2106).
+- **L16. Wider auto-roll window (v0.5: min(6 h, life/4), was 1 h).** Daily and weekly legs can roll from T − 6 h.
+  - The M2 floor (close at ≥ 90% of model) then applies to a leg with more time value left, so the keeper may give up up to 10% of a larger amount. The user's per-roll premium cap still bounds the net cost of every roll.
+  - R4a scales with the window: the new expiry must lie beyond the new leg's own window, so a leg rolls at most once per window.
 - **L9. `init_config` can be front-run** on a fresh deployment: the first caller becomes admin. Mitigation on devnet is that Config was initialized in the same session as the deploy. A production fix ties `init_config` to the program's upgrade authority.
 - **L10. Single keys:**
   - The upgrade authority, admin and keeper are single devnet keys.
@@ -176,6 +184,26 @@ On 2 Dec 2026 a second, independent AI reviewer read the program source cold. It
 | M2: the roll premium cap doesn't bound a keeper-controlled roll | medium | **fixed** `d9fa6e2` |
 | fill notional cast; conf conversion | low | **fixed** `d9fa6e2` |
 | stale σ blocks withdraw; one stale feed blocks liquidation of dual-asset accounts; expired-unsettled valuation; funding mid nudging; book griefing; uncapped socialized loss; per-market cancel on liquidation | low / info | documented (L3, L13) |
+
+### 8b. Second independent review (3 Dec 2026, v0.3 → fixes in commit `4b53023`)
+
+A second, fresh AI reviewer read the v0.3 diff (`27b24ce..d9fa6e2`) plus the matching engine and liquidation paths cold. It had not seen the first review or this file. It wrote 7 LiteSVM proofs of concept and found no vault-draining bug, but found these economic holes, all now fixed with regression tests in `tests/audit.rs`:
+
+| # | Severity | Root cause (one line) | Fix | Test |
+|---|---|---|---|---|
+| R2 | high (PoC) | A resting perp order could outlive the margin backing it (backed by outcome-leg credit that expired worthless, or kept on the other perp market through a bailout), and a sibling could fill it: a free option on the insurance fund. | Resting perp orders must be backed by free **cash** at unprotected IM + band; liquidation cancels the target's orders on every perp market; permissionless `cancel_unbacked` for accounts failing the initial check | `r2_liquidation_cancels_orders_on_other_perp`, `r2b_resting_orders_need_cash_and_can_be_cancelled_when_unbacked` |
+| R1 | medium (PoC) | Reduce-only fills skipped margin checks, so an under-margined account could dump its position to a sibling at the band edge and leave the hole to insurance. | Below IM, a reduce-only fill must keep E ≥ 0 and not lower E − MM | `r1_reduce_only_band_dump_is_refused` |
+| R3 | medium (PoC) | The socialized loss went to whichever market made the account flat, so a 1-lot BTC position could route a SOL bankruptcy onto BTC longs. | `resolve_bankruptcy` routes the loss to each asset in proportion to its recorded liquidation loss | `r3_socialized_loss_routed_to_the_loss_making_asset` |
+| R5 | medium (PoC) | The bailout counted unsettled leg value, so legs expiring worthless afterwards left negative collateral that no waterfall step recorded: a hidden shortfall. Our conservation check netted negatives and missed it. | Deficit = cash shortfall; covered amount recorded as `debt_e6` and repaid first from later claims; new harness check `check_no_shortfall` (no netting) | `r5_kept_legs_repay_debt_and_leave_no_hidden_shortfall` |
+| R4a | medium (PoC) | The keeper could chain rolls through 1-second-apart expiries and charge the per-roll cap repeatedly. | The new expiry must exceed the new leg's own roll window | `r4a_no_chain_rolls` |
+| R4b | medium (PoC) | A roll sold the whole leg but could re-open 1 contract. | Close exactly what is re-opened | `r4b_roll_closes_only_what_it_reopens` |
+
+Documented, not changed:
+- A bankrupt account pays the liquidator nothing (rewards only from remaining equity), so the incentive to liquidate deeply bankrupt accounts is the keeper's duty, not profit.
+- The socialized loss is applied when `resolve_bankruptcy` runs, so the paying side can exit before that transaction. The keeper resolves immediately after the last liquidation.
+- If `floor < buffer` were ever configured, the band could exceed MM (today floor = buffer).
+
+Again, this is **not a professional audit**: two independent AI review passes found 1 critical, 3 high and 7 medium issues between them. That alone shows why a real audit is required before mainnet.
 
 Its "checked and correct" list covered:
 - signer and authority checks; PDA and mint validation;
