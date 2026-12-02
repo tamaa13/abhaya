@@ -6,7 +6,7 @@ margin and moves your liquidation price away. Next.js 16 (App Router), React 19,
 ```bash
 pnpm install
 pnpm dev        # http://localhost:3200
-pnpm test       # 22 tests: one-engine identity, ticket, evidence, program PDAs, relay rules
+pnpm test       # one-engine identity, ticket, evidence, program PDAs, relay rules, chart candles, film, docs
 pnpm typecheck
 ```
 
@@ -15,9 +15,10 @@ pnpm typecheck
 | route | what |
 |---|---|
 | `/trade/sol`, `/trade/btc` | the ticket: long/short, size, leverage, the Protect switch, and the same order priced without and with protection (margin, liquidation price, room, cost per day, payoff) |
-| `/predict` | hourly outcome markets, standalone |
-| `/portfolio` | equity, margin, positions, protection countdown and auto-renew, history |
-| `/` | landing: first-visit loader, the hero's scroll film of 10 Oct 2025, the problem in numbers, the same order priced twice |
+| `/markets` | the contracts behind Protect: the daily and weekly protection ladders the ticket buys from (both sides of the price) and the hourly questions, one order form for all of them. It was `/predict` until 3 Dec 2026; that path redirects here |
+| `/portfolio` | equity, margin, positions, protection countdown and auto-renew, contracts held on their own, history |
+| `/` | landing, light: the claim over the 10 Oct 2025 tape (which is also the first-visit loader), the scroll film of that evening, the night in one number, three cards, the settlement price live, auto-renew and one-signature panels, questions, footer |
+| `/docs`, `/docs/<slug>` | the documentation: Markdown pages from three folders of the repository, with a sidebar, "On this page", copy and previous/next |
 
 ## One engine for every number
 
@@ -127,7 +128,7 @@ node --import tsx scripts/devnet-smoke.ts http://localhost:3201   # a 0-SOL owne
     snapshot and, since program v0.3, its side's share of any socialized loss (`owed` in `src/lib/chain/read.ts`).
   - What the ticket shows before signing is the shared engine's preview with the program's own parameters and books;
     the program's margin check decides. A perp order deposits a 0.5% buffer so a price move before the block does not
-    fail it; the buffer stays free in the account. A purchase of contracts on their own (Predict) deposits what the
+    fail it; the buffer stays free in the account. A purchase of contracts on their own (Markets) deposits what the
     order can cost at its limit price, in cash: the program requires the account's cash to stay at zero or above, and
     contracts already held do not count as cash (`outcomeDeposit` in `src/lib/client/view.ts`; the Trade ticket's
     deposit has the same floor for its fee and its protection's price).
@@ -142,12 +143,13 @@ In the default (mock) client nothing talks to Solana. Every item below is a stan
 | what | stand-in | file | replaced by |
 |---|---|---|---|
 | wallet and margin account, orders, settlement, liquidation, auto-renew | kept in the browser's localStorage behind the `AbhayaClient` interface; orders fill level by level against the mock books and fail whole if the book or the margin check cannot take them; "signatures" start with `mock:`; funding is not simulated | `src/lib/client/mock.ts` | `src/lib/client/chain.ts` against the program (`NEXT_PUBLIC_ABHAYA_CLIENT=devnet`) |
-| which outcome markets exist | the keeper's listing rules run in the browser (Predict strikes near the money; Protect strikes at fixed distances on both sides of the price); ladders are centred on the current price (on-chain a strike never moves once listed) | `src/lib/venue/sim.ts` | the program's Market accounts |
+| which outcome markets exist | the keeper's listing rules run in the browser (hourly strikes near the money; Protect strikes at fixed distances on both sides of the price); ladders are centred on the current price (on-chain a strike never moves once listed) | `src/lib/venue/sim.ts` | the program's Market accounts |
 | order books | the market maker's quote function at zero inventory and zero oracle confidence | `src/lib/venue/sim.ts` | the books inside the Market accounts |
 | σ per asset | 30-day realized vol of hourly closes (Coinbase, else Binance, else Binance's public data mirror), computed like the bots' vol service (`/api/sigma`); 0.737 / 0.582 if no source answers | `src/app/api/sigma/route.ts`, `src/lib/engine/params.ts` | the program's Config (`sigma_bps`) |
 | live prices | Coinbase public market data through `/api/prices`; when Coinbase does not answer (it is blocked on some networks) the route reads the Pyth price accounts the devnet program reads instead, which have no 24-hour figures, and says so in its answer (`source`) | `src/app/api/prices/*` | the program's oracle (Pyth) |
 | sign-in and wallet | a demo session with a placeholder address; no wallet, no signing (Privy is only loaded in the devnet build) | `src/lib/session.ts` | the devnet build |
 | faucet | adds $1,000 to the mock wallet | `src/lib/client/mock.ts` | the program's `faucet` instruction through a server relay |
+| the landing's settlement price | none: in both builds it is read from the Pyth price accounts the devnet program reads (`/api/oracle`), and the page says so when they cannot be read | `src/app/api/oracle/route.ts` | — |
 
 Known differences between the mock and the program, beyond the above: auto-renew (switched on per protection leg in
 both) rolls into the same strike at the next expiry of the same series, as the keeper does (the keeper's next Protect
@@ -180,8 +182,26 @@ shape. On charts an up candle is hollow and a down candle is filled, both in ink
 a status is a solid, hollow or dim square beside its word. Charts have a hover and keyboard readout and a table of the
 same data.
 
-**The hero** is a scroll-driven film of a machined object: the evening of 10 Oct 2025 as a row of 15-minute candles
-standing on pins (the form and storyboard Tama approved on 2 Dec).
+**The landing and the docs** follow one layout system (Tama, 3 Dec 2026: the structure of the Agate site, not its
+copy or pictures): one framed container the same width in every section, hairlines down its sides and across the
+page between sections with a small cross where they meet, sections alternating between paper and night, section
+heads with the heading on the left in the display face and a short line on the right, three cards each with a small
+mock of the product, half-and-half panels, a questions accordion, a closing line with two buttons, and a footer of
+four link columns (`src/components/site/`, and `band`, `frame`, `cross`, `dots` in `globals.css`). They are light by
+default; the moon in the nav switches the document to dark and the choice is kept in the browser. The app is always
+dark: its layout carries the theme itself.
+
+**The hero** is on paper: the claim in the display face, two buttons, and under them SOL on the evening of 10 Oct
+2025 as one ink line (Coinbase one-minute candles), with the two liquidation prices of a 10x long opened at 20:00 UTC
+drawn across it: dashed where it ends without protection, solid where it would with it. The line goes through the
+first and stops 14.45 above the second (`src/components/landing/TapeChart.tsx`; every figure from
+`src/lib/evidence/oct10`). On a first visit in a tab that same drawing is the loader: a cover of paper hides the
+rest while the lines draw, then lifts (`data-loader` on `<html>`, set before paint by the script in `Hero.tsx`; the
+`ld-*` rules in `globals.css`). No spinner, no second copy of the chart. Skipped on later visits, under reduced
+motion and without JavaScript.
+
+**The film** is the landing's second part: a scroll-driven film of a machined object, the same evening as a row of
+15-minute candles standing on pins (the form and storyboard Tama approved on 2 Dec).
 
 - *What it shows.* Bodies are bars from open to close, brushed aluminium when the candle closed up and graphite when it
   closed down; wicks are polished pins to the high and the low; each candle stands on a dark pin with a groove per
@@ -199,11 +219,11 @@ standing on pins (the form and storyboard Tama approved on 2 Dec).
   folder and the fixture in `bots/fixtures`. `--shot film` renders 151 frames at 1600x1000, `--shot film --portrait
   --frames 76` the phone framing at 720x1080, `--shot track` the label positions; `film_encode.py` flattens the frames
   over the hero's ground and writes WebP into `public/hero/film/`.
-- *How it plays* (`src/components/landing/HeroFilm.tsx`, `film.ts`). First paint needs one frame (the one the page rests
-  on: the 20:59 wick at the glass). Frames then load every 4th first and the rest after; a frame not loaded yet shows
-  its nearest neighbour. On a first visit the loader hands over to frame 0 and the opening plays once by itself up to
-  the resting frame; from there scroll drives it. Under reduced motion there is no scrubbing: the last frame is shown
-  as a still with its labels.
+- *How it plays* (`src/components/landing/FilmSection.tsx`, `film.ts`). The section is pinned and scroll drives the
+  whole film, from the first candle lowered onto its pin to the whole row; the quiet opening takes the first quarter
+  of the scroll. Its frames are fetched once the section is within two screens: the first frame, then every 4th, then
+  the rest; a frame not loaded yet shows its nearest neighbour. Five captions follow the film at the frame's inner
+  edge. Under reduced motion there is no scrubbing: the last frame is shown as a still with its labels.
 
 `forms.py`, `concepts*.py` and `hero.py` are earlier, rejected rounds, kept for the record: they import helpers from
 another repository of the same owner and do not run from this one alone (`public/hero/wick.webp` is the last of

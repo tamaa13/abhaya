@@ -7,11 +7,13 @@ import { Wordmark } from "./Wordmark";
 
 const NAV = [
   { href: "/trade/sol", match: "/trade", label: "Trade" },
-  { href: "/predict", match: "/predict", label: "Predict" },
+  // (the contracts behind Protect; it was "Predict", and /predict still leads here)
+  { href: "/markets", match: "/markets", label: "Markets" },
   { href: "/portfolio", match: "/portfolio", label: "Portfolio" },
+  { href: "/docs", match: "/docs", label: "Docs" },
 ];
 
-/** The top of every app page: the name, the three places, and your account. */
+/** The top of every app page: the name, the places, and your account. */
 export function AppHeader() {
   const path = usePathname();
   return (
