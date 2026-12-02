@@ -202,18 +202,23 @@ export function chainHealth(nowSec: number): Health {
 // Settling a market and paying out a position are permissionless. The keeper normally does both within seconds. If it
 // has not, the app asks its own server to (/api/settle: the relay pays): for a market this account holds, 20 s after
 // its time, and the payout 20 s after it is settled; and for one market it is merely looking at, 45 s after its time.
-// One request per market every 30 s from this browser; the server keeps its own short memory too.
+// One request per market every 30 s from this browser (8 s after a failed one); the server keeps its own short memory too.
+/** per market: not to be asked again before this time (ms) */
 const settleAsked = new Map<string, number>();
 const settledSeen = new Map<string, number>();
 function helpSettle() {
   const now = Date.now();
   const nowSec = Math.floor(now / 1000);
   const ask = (market: string, user: string | null): boolean => {
-    if (now - (settleAsked.get(market) ?? 0) < 30_000) return false;
-    settleAsked.set(market, now);
+    if (now < (settleAsked.get(market) ?? 0)) return false;
+    settleAsked.set(market, now + 30_000);
     void fetch("/api/settle", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(user ? { market, user } : { market }) })
-      .then(() => fast())
-      .catch(() => {});
+      .then((r) => {
+        // (a failed attempt, usually the oracle not having a price past the market's time yet, is tried again sooner)
+        if (!r.ok) settleAsked.set(market, Date.now() + 8_000);
+        return fast();
+      })
+      .catch(() => settleAsked.set(market, Date.now() + 8_000));
     return true;
   };
   const account = state.owner ? userPda(new PublicKey(state.owner)).toBase58() : null;

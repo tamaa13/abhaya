@@ -6,7 +6,8 @@
 //     market past its time and still active  -> settle_outcome (+ claim for `user` if it holds a position there)
 //     market settled, `user` still holds it  -> claim
 //     otherwise                              -> nothing to do (200, done: false)
-// One attempt per market and user every 20 s (the answer of the last one is returned meanwhile), and a per-caller limit.
+// One attempt per market and user every 20 s, or every 4 s after a failed one (the answer of the last one is returned
+// meanwhile), and a per-caller limit.
 
 import { NextResponse } from "next/server";
 import { PublicKey, Transaction, type TransactionInstruction } from "@solana/web3.js";
@@ -37,10 +38,12 @@ export async function POST(req: Request) {
   }
   const key = `${market.toBase58()}:${user?.toBase58() ?? ""}`;
   const now = Date.now();
+  // the last answer stands for 20 s if it did something or found nothing to do, and for 4 s if it failed (the usual
+  // failure is that the oracle has not yet published a price at or after the market's time: worth trying again soon)
   const hit = recent.get(key);
-  if (hit && now - hit.at < 20_000) {
+  if (hit) {
     const a = await hit.answer;
-    return NextResponse.json(a.body, { status: a.status });
+    if (now - hit.at < (a.status === 200 ? 20_000 : 4_000)) return NextResponse.json(a.body, { status: a.status });
   }
   const answer = attempt(market, user).catch((): Answer => ({ status: 502, body: { error: "The network did not answer. It will be tried again." } }));
   recent.set(key, { at: now, answer });
