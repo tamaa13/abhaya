@@ -13,7 +13,7 @@ use crate::{
         book,
         ctx::{MarginCtx, MarketSnap},
         fills::*,
-        risk::{account_risk, funding_e6, funding_owed_e12, loss_owed_e12, require_initial},
+        risk::{account_risk, funding_e6, funding_owed_e12, initial_ok, loss_owed_e12, require_initial},
     },
     error::AbhayaError,
     events::*,
@@ -336,6 +336,13 @@ fn place_impl<'info>(ctx: Context<'info, PlaceOrder<'info>>, orders: &[OrderArgs
     let mut u = ctx.accounts.user.load_mut()?;
     let now = clock_now;
     let oracle_e6 = if m.is_perp() { mctx.oracle(m.asset as usize)?.price_e6 } else { 0 };
+    // R1: maintenance health before the orders, for the reduce-only path below
+    let before = if m.is_perp() && u.perps.iter().any(|p| p.base_lots != 0) {
+        mctx.put_market(MarketSnap::of(market_key, &m))?;
+        Some(account_risk(&u, &cfg, &mctx, false, false)?)
+    } else {
+        None
+    };
     let mut all_reduce = true;
     for o in orders {
         let r = execute_order(&cfg, market_key, &mut m, user_key, &mut u, *o, ctx.remaining_accounts, now, oracle_e6)?;
@@ -343,8 +350,19 @@ fn place_impl<'info>(ctx: Context<'info, PlaceOrder<'info>>, orders: &[OrderArgs
     }
     mctx.put_market(MarketSnap::of(market_key, &m))?;
     if all_reduce {
-        // closing perp risk is always allowed (free cash must still be >= 0)
+        // Reducing perp risk is allowed below IM, but it must not move value out of an
+        // under-margined account (R1: dumping a position to a sibling at the band edge):
+        // free cash >= 0, and unless the account now passes the initial check, equity stays >= 0
+        // and maintenance health E - MM does not get worse.
         require!(u.collateral_e6 >= u.locked_e6 as i64, AbhayaError::InsufficientCollateral);
+        if let Some(b) = before {
+            if !initial_ok(&u, &cfg, &mctx)? {
+                let after = account_risk(&u, &cfg, &mctx, false, false)?;
+                let health_before = b.equity_e6 as i128 - b.mm_e6 as i128;
+                let health_after = after.equity_e6 as i128 - after.mm_e6 as i128;
+                require!(after.equity_e6 >= 0 && health_after >= health_before, AbhayaError::InsufficientMargin);
+            }
+        }
     } else {
         require_initial(&u, &cfg, &mctx)?;
     }

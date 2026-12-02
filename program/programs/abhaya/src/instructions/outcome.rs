@@ -110,7 +110,15 @@ pub fn handle_claim(ctx: Context<Claim>) -> Result<()> {
     if payout > 0 {
         m.escrow_e6 = m.escrow_e6.checked_sub(payout).ok_or(AbhayaError::MathOverflow)?;
         m.open_pairs = m.open_pairs.checked_sub(contracts).ok_or(AbhayaError::MathOverflow)?;
-        u.collateral_e6 += payout as i64;
+        // R5 / L6: an account bailed out by resolve_bankruptcy repays its debt first; the
+        // repayment goes to the market fee pool, which sweep_fees moves to the insurance fund
+        let repay = payout.min(u.debt_e6);
+        if repay > 0 {
+            u.debt_e6 -= repay;
+            m.fees_e6 = m.fees_e6.saturating_add(repay);
+            emit!(DebtRepaid { user: uk, market: mk, amount_e6: repay, debt_after_e6: u.debt_e6 });
+        }
+        u.collateral_e6 += (payout - repay) as i64;
     }
     u.legs[i] = OutcomePosition::default();
     u.leg_count = u.leg_count.saturating_sub(1);

@@ -136,6 +136,17 @@ pub mod abhaya {
         instructions::perp::handle_liquidate(ctx, max_lots)
     }
 
+    /// Permissionless bad-debt waterfall for a flat, cash-short account.
+    pub fn resolve_bankruptcy(ctx: Context<ResolveBankruptcy>) -> Result<()> {
+        instructions::perp::handle_resolve_bankruptcy(ctx)
+    }
+
+    /// Permissionless: cancel the resting orders (on one market) of an account that fails the
+    /// initial check with its orders counted.
+    pub fn cancel_unbacked<'info>(ctx: Context<'info, CancelUnbacked<'info>>) -> Result<()> {
+        instructions::perp::handle_cancel_unbacked(ctx)
+    }
+
     // ---------- outcomes ----------
 
     /// Permissionless: settle with the first Full-verified Pyth update with publish_time >= T.

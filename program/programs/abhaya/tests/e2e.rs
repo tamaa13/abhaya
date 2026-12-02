@@ -55,7 +55,7 @@ fn perp_trade_margin_withdraw() {
 
     // a resting bid that would need far more margin than alice has
     let ix = env.order_ix(&alice, perp, order(ORDER_BID, sol_ticks(70_000), 1_000_000, ORDER_LIMIT), &ctx, &[]);
-    env.fails_with(&[ix], &[&p, &alice], E::InsufficientMargin);
+    env.fails_with(&[ix], &[&p, &alice], E::InsufficientCollateral); // resting orders need free cash (R2)
     // a margin check without the oracle fails closed
     let ix = env.order_ix(&alice, perp, order(ORDER_BID, sol_ticks(70_000), 10, ORDER_LIMIT), &[perp], &[]);
     env.fails_with(&[ix], &[&p, &alice], E::MissingMarginAccount);
@@ -146,18 +146,27 @@ fn liquidation_and_insurance() {
     assert_eq!(env.user(&ul).perps[0].base_lots, 13_000);
     env.check_conservation(&users, &[perp]);
 
-    // carol: -13.9% crash, negative equity -> insurance covers it
+    // carol: -13.9% crash, negative equity -> liquidated flat, then resolve_bankruptcy: insurance covers it
     env.set_price(SOL, raw(62_000), env.now);
     let ins_before = env.token_balance(&insurance_pda());
     let ix = env.liquidate_ix(&liq, uc, perp, 13_000, &ctx);
     env.ok(&[ix], &[&p, &liq]);
     let ev = &env.events::<Liquidated>()[0];
     assert!(ev.equity_before_e6 < 0, "expected negative equity, got {}", ev.equity_before_e6);
-    assert!(ev.insurance_used_e6 > 0);
-    assert_eq!(env.token_balance(&insurance_pda()), ins_before - ev.insurance_used_e6);
-    assert_eq!(env.user(&uc).collateral_e6, 0, "insurance tops equity up to exactly zero");
-    assert_eq!(env.config().total_insurance_paid_e6, ev.insurance_used_e6);
+    assert!(env.user(&uc).collateral_e6 < 0, "liquidation alone covers nothing");
     env.check_conservation(&users, &[perp]);
+    let ix = env.resolve_ix(uc);
+    env.ok(&[ix], &[&p]);
+    let r = &env.events::<BankruptcyResolved>()[0];
+    assert!(r.insurance_e6 > 0 && r.insurance_e6 == r.deficit_e6);
+    assert_eq!(env.token_balance(&insurance_pda()), ins_before - r.insurance_e6);
+    assert_eq!(env.user(&uc).collateral_e6, 0, "insurance tops the cash up to exactly zero");
+    assert_eq!(env.user(&uc).debt_e6, r.deficit_e6, "the covered amount is recorded as debt");
+    assert_eq!(env.config().total_insurance_paid_e6, r.insurance_e6);
+    let ix = env.resolve_ix(uc);
+    env.fails_with(&[ix], &[&p], E::NotBankrupt);
+    env.check_conservation(&users, &[perp]);
+    env.check_no_shortfall(&users, &[perp], [62_000_000, 60_000_000_000]);
 }
 
 #[test]
@@ -473,6 +482,8 @@ fn worst_case_compute_units() {
     env.set_price(SOL, raw(52_000), env.now);
     env.set_price(1, 4_400_000_000_000, env.now);
     let ix = env.liquidate_ix(&liq, uw, btc_perp, 1_000, &ctx);
+    env.fails_with(&[ix], &[&p, &liq], E::MissingMarginAccount); // resting SOL orders: SOL market must be writable
+    let ix = env.liquidate_ix_w(&liq, uw, btc_perp, 1_000, &ctx, &[sol_perp]);
     env.ok(&[ix], &[&p, &liq]);
     let liq_ok = true;
     let cu_liq = env.last_cu;
@@ -709,15 +720,19 @@ fn bad_debt_gap_through_bankruptcy() {
         let ix = env.liquidate_ix(&liq, ua, perp, 13_000, &ctx);
         env.ok(&[ix], &[&p, &liq]);
         let ev = env.events::<Liquidated>().into_iter().next().unwrap();
-        let soc = env.events::<SocializedLoss>();
         let users = [ua, ub, ul];
         env.check_conservation(&users, &[perp]);
+        // the waterfall runs in resolve_bankruptcy (permissionless) once the account is flat
+        let ix = env.resolve_ix(ua);
+        env.ok(&[ix], &[&p]);
+        let res = env.events::<BankruptcyResolved>().into_iter().next().unwrap();
+        let soc = env.events::<SocializedLoss>();
         let a = env.user(&ua);
         let notional = 13_000u64 * 60_000_000 / 1_000;
         let liq_half = (notional / 100).div_ceil(1) / 2; // 1% fee, half
         println!(
             "insurance {insurance_usdc} USDC: equity_before {} insurance_used {} (fund {} -> {}), socialized {:?}, bankrupt collateral after {}",
-            ev.equity_before_e6, ev.insurance_used_e6, ins0, env.token_balance(&insurance_pda()), soc.first().map(|e| (e.amount_e6, e.per_lot_e12, e.paying_side)), a.collateral_e6
+            ev.equity_before_e6, res.insurance_e6, ins0, env.token_balance(&insurance_pda()), soc.first().map(|e| (e.amount_e6, e.per_lot_e12, e.paying_side)), a.collateral_e6
         );
         assert!(ev.equity_before_e6 < 0);
         assert_eq!(a.collateral_e6, 0, "the bankrupt account ends at exactly zero");
@@ -727,11 +742,12 @@ fn bad_debt_gap_through_bankruptcy() {
         assert_eq!(env.user(&ul).collateral_e6, liq_coll0, "liquidator gets no reward from a bankrupt account");
         let _ = liq_half;
         let deficit = (-ev.equity_before_e6) as u64;
+        assert_eq!((res.deficit_e6, a.debt_e6), (deficit, deficit));
         if insurance_usdc >= 1_000 {
-            assert_eq!(ev.insurance_used_e6, deficit);
+            assert_eq!(res.insurance_e6, deficit);
             assert!(soc.is_empty());
         } else {
-            assert_eq!(ev.insurance_used_e6, 10 * USDC);
+            assert_eq!(res.insurance_e6, 10 * USDC);
             let s = &soc[0];
             assert_eq!((s.paying_side, s.amount_e6, s.open_interest_lots), (1, deficit - 10 * USDC, 13_000));
             assert_eq!(env.config().total_socialized_e6, s.amount_e6);
@@ -747,12 +763,7 @@ fn bad_debt_gap_through_bankruptcy() {
             env.check_conservation(&users, &[perp]);
         }
         // no uncovered shortfall either way: every positive balance is backed by the vault
-        let vault = env.token_balance(&vault_pda()) as i128;
-        let owed_positive: i128 = users.iter().map(|u| env.user(u)).map(|x| {
-            let upnl: i128 = x.perps.iter().map(|p| p.base_lots as i128 * 60_000_000 / 1000 + p.quote_e6 as i128).sum();
-            (x.collateral_e6 as i128 + upnl).max(0)
-        }).sum::<i128>() + env.market(&perp).fees_e6 as i128;
-        assert!(owed_positive <= vault + 1, "shortfall {} (vault {vault})", owed_positive - vault);
+        env.check_no_shortfall(&users, &[perp], [60_000_000, 60_000_000_000]);
     }
 }
 

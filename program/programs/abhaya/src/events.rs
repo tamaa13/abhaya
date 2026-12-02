@@ -102,6 +102,29 @@ pub struct SocializedLoss {
     pub open_interest_lots: u64,
 }
 
+/// Bad-debt waterfall, run by resolve_bankruptcy once the account holds no perp and no resting
+/// perp order. deficit = cash shortfall (locked - collateral).
+#[event]
+pub struct BankruptcyResolved {
+    pub user: Pubkey,
+    pub deficit_e6: u64,
+    pub insurance_e6: u64,
+    /// Socialized per asset (0 SOL, 1 BTC) to the side opposite the liquidated position.
+    pub socialized_e6: [u64; 2],
+    pub bad_debt_e6: u64,
+    pub debt_after_e6: u64,
+}
+
+/// A claim credited to an account with debt repays the debt first (into the market fee pool,
+/// swept to the insurance fund).
+#[event]
+pub struct DebtRepaid {
+    pub user: Pubkey,
+    pub market: Pubkey,
+    pub amount_e6: u64,
+    pub debt_after_e6: u64,
+}
+
 #[event]
 pub struct MarketClosed {
     pub market: Pubkey,

@@ -79,6 +79,52 @@
       ]
     },
     {
+      "name": "cancel_unbacked",
+      "docs": [
+        "Permissionless: cancel the resting orders (on one market) of an account that fails the",
+        "initial check with its orders counted."
+      ],
+      "discriminator": [
+        234,
+        237,
+        49,
+        216,
+        181,
+        186,
+        203,
+        49
+      ],
+      "accounts": [
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "target",
+          "writable": true
+        },
+        {
+          "name": "market",
+          "writable": true
+        }
+      ],
+      "args": []
+    },
+    {
       "name": "claim",
       "docs": [
         "Permissionless crank: pay out a settled leg."
@@ -802,7 +848,6 @@
         },
         {
           "name": "config",
-          "writable": true,
           "pda": {
             "seeds": [
               {
@@ -830,50 +875,6 @@
         {
           "name": "perp_market",
           "writable": true
-        },
-        {
-          "name": "vault",
-          "writable": true,
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  118,
-                  97,
-                  117,
-                  108,
-                  116
-                ]
-              }
-            ]
-          }
-        },
-        {
-          "name": "insurance",
-          "writable": true,
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  105,
-                  110,
-                  115,
-                  117,
-                  114,
-                  97,
-                  110,
-                  99,
-                  101
-                ]
-              }
-            ]
-          }
-        },
-        {
-          "name": "token_program",
-          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
         }
       ],
       "args": [
@@ -1154,6 +1155,100 @@
           "type": "u64"
         }
       ]
+    },
+    {
+      "name": "resolve_bankruptcy",
+      "docs": [
+        "Permissionless bad-debt waterfall for a flat, cash-short account."
+      ],
+      "discriminator": [
+        82,
+        253,
+        187,
+        29,
+        102,
+        19,
+        35,
+        248
+      ],
+      "accounts": [
+        {
+          "name": "config",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "target",
+          "writable": true
+        },
+        {
+          "name": "sol_perp_market",
+          "writable": true
+        },
+        {
+          "name": "btc_perp_market",
+          "writable": true
+        },
+        {
+          "name": "vault",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "insurance",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  105,
+                  110,
+                  115,
+                  117,
+                  114,
+                  97,
+                  110,
+                  99,
+                  101
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "token_program",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        }
+      ],
+      "args": []
     },
     {
       "name": "resume_market",
@@ -1724,6 +1819,19 @@
   ],
   "events": [
     {
+      "name": "BankruptcyResolved",
+      "discriminator": [
+        94,
+        86,
+        196,
+        195,
+        106,
+        72,
+        227,
+        169
+      ]
+    },
+    {
       "name": "Claimed",
       "discriminator": [
         217,
@@ -1734,6 +1842,19 @@
         150,
         248,
         33
+      ]
+    },
+    {
+      "name": "DebtRepaid",
+      "discriminator": [
+        145,
+        11,
+        56,
+        225,
+        154,
+        212,
+        54,
+        105
       ]
     },
     {
@@ -2079,6 +2200,21 @@
       "code": 6031,
       "name": "RollWindow",
       "msg": "Outside the auto-roll window before expiry"
+    },
+    {
+      "code": 6032,
+      "name": "StillHasPositions",
+      "msg": "Account still holds a perp position or resting perp orders"
+    },
+    {
+      "code": 6033,
+      "name": "NotBankrupt",
+      "msg": "Account is not bankrupt (collateral covers its reservations)"
+    },
+    {
+      "code": 6034,
+      "name": "AccountHealthy",
+      "msg": "Account passes the initial margin check; its orders cannot be cancelled by others"
     }
   ],
   "types": [
@@ -2330,6 +2466,50 @@
       }
     },
     {
+      "name": "BankruptcyResolved",
+      "docs": [
+        "Bad-debt waterfall, run by resolve_bankruptcy once the account holds no perp and no resting",
+        "perp order. deficit = cash shortfall (locked - collateral)."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "user",
+            "type": "pubkey"
+          },
+          {
+            "name": "deficit_e6",
+            "type": "u64"
+          },
+          {
+            "name": "insurance_e6",
+            "type": "u64"
+          },
+          {
+            "name": "socialized_e6",
+            "docs": [
+              "Socialized per asset (0 SOL, 1 BTC) to the side opposite the liquidated position."
+            ],
+            "type": {
+              "array": [
+                "u64",
+                2
+              ]
+            }
+          },
+          {
+            "name": "bad_debt_e6",
+            "type": "u64"
+          },
+          {
+            "name": "debt_after_e6",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
       "name": "Claimed",
       "type": {
         "kind": "struct",
@@ -2473,6 +2653,34 @@
                 2
               ]
             }
+          }
+        ]
+      }
+    },
+    {
+      "name": "DebtRepaid",
+      "docs": [
+        "A claim credited to an account with debt repays the debt first (into the market fee pool,",
+        "swept to the insurance fund)."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "user",
+            "type": "pubkey"
+          },
+          {
+            "name": "market",
+            "type": "pubkey"
+          },
+          {
+            "name": "amount_e6",
+            "type": "u64"
+          },
+          {
+            "name": "debt_after_e6",
+            "type": "u64"
           }
         ]
       }
@@ -3519,6 +3727,13 @@
           {
             "name": "late",
             "type": "bool"
+          },
+          {
+            "name": "expiry_ts",
+            "docs": [
+              "The market's expiry T, so lag = publish_time - expiry_ts is auditable after close."
+            ],
+            "type": "i64"
           }
         ]
       }
@@ -3704,11 +3919,43 @@
             }
           },
           {
-            "name": "_reserved",
+            "name": "debt_e6",
+            "docs": [
+              "Covered by insurance / socialization in resolve_bankruptcy; repaid first from later claims."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "liq_loss_e6",
+            "docs": [
+              "Realized losses (incl. fees) from liquidations, by asset, since the last resolution: the",
+              "weights for routing a socialized loss to the asset that produced it."
+            ],
+            "type": {
+              "array": [
+                "u64",
+                2
+              ]
+            }
+          },
+          {
+            "name": "liq_side",
+            "docs": [
+              "Side of the liquidated position by asset (1 long, 2 short; 0 none)."
+            ],
             "type": {
               "array": [
                 "u8",
-                32
+                2
+              ]
+            }
+          },
+          {
+            "name": "_pad2",
+            "type": {
+              "array": [
+                "u8",
+                6
               ]
             }
           }

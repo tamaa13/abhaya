@@ -81,6 +81,10 @@ pub fn handle_roll_protection<'info>(ctx: Context<'info, RollProtection<'info>>,
     require!(nm.asset == om.asset && nm.side == om.side && nm.expiry_ts > om.expiry_ts, AbhayaError::WrongMarket);
     // M2: a roll keeps the same protection: same strike, at most the old size
     require!(nm.strike_e6 == om.strike_e6, AbhayaError::WrongMarket);
+    // R4a: the new expiry must lie beyond the new leg's own roll window, so a freshly rolled leg
+    // can never be rolled again in the same window (no chain of near-identical expiries)
+    let new_window = ROLL_WINDOW_MAX_SEC.min((nm.expiry_ts - nm.created_ts) / 4);
+    require!(nm.expiry_ts - om.expiry_ts > new_window, AbhayaError::WrongMarket);
     require!(om.status == STATUS_ACTIVE && nm.status == STATUS_ACTIVE, AbhayaError::MarketNotActive);
     let window = ROLL_WINDOW_MAX_SEC.min((om.expiry_ts - om.created_ts) / 4);
     require!(now < om.expiry_ts && now >= om.expiry_ts - window, AbhayaError::RollWindow);
@@ -114,7 +118,7 @@ pub fn handle_roll_protection<'info>(ctx: Context<'info, RollProtection<'info>>,
 
     // ---- 1. estimate ----
     let (_, close_cash) = if args.close_price_ticks > 0 {
-        estimate_ioc(&om, &uk, close_side, args.close_price_ticks, old_qty.unsigned_abs(), old_qty)?
+        estimate_ioc(&om, &uk, close_side, args.close_price_ticks, contracts, old_qty)?
     } else {
         (0, 0)
     };
@@ -139,10 +143,11 @@ pub fn handle_roll_protection<'info>(ctx: Context<'info, RollProtection<'info>>,
     let coll_before = u.collateral_e6;
     let mut closed = 0u64;
     if args.close_price_ticks > 0 {
+        // R4b: close exactly what is re-opened (the rest of the old leg is kept to settle)
         let close = OrderArgs {
             side: close_side,
             price_ticks: args.close_price_ticks,
-            qty_lots: old_qty.unsigned_abs(),
+            qty_lots: contracts,
             order_type: ORDER_IOC,
             client_order_id: 0,
             reduce_only: true,

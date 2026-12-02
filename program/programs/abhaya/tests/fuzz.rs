@@ -232,10 +232,23 @@ fn run(seed: u64, steps: usize) -> (usize, usize) {
             let liq = w.owners[6].insecure_clone();
             let target = w.users[rng.below(6) as usize];
             let a = rng.below(2) as usize;
-            let ix = w.env.liquidate_ix(&liq, target, w.perps[a], 1 + rng.below(30_000), &ctx);
+            let other = w.perps[1 - a];
+            let ix = w.env.liquidate_ix_w(&liq, target, w.perps[a], 1 + rng.below(30_000), &ctx, &[other]);
             let r = w.env.send(&[ix], &[&p, &liq]);
             if r.is_ok() {
-                println!("{tag}: liquidation ok");
+                // the keeper resolves a bankruptcy once the target is flat (often refused: fine)
+                let ix = w.env.resolve_ix(target);
+                if w.env.send(&[ix], &[&p]).is_ok() {
+                    println!("{tag}: liquidation + bankruptcy resolved");
+                }
+            }
+            if rng.chance(30) {
+                // anyone may cancel the orders of an account that fails the initial check
+                let m = w.perps[rng.below(2) as usize];
+                let ctx2 = w.ctx();
+                let ix = w.env.cancel_unbacked_ix(w.users[rng.below(6) as usize], m, &ctx2);
+                let _ = w.env.send(&[ix], &[&p]);
+                w.check(&format!("{tag} cancel_unbacked"));
             }
             r
         } else {
