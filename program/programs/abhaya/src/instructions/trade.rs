@@ -13,10 +13,11 @@ use crate::{
         book,
         ctx::{MarginCtx, MarketSnap},
         fills::*,
-        risk::{account_risk, funding_e6, funding_owed_e12, require_initial},
+        risk::{account_risk, funding_e6, funding_owed_e12, loss_owed_e12, require_initial},
     },
     error::AbhayaError,
     events::*,
+    math::margin::{MAX_LEG_QTY, MAX_PERP_LOTS},
     state::*,
 };
 use anchor_lang::prelude::*;
@@ -43,11 +44,16 @@ pub struct ExecResult {
     pub perp_reduce_only: bool,
 }
 
-/// Settle a perp position's funding into collateral at `cum`.
-pub fn settle_funding(u: &mut UserAccount, asset: usize, cum: i64) {
+/// Settle a perp position's funding and socialized loss into collateral (both rounded against
+/// the account), then move every snapshot to the market's current indices.
+pub fn settle_funding(u: &mut UserAccount, asset: usize, cum: i64, cum_loss_long: i64, cum_loss_short: i64) {
     let owed = funding_e6(funding_owed_e12(&u.perps[asset], cum));
     u.collateral_e6 -= owed;
     u.perps[asset].funding_snapshot = cum;
+    let loss = funding_e6(loss_owed_e12(u, asset, cum_loss_long, cum_loss_short));
+    u.collateral_e6 -= loss;
+    u.loss_snap_long[asset] = cum_loss_long;
+    u.loss_snap_short[asset] = cum_loss_short;
 }
 
 /// Validate, match and (optionally) rest one order. `u` is the taker, already borrowed.
@@ -73,13 +79,18 @@ pub fn execute_order<'info>(
 
     if is_perp {
         require!(args.price_ticks > 0 && args.price_ticks <= u32::MAX as u64, AbhayaError::BadPrice);
-        settle_funding(u, a, m.cum_funding);
+        settle_funding(u, a, m.cum_funding, m.cum_loss_long, m.cum_loss_short);
         if args.reduce_only {
             let b = u.perps[a].base_lots;
             let reducing = (b > 0 && args.side == ORDER_ASK) || (b < 0 && args.side == ORDER_BID);
             require!(reducing, AbhayaError::ReduceOnlyViolation);
             qty = qty.min(b.unsigned_abs());
         }
+        // A. position cap: worst case (position + every resting order + this one) stays inside
+        // the margin engine's exact range (MAX_PERP_LOTS)
+        let p = &u.perps[a];
+        let worst = p.base_lots.unsigned_abs() as u128 + p.open_bid_lots as u128 + p.open_ask_lots as u128 + qty as u128;
+        require!(worst <= MAX_PERP_LOTS as u128, AbhayaError::BadQty);
     } else {
         require!(args.price_ticks >= 1 && args.price_ticks <= OUTCOME_MAX_TICKS, AbhayaError::BadPrice);
         require!(now < m.expiry_ts, AbhayaError::MarketExpired);
@@ -90,6 +101,9 @@ pub fn execute_order<'info>(
             require!(reducing, AbhayaError::ReduceOnlyViolation);
             qty = qty.min(q.unsigned_abs());
         }
+        let l = &u.legs[leg_i];
+        let worst = l.qty.unsigned_abs() as u128 + l.open_bid_lots as u128 + l.open_ask_lots as u128 + qty as u128;
+        require!(worst <= MAX_LEG_QTY as u128, AbhayaError::BadQty);
     }
     if args.order_type == ORDER_POST_ONLY {
         require!(!book::crosses(m, args.side, args.price_ticks), AbhayaError::PostOnlyWouldCross);
@@ -128,7 +142,7 @@ pub fn execute_order<'info>(
             let mk: &mut UserAccount = &mut mk_ref;
             if is_perp {
                 let notional = perp_notional(fill, best.price_ticks, m.tick_e6, m.lots_per_unit)?;
-                settle_funding(mk, a, m.cum_funding);
+                settle_funding(mk, a, m.cum_funding, m.cum_loss_long, m.cum_loss_short);
                 let (mb, tb) = (mk.perps[a].base_lots, u.perps[a].base_lots);
                 apply_perp_fill(&mut mk.perps[a], &mut mk.collateral_e6, !taker_buys, fill, notional)?;
                 apply_perp_fill(&mut u.perps[a], &mut u.collateral_e6, taker_buys, fill, notional)?;
@@ -193,6 +207,9 @@ pub fn execute_order<'info>(
 
     let mut res = ExecResult { filled_lots: filled, ..Default::default() };
     if remaining_qty > 0 && args.order_type != ORDER_IOC {
+        if book::side_len(m, args.side) == BOOK_SIDE {
+            evict_worst(m, &market_key, args.side, args.price_ticks, user_key, u, remaining)?;
+        }
         let order_id = m.next_order_id;
         m.next_order_id += 1;
         book::insert(m, args.side, Order { user: user_key, order_id, client_order_id: args.client_order_id, price_ticks: args.price_ticks, qty_lots: remaining_qty })?;
@@ -223,6 +240,38 @@ pub fn execute_order<'info>(
         maybe_free_leg(u, leg_i, m);
     }
     Ok(res)
+}
+
+/// Book side full: if the new order is strictly better priced than the worst resting order,
+/// cancel that worst order (releasing its owner's reservation) to make room. The owner's
+/// UserAccount must be in remaining_accounts (writable), or be the taker; otherwise BookFull.
+/// This stops 64 cheap far-away orders from locking a market maker out of the book.
+fn evict_worst<'info>(
+    m: &mut Market,
+    market_key: &Pubkey,
+    side: u8,
+    price_ticks: u64,
+    user_key: Pubkey,
+    u: &mut UserAccount,
+    remaining: &'info [AccountInfo<'info>],
+) -> Result<()> {
+    let idx = BOOK_SIDE - 1;
+    let worst = if side == ORDER_BID { m.bids[idx] } else { m.asks[idx] };
+    let better = if side == ORDER_BID { price_ticks > worst.price_ticks } else { price_ticks < worst.price_ticks };
+    require!(better, AbhayaError::BookFull);
+    if worst.user == user_key {
+        book::remove(m, side, idx);
+        release_order(u, m, market_key, side, &worst, false)?;
+    } else {
+        let info = remaining.iter().find(|ai| ai.key() == worst.user).ok_or(AbhayaError::BookFull)?;
+        require!(info.is_writable, AbhayaError::BookFull);
+        let loader = AccountLoader::<UserAccount>::try_from(info)?;
+        let mut owner = loader.load_mut()?;
+        book::remove(m, side, idx);
+        release_order(&mut owner, m, market_key, side, &worst, true)?;
+    }
+    emit!(OrderCancelled { market: *market_key, user: worst.user, order_id: worst.order_id, client_order_id: worst.client_order_id, remaining_lots: worst.qty_lots });
+    Ok(())
 }
 
 /// Release what a resting order reserved (its owner is `u`). `free_slot`: free the outcome leg

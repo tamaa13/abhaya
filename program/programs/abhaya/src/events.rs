@@ -86,6 +86,20 @@ pub struct Claimed {
     pub payout_e6: u64,
 }
 
+/// Bad-debt waterfall step 3: the deficit left after the bankrupt account's collateral and the
+/// insurance fund is charged pro-rata to the opposite side of the perp market.
+#[event]
+pub struct SocializedLoss {
+    pub market: Pubkey,
+    pub bankrupt: Pubkey,
+    /// 0 = longs pay, 1 = shorts pay.
+    pub paying_side: u8,
+    pub amount_e6: u64,
+    /// Charged per lot, 1e-12 USDC (rounded up).
+    pub per_lot_e12: i64,
+    pub open_interest_lots: u64,
+}
+
 #[event]
 pub struct MarketClosed {
     pub market: Pubkey,

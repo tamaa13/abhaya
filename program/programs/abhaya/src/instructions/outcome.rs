@@ -67,6 +67,8 @@ pub fn handle_settle_outcome(ctx: Context<SettleOutcome>) -> Result<()> {
     require!(msg.feed_id == cfg.assets[m.asset as usize].feed_id, AbhayaError::BadOracle);
     require!(msg.publish_time >= m.expiry_ts, AbhayaError::BadOracle);
     require!(msg.price > 0, AbhayaError::BadOracle);
+    // C. same confidence rule as every other oracle read: conf <= 2% of price
+    require!((msg.conf as u128) * 50 <= msg.price as u128, AbhayaError::BadOracle);
     let outcome = outcome_of(m.side, cmp_pyth_strike(msg.price, msg.exponent, m.strike_e6));
     let late = msg.publish_time > m.expiry_ts + SETTLE_LATE_SEC;
     m.settle_price_e6 = pyth_to_e6(msg.price, msg.exponent)?;

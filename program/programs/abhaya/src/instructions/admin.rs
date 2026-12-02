@@ -71,6 +71,15 @@ pub fn handle_set_asset<'info>(ctx: Context<'info, SetAsset<'info>>, asset_id: u
     let pu = Account::<PriceUpdateV2>::try_from(ctx.accounts.oracle.as_ref()).map_err(|_| error!(AbhayaError::BadOracle))?;
     require!(pu.price_message.feed_id == p.feed_id, AbhayaError::BadOracle);
 
+    {
+        // B. once the perp market exists, lots/tick are frozen: changing them would silently
+        // re-scale every open position's notional
+        let c = ctx.accounts.config.load()?;
+        let ac = &c.assets[a];
+        if ac.perp_market != Pubkey::default() {
+            require!(ac.lots_per_unit == p.lots_per_unit && ac.tick_e6 == p.tick_e6, AbhayaError::InvalidParams);
+        }
+    }
     let (mult, ln) = build_grid(p.range_bps as u64, grid_n);
     let (up, dn) = strike_eps_ln(p.strike_eps_bps as u64);
     let mut c = ctx.accounts.config.load_mut()?;

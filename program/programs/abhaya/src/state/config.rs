@@ -75,7 +75,11 @@ pub struct Config {
     pub mint_bump: u8,
     pub layout_version: u8,
     pub _pad: [u8; 7],
-    pub _reserved: [u8; 64],
+    /// Socialized to the opposite side after insurance (bad-debt waterfall step 3).
+    pub total_socialized_e6: u64,
+    /// Uncovered bad debt (step 4: insurance empty and no opposite open interest).
+    pub bad_debt_e6: u64,
+    pub _reserved: [u8; 48],
     pub assets: [AssetConfig; 2],
 }
 

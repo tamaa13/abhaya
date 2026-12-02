@@ -58,7 +58,10 @@ pub struct UserAccount {
     /// Indexed by asset id (0 SOL, 1 BTC).
     pub perps: [PerpPosition; 2],
     pub legs: [OutcomePosition; 8],
-    pub _reserved: [u8; 64],
+    /// Market.cum_loss_long / cum_loss_short at the last settlement, by asset.
+    pub loss_snap_long: [i64; 2],
+    pub loss_snap_short: [i64; 2],
+    pub _reserved: [u8; 32],
 }
 
 const _: () = assert!(core::mem::size_of::<PerpPosition>() == 48);

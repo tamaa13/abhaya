@@ -130,7 +130,7 @@ pub fn handle_withdraw<'info>(ctx: Context<'info, Withdraw<'info>>, amount_e6: u
         for a in 0..MAX_ASSETS {
             if u.perps[a].base_lots != 0 {
                 let pm = mctx.market(&cfg.assets[a].perp_market).ok_or(AbhayaError::MissingMarginAccount)?;
-                settle_funding(&mut u, a, pm.cum_funding);
+                settle_funding(&mut u, a, pm.cum_funding, pm.cum_loss_long, pm.cum_loss_short);
             }
         }
         u.collateral_e6 -= amount_e6 as i64;

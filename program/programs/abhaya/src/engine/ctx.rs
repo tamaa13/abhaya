@@ -23,6 +23,8 @@ pub struct MarketSnap {
     pub best_ask_ticks: u64,
     pub tick_e6: u64,
     pub cum_funding: i64,
+    pub cum_loss_long: i64,
+    pub cum_loss_short: i64,
 }
 
 impl MarketSnap {
@@ -41,6 +43,8 @@ impl MarketSnap {
             best_ask_ticks: if m.ask_count > 0 { m.asks[0].price_ticks } else { 0 },
             tick_e6: m.tick_e6,
             cum_funding: m.cum_funding,
+            cum_loss_long: m.cum_loss_long,
+            cum_loss_short: m.cum_loss_short,
         }
     }
 }
