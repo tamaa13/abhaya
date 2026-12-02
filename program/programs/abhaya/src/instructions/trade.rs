@@ -66,6 +66,7 @@ pub fn execute_order<'info>(
     args: OrderArgs,
     remaining: &'info [AccountInfo<'info>],
     now: i64,
+    oracle_e6: u64,
 ) -> Result<ExecResult> {
     require!(m.status == STATUS_ACTIVE, AbhayaError::MarketNotActive);
     require!(args.side <= ORDER_ASK && args.order_type <= ORDER_POST_ONLY, AbhayaError::InvalidParams);
@@ -77,8 +78,11 @@ pub fn execute_order<'info>(
     let mut leg_i = usize::MAX;
     let base_before = u.perps[a].base_lots;
 
+    let band = perp_band_bps(cfg, a);
     if is_perp {
         require!(args.price_ticks > 0 && args.price_ticks <= u32::MAX as u64, AbhayaError::BadPrice);
+        // C1: perp orders must be priced within the band around the oracle
+        require!(in_band(args.price_ticks * m.tick_e6, oracle_e6, band), AbhayaError::BadPrice);
         settle_funding(u, a, m.cum_funding, m.cum_loss_long, m.cum_loss_short);
         if args.reduce_only {
             let b = u.perps[a].base_lots;
@@ -134,6 +138,15 @@ pub fn execute_order<'info>(
             return err!(AbhayaError::MakerAccountMissing);
         };
         require!(maker_info.is_writable, AbhayaError::MakerAccountMissing);
+        if is_perp && !in_band(best.price_ticks * m.tick_e6, oracle_e6, band) {
+            // C1: a resting order the oracle has moved away from is cancelled, never filled
+            let loader = AccountLoader::<UserAccount>::try_from(maker_info)?;
+            let mut mk = loader.load_mut()?;
+            let o = book::remove(m, opp, 0);
+            release_order(&mut mk, m, &market_key, opp, &o, true)?;
+            emit!(OrderCancelled { market: market_key, user: o.user, order_id: o.order_id, client_order_id: o.client_order_id, remaining_lots: o.qty_lots });
+            continue;
+        }
         let fill = remaining_qty.min(best.qty_lots);
         let mut taker_fee = 0u64;
         {
@@ -274,6 +287,18 @@ fn evict_worst<'info>(
     Ok(())
 }
 
+/// Perp price band around the oracle (bps): twice the asset's IM buffer (SOL 5%, BTC 2.5%).
+pub fn perp_band_bps(cfg: &Config, asset: usize) -> u64 {
+    2 * cfg.assets[asset].buffer_bps as u64
+}
+
+/// |price - oracle| <= band. Exact integer comparison.
+pub fn in_band(price_e6: u64, oracle_e6: u64, band_bps: u64) -> bool {
+    let p = price_e6 as u128 * 10_000;
+    let s = oracle_e6 as u128;
+    p >= s * (10_000 - band_bps as u128) && p <= s * (10_000 + band_bps as u128)
+}
+
 /// Release what a resting order reserved (its owner is `u`). `free_slot`: free the outcome leg
 /// slot if it is now flat with no orders (false while that slot is still being used).
 pub fn release_order(u: &mut UserAccount, m: &mut Market, market_key: &Pubkey, side: u8, o: &Order, free_slot: bool) -> Result<()> {
@@ -310,9 +335,10 @@ fn place_impl<'info>(ctx: Context<'info, PlaceOrder<'info>>, orders: &[OrderArgs
     let mut m = ctx.accounts.market.load_mut()?;
     let mut u = ctx.accounts.user.load_mut()?;
     let now = clock_now;
+    let oracle_e6 = if m.is_perp() { mctx.oracle(m.asset as usize)?.price_e6 } else { 0 };
     let mut all_reduce = true;
     for o in orders {
-        let r = execute_order(&cfg, market_key, &mut m, user_key, &mut u, *o, ctx.remaining_accounts, now)?;
+        let r = execute_order(&cfg, market_key, &mut m, user_key, &mut u, *o, ctx.remaining_accounts, now, oracle_e6)?;
         all_reduce &= r.perp_reduce_only;
     }
     mctx.put_market(MarketSnap::of(market_key, &m))?;
@@ -413,8 +439,9 @@ pub fn handle_place_protected<'info>(ctx: Context<'info, PlaceProtected<'info>>,
     let now = clock_now;
     let lots_before = u.perps[pm.asset as usize].base_lots;
     let legs_before = u.legs.iter().find(|l| l.market == ok).map(|l| l.qty).unwrap_or(0);
-    execute_order(&cfg, ok, &mut om, user_key, &mut u, outcome, ctx.remaining_accounts, now)?;
-    execute_order(&cfg, pk, &mut pm, user_key, &mut u, perp, ctx.remaining_accounts, clock_now)?;
+    let oracle_e6 = mctx.oracle(pm.asset as usize)?.price_e6;
+    execute_order(&cfg, ok, &mut om, user_key, &mut u, outcome, ctx.remaining_accounts, now, 0)?;
+    execute_order(&cfg, pk, &mut pm, user_key, &mut u, perp, ctx.remaining_accounts, clock_now, oracle_e6)?;
     mctx.put_market(MarketSnap::of(pk, &pm))?;
     mctx.put_market(MarketSnap::of(ok, &om))?;
     let with = require_initial(&u, &cfg, &mctx)?;

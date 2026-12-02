@@ -63,6 +63,9 @@ pub fn handle_settle_outcome(ctx: Context<SettleOutcome>) -> Result<()> {
     require!(now >= m.expiry_ts, AbhayaError::MarketNotExpired);
     let pu = &ctx.accounts.price_update;
     let msg = &pu.price_message;
+    // H2: only the asset's configured price account (Pyth's sponsored feed) can settle; anyone
+    // posting their own Hermes update could otherwise pick a favourable tick after T
+    require!(pu.key() == cfg.assets[m.asset as usize].oracle, AbhayaError::BadOracle);
     require!(pu.verification_level == VerificationLevel::Full, AbhayaError::BadOracle);
     require!(msg.feed_id == cfg.assets[m.asset as usize].feed_id, AbhayaError::BadOracle);
     require!(msg.publish_time >= m.expiry_ts, AbhayaError::BadOracle);

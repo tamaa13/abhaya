@@ -37,7 +37,8 @@ pub fn read_asset_oracle<'info>(cfg: &Config, asset: usize, info: &'info Account
     require!(m.feed_id == ac.feed_id, AbhayaError::BadOracle);
     require!(m.publish_time + ac.max_oracle_age_sec as i64 >= clock_now, AbhayaError::BadOracle);
     let px = pyth_to_e6(m.price, m.exponent)?;
-    let conf = pyth_to_e6(m.conf.max(1) as i64, m.exponent).unwrap_or(0);
+    // a conf that doesn't convert is treated as infinitely wide (fails the check)
+    let conf = pyth_to_e6(m.conf.clamp(1, i64::MAX as u64) as i64, m.exponent).unwrap_or(u64::MAX);
     require!(conf <= px / 50, AbhayaError::BadOracle);
     Ok(OraclePx { price_e6: px, publish_time: m.publish_time, now: clock_now })
 }

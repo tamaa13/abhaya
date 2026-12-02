@@ -722,8 +722,11 @@ fn bad_debt_gap_through_bankruptcy() {
         assert!(ev.equity_before_e6 < 0);
         assert_eq!(a.collateral_e6, 0, "the bankrupt account ends at exactly zero");
         assert_eq!(env.market(&perp).fees_e6, fees0, "bankrupt: the fee-pool half of the liq fee is waived");
-        assert_eq!(env.user(&ul).collateral_e6, liq_coll0 + liq_half as i64, "liquidator gets its half and pays no loss");
-        let deficit = (-ev.equity_before_e6) as u64 + liq_half;
+        // H1: rewards come only from the target's remaining equity, never from insurance or
+        // socialized funds; a bankrupt target pays the liquidator nothing (and it pays no loss)
+        assert_eq!(env.user(&ul).collateral_e6, liq_coll0, "liquidator gets no reward from a bankrupt account");
+        let _ = liq_half;
+        let deficit = (-ev.equity_before_e6) as u64;
         if insurance_usdc >= 1_000 {
             assert_eq!(ev.insurance_used_e6, deficit);
             assert!(soc.is_empty());

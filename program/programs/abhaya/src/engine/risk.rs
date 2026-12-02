@@ -193,6 +193,14 @@ pub fn account_risk(u: &UserAccount, cfg: &Config, ctx: &MarginCtx, initial: boo
                 }
             }
         }
+        if with_open_orders && (pos.open_bid_lots != 0 || pos.open_ask_lots != 0) {
+            // C1: a resting order may fill anywhere inside the oracle band; pre-fund that
+            // immediate mark-to-oracle loss: band x resting notional (rounded up)
+            let band = 2 * ac.buffer_bps as u128;
+            let lots = pos.open_bid_lots as u128 + pos.open_ask_lots as u128;
+            let charge = (lots * px.price_e6 as u128 * band).div_ceil(ac.lots_per_unit as u128 * 10_000);
+            a_im = a_im.saturating_add(charge.min(u64::MAX as u128) as u64);
+        }
         equity += r.legs_credit_e6 as i128;
         im = im.saturating_add(a_im);
         mm = mm.saturating_add(a_mm);

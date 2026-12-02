@@ -139,28 +139,36 @@ pub fn handle_liquidate<'info>(ctx: Context<'info, Liquidate<'info>>, max_lots: 
         refresh_has_perp(&mut t);
         refresh_has_perp(&mut l);
 
-        // liquidation fee: half to the liquidator, half to the fee pool. A bankrupt account
-        // (equity cannot cover the full fee) pays only the liquidator's half: the fee-pool half
-        // would otherwise be paid by the insurance fund to itself.
+        // liquidation fee: half to the liquidator, half to the fee pool, paid ONLY out of the
+        // target's remaining equity. A bankrupt account pays the liquidator at most what equity
+        // is left and nothing to the pool, so insurance / socialized funds never pay rewards (H1).
         let fee = (notional as u128 * cfg.liq_fee_bps as u128).div_ceil(10_000) as u64;
-        let to_liq = fee / 2;
+        let half = fee / 2;
         mctx.put_market(MarketSnap::of(pk, &pm))?;
         let pre_fee = account_risk(&t, &cfg, &mctx, false, false)?;
-        let charged = if pre_fee.equity_e6 < fee as i64 { to_liq } else { fee };
-        t.collateral_e6 -= charged as i64;
+        let (to_liq, to_pool) = if pre_fee.equity_e6 >= fee as i64 {
+            (half, fee - half)
+        } else {
+            ((pre_fee.equity_e6.max(0) as u64).min(half), 0)
+        };
+        t.collateral_e6 -= (to_liq + to_pool) as i64;
         l.collateral_e6 += to_liq as i64;
-        pm.fees_e6 = pm.fees_e6.saturating_add(charged - to_liq);
+        pm.fees_e6 = pm.fees_e6.saturating_add(to_pool);
 
         // bad-debt waterfall (outcome legs still count for the target):
         // 1. own collateral (already applied)  2. insurance fund
         // 3. socialized loss to the opposite side  4. Config.bad_debt_e6
+        // H1: a deficit is covered only once it is REALIZED: the target holds no perp position on
+        // any asset. While positions remain, their unrealized loss is not paid for (liquidate the
+        // rest first); otherwise a 1-lot self-liquidation could buy a free option on insurance.
+        let flat = t.perps.iter().all(|p| p.base_lots == 0);
         let after = account_risk(&t, &cfg, &mctx, false, false)?;
-        let deficit = if after.equity_e6 < 0 { (-after.equity_e6) as u64 } else { 0 };
+        let deficit = if flat && after.equity_e6 < 0 { (-after.equity_e6) as u64 } else { 0 };
         let cover = deficit.min(ctx.accounts.insurance.amount);
         t.collateral_e6 += cover as i64;
         let rest = deficit - cover;
         let (mut socialized, mut bad_debt) = (0u64, 0u64);
-        if rest > 0 && t.perps[a].base_lots == 0 {
+        if rest > 0 {
             let oi = pm.open_interest_lots;
             if oi > 0 {
                 // the side that profited pays: shorts when a long went bankrupt, and vice versa.
