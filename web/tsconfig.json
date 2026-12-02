@@ -34,6 +34,12 @@
       ],
       "@abhaya/bots/mm/quotes": [
         "../bots/src/mm/quotes.ts"
+      ],
+      "@abhaya/program/idl.json": [
+        "../program/client/src/idl/abhaya.json"
+      ],
+      "@abhaya/program/idl": [
+        "../program/client/src/idl/abhaya.ts"
       ]
     },
     "allowImportingTsExtensions": true
