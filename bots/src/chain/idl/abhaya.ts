@@ -1795,6 +1795,19 @@ export type Abhaya = {
       ]
     },
     {
+      "name": "marketClosed",
+      "discriminator": [
+        86,
+        91,
+        119,
+        43,
+        94,
+        0,
+        217,
+        113
+      ]
+    },
+    {
       "name": "oracleRead",
       "discriminator": [
         234,
@@ -2875,6 +2888,33 @@ export type Abhaya = {
       }
     },
     {
+      "name": "marketClosed",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "market",
+            "type": "pubkey"
+          },
+          {
+            "name": "keeper",
+            "type": "pubkey"
+          },
+          {
+            "name": "settled",
+            "docs": [
+              "false = closed empty before expiry (ladder re-centring)."
+            ],
+            "type": "bool"
+          },
+          {
+            "name": "rentLamports",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
       "name": "oracleRead",
       "type": {
         "kind": "struct",
@@ -3643,6 +3683,14 @@ export type Abhaya = {
         ]
       },
       "value": "[230, 45, 246, 200, 180, 168, 95, 225, 166, 125, 180, 77, 193, 45, 229, 219, 51, 15, 122, 198, 107, 114, 220, 101, 138, 254, 223, 15, 74, 65, 91, 67]"
+    },
+    {
+      "name": "closeUnsettledBeforeExpirySec",
+      "docs": [
+        "An unsettled (empty) outcome market cannot be closed in the last 5 minutes before expiry."
+      ],
+      "type": "i64",
+      "value": "300"
     },
     {
       "name": "configSeed",
