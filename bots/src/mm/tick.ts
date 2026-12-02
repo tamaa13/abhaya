@@ -91,45 +91,60 @@ export async function mmTick(d: MmDeps, s: MmState, wallNow: number, markets: re
   const pinned = () => (pinnedP ??= accounts().then((a) => (a ? pinnedRollTargets(a, markets) : null)));
   let rollLegsP: Promise<ReturnType<typeof openRollLegs>> | undefined;
   const rollLegs = () => (rollLegsP ??= accounts().then((a) => (a ? openRollLegs(a, markets) : [])));
-  // Per-tick send budget: urgent books (perps, outcomes in their last 15 min) always go first and
-  // always get their requote; the rest share what is left and catch up on later ticks. Keeps a tick
-  // around TICK_MS × SEND_TPS sends, so near-expiry books are revisited every tick instead of once
-  // per ~2.5-minute pass over every book.
-  let sent = 0;
-  const budget = d.maxRequotesPerTick ?? Number.POSITIVE_INFINITY;
+  // Two phases (fix, 2 Dec 18:20Z): first decide what every book needs, then send in priority
+  // order under a per-tick budget, so no book can starve:
+  //   0 urgent       perps and outcome books in their last 15 min: always sent
+  //   1 refresh      quotes expiring soon (v0.5) or never placed: oldest first
+  //   2 change       the price moved: oldest first
+  // Before this, books were sent in expiry order, so the near-money hourly books (which change on
+  // almost every oracle update) used the whole budget and the daily/weekly protection books'
+  // quotes expired unrefreshed (no protection on offer from ~18:11Z until the 18:20Z mitigation).
+  interface Action {
+    id: string;
+    want: QuoteOrder[];
+    cls: 0 | 1 | 2;
+    age: number;
+    ttlSec?: number;
+    expiresCap?: number;
+  }
+  const actions: Action[] = [];
   const apply = async (id: string, want: QuoteOrder[], minGap: number, heartbeatSec?: number, ttlSec?: number, o: { urgent?: boolean; expiresCap?: number } = {}) => {
     const prev = s.placed.get(id);
     // Heartbeat (MM failover): perps are re-placed at least every heartbeatSec even when unchanged,
     // so a standby MM can see the primary is alive from its changing order ids.
     // Expiry (program v0.5): quotes carry expires_at = now + ttl and are re-placed before it.
-    const age = prev ? wallNow - prev.at : 0;
+    const age = prev ? wallNow - prev.at : Number.POSITIVE_INFINITY;
     const refreshAt = ttlSec !== undefined ? ttlSec - Math.min(60, ttlSec / 3) : undefined;
-    const beat = prev !== undefined && want.length > 0 && ((heartbeatSec !== undefined && age >= heartbeatSec) || (refreshAt !== undefined && age >= refreshAt));
+    const refreshDue = prev !== undefined && want.length > 0 && refreshAt !== undefined && age >= refreshAt;
+    const beat = prev !== undefined && want.length > 0 && ((heartbeatSec !== undefined && age >= heartbeatSec) || refreshDue);
     if (prev && sameQuotes(prev.orders, want) && !beat) {
       r.skipped++;
       return;
     }
-    if (!o.urgent && sent >= budget) {
-      r.deferred = (r.deferred ?? 0) + 1;
-      return;
-    }
-    if (want.length === 0) {
-      if (!prev || prev.orders.length === 0) return;
-      if (!o.urgent) sent++;
-      await d.engine.cancelAll(id);
-      s.placed.set(id, { orders: [], at: wallNow });
-      r.pulled++;
-      return;
-    }
-    if (prev && wallNow - prev.at < minGap) {
+    if (want.length === 0 && (!prev || prev.orders.length === 0)) return;
+    if (want.length > 0 && prev && age < minGap && !beat) {
       r.skipped++;
       return;
     }
-    if (!o.urgent) sent++;
-    const expiresAt = ttlSec !== undefined ? Math.floor(Math.min(wallNow + ttlSec, o.expiresCap ?? Number.POSITIVE_INFINITY)) : undefined;
-    await d.engine.replaceQuotes(id, want, expiresAt !== undefined ? { expiresAt } : undefined);
-    s.placed.set(id, { orders: want, at: wallNow });
-    r.requoted++;
+    const cls = o.urgent ? 0 : refreshDue || !prev ? 1 : 2;
+    actions.push({ id, want, cls, age, ...(ttlSec !== undefined ? { ttlSec } : {}), ...(o.expiresCap !== undefined ? { expiresCap: o.expiresCap } : {}) });
+  };
+  const budget = d.maxRequotesPerTick ?? Number.POSITIVE_INFINITY;
+  const exec = async (a: Action) => {
+    try {
+      if (a.want.length === 0) {
+        await d.engine.cancelAll(a.id);
+        s.placed.set(a.id, { orders: [], at: wallNow });
+        r.pulled++;
+        return;
+      }
+      const expiresAt = a.ttlSec !== undefined ? Math.floor(Math.min(wallNow + a.ttlSec, a.expiresCap ?? Number.POSITIVE_INFINITY)) : undefined;
+      await d.engine.replaceQuotes(a.id, a.want, expiresAt !== undefined ? { expiresAt } : undefined);
+      s.placed.set(a.id, { orders: a.want, at: wallNow });
+      r.requoted++;
+    } catch (e) {
+      r.errors.push(`${a.id}: ${errMsg(e)}`);
+    }
   };
 
   try {
@@ -199,9 +214,17 @@ export async function mmTick(d: MmDeps, s: MmState, wallNow: number, markets: re
       r.errors.push(`${m.id}: ${errMsg(e)}`);
     }
   };
-  // Perps first, then outcomes nearest expiry first; a few in flight at once.
+  // Phase 1: decide (reads only), perps first, then outcomes nearest expiry first.
   const order = [...markets].sort((a, b) => (a.kind === 'perp' ? -1 : b.kind === 'perp' ? 1 : a.expiry - b.expiry));
   const conc = Math.max(1, d.concurrency ?? 4);
   for (let i = 0; i < order.length; i += conc) await Promise.all(order.slice(i, i + conc).map(one));
+  // Phase 2: send. Urgent first, then refreshes, then changes; within a class the oldest first.
+  const expiryOf = new Map(markets.map((m) => [m.id, m.kind === 'outcome' ? m.expiry : 0]));
+  actions.sort((x, y) => x.cls - y.cls || y.age - x.age || (expiryOf.get(x.id) ?? 0) - (expiryOf.get(y.id) ?? 0));
+  const urgent = actions.filter((a) => a.cls === 0);
+  const rest = actions.filter((a) => a.cls !== 0);
+  const go = [...urgent, ...rest.slice(0, budget)];
+  if (rest.length > budget) r.deferred = rest.length - budget;
+  for (let i = 0; i < go.length; i += conc) await Promise.all(go.slice(i, i + conc).map(exec));
   return r;
 }

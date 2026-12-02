@@ -373,3 +373,29 @@ test('per-tick budget: perps and near-expiry books always requoted, the rest def
   const weekly = ms.find((m) => m.kind === 'outcome' && m.strike === 64)!;
   assert.equal(engine.quoteExpiry(weekly.id), t0 + 600);
 });
+
+test('regression (2 Dec 18:11Z): protection books are refreshed before their quotes expire even while near-money hourly books change every tick', async () => {
+  const { simEngine } = await import('../src/chain/sim.ts');
+  const { mmTick, newMmState } = await import('../src/mm/tick.ts');
+  const quiet = { debug() {}, info() {}, warn() {}, error() {} };
+  const t0 = Date.UTC(2026, 11, 2, 17, 0) / 1000;
+  const engine = simEngine({ now: () => t0 });
+  await engine.createOutcomeMarkets([
+    ...[71.5, 72, 72.5].map((k) => ({ asset: 'SOL' as const, side: 'above' as const, strike: k, expiry: t0 + 7200, series: 'predict-hourly' as const })),
+    ...[68.4, 66.6, 64.8, 61.2].map((k) => ({ asset: 'SOL' as const, side: 'below' as const, strike: k, expiry: t0 + 2 * 86400, series: 'protect-weekly' as const })),
+  ]);
+  const ms = (await engine.listMarkets()).filter((m) => m.kind === 'outcome');
+  let px = 72;
+  let wall = t0;
+  const prices = { get: async (a: 'SOL' | 'BTC') => ({ price: a === 'SOL' ? px : 59750, conf: 0.02, publishTime: wall, source: 'sponsored' as const }) };
+  const st = newMmState();
+  const deps = (budget: number) => ({ engine, prices, log: quiet, assets: ['SOL'] as const, clock: () => wall, quoteTtlSec: { perp: 180, outcome: 600 }, maxRequotesPerTick: budget, minRequoteSec: { perp: 10, outcome: 30 } });
+  await mmTick(deps(100), st, wall, ms); // everything placed at t0
+  const weekly = ms.filter((m) => m.expiry === t0 + 2 * 86400);
+  // every 35 s the price moves a little: the hourly books change, the weekly ones do not
+  for (wall = t0 + 35; wall <= t0 + 700; wall += 35) {
+    px = px === 72 ? 72.05 : 72;
+    await mmTick(deps(2), st, wall, ms);
+    for (const m of weekly) assert.ok((engine.quoteExpiry(m.id) ?? 0) > wall, `weekly ${m.id} quotes still live at +${wall - t0} s`);
+  }
+});
