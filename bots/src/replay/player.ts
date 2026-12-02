@@ -9,6 +9,7 @@
  *           bots/README.md.
  */
 import type { Asset } from '@abhaya/shared';
+import { niceStep } from '@abhaya/shared';
 
 export type PathMode = 'close' | 'ohlc';
 
@@ -81,4 +82,22 @@ export function replayExpiries(cfg: ReplayClockConfig, every = 1800): number[] {
   const out: number[] = [];
   for (let t = cfg.start + every; t <= cfg.end; t += every) out.push(t);
   return out;
+}
+
+/** Expiries crossed when the replay clock moves from lastT (exclusive) to t (inclusive). */
+export function expiriesCrossed(expiries: readonly number[], lastT: number, t: number): number[] {
+  return expiries.filter((e) => e > lastT && e <= t).sort((a, b) => a - b);
+}
+
+/**
+ * Replay protection strikes: fixed % offsets from spot at replay start, rounded to a nice
+ * unit (~0.5% of spot), so the ladder spans typical 10x–20x liquidation distances.
+ * Default −10%, −7.5%, −5%, −2.5%, 0%: all "below K" (protection for longs).
+ */
+export const DEFAULT_REPLAY_STRIKE_PCTS = [-0.1, -0.075, -0.05, -0.025, 0] as const;
+
+export function replayStrikes(spot: number, pcts: readonly number[] = DEFAULT_REPLAY_STRIKE_PCTS): number[] {
+  const unit = niceStep(spot * 0.005);
+  const ks = pcts.map((p) => Number((Math.round((spot * (1 + p)) / unit) * unit).toPrecision(12)));
+  return [...new Set(ks)].sort((a, b) => a - b);
 }

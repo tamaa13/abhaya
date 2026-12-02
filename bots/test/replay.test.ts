@@ -46,3 +46,15 @@ test('the real fixture: SOL path through the default window shows the 10 Oct wic
   assert.ok(min / before - 1 < -0.14);
   assert.equal(Math.max(...window.map((p) => p.price)), 210);
 });
+
+test('replay crossings and strikes', async () => {
+  const { expiriesCrossed, replayStrikes } = await import('../src/replay/player.ts');
+  assert.deepEqual(expiriesCrossed([100, 200, 300], 100, 250), [200]);
+  assert.deepEqual(expiriesCrossed([300, 100, 200], 0, 300), [100, 200, 300]);
+  assert.deepEqual(expiriesCrossed([100], 100, 100), []);
+  // Coinbase SOL at 20:30Z ≈ 206.9 → unit 1 → 186, 191, 197, 202, 207
+  assert.deepEqual(replayStrikes(206.9), [186, 191, 197, 202, 207]);
+  const btc = replayStrikes(116800);
+  assert.equal(btc.length, 5);
+  assert.ok(btc.every((k) => k % 500 === 0), `${btc}`);
+});

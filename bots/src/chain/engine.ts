@@ -46,6 +46,8 @@ export interface NewOutcomeMarket {
   expiry: number;
   series: Series;
   replay?: boolean;
+  /** Per-market σ override (replay markets use the fixture's pre-event realized vol). */
+  sigma?: number;
 }
 
 export type BookSide = 'bid' | 'ask';
