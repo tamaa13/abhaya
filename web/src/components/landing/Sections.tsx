@@ -57,7 +57,11 @@ export function Sections({ n }: { n: Night }) {
           </dl>
         </div>
         <p className="mt-10 max-w-[90ch] font-mono text-[11px] leading-relaxed text-fg-3">
-          $19B: total liquidations across crypto derivatives, as reported by CoinGlass. Prices: {SOURCE}. Liquidation levels: this app&rsquo;s margin engine preview, not on-chain transactions.
+          $19B: &ldquo;more than $19 billion&rdquo; of liquidations across crypto derivatives in 24 hours, CoinGlass&rsquo;s figure ($19.13 billion; it called it &ldquo;the largest liquidation event in crypto history&rdquo;), as reported by{" "}
+          <a className="ulink text-fg-2 hover:text-fg" href="https://decrypt.co/343941/bitcoin-ethereum-dogecoin-down-record-19-billion-crypto-liquidations" target="_blank" rel="noreferrer">
+            Decrypt, 11 Oct 2025
+          </a>
+          . Prices: {SOURCE}. Liquidation levels: this app&rsquo;s margin engine preview, not on-chain transactions.
         </p>
       </section>
 
