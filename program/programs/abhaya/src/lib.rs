@@ -4,6 +4,7 @@
 
 pub mod args;
 pub mod constants;
+pub mod engine;
 pub mod error;
 pub mod events;
 pub mod instructions;
@@ -35,17 +36,22 @@ pub mod abhaya {
         instructions::admin::handle_set_asset(ctx, asset_id, params)
     }
 
+    /// Admin: rotate the keeper (market lifecycle + vol authority).
+    pub fn set_keeper(ctx: Context<SetKeeper>, keeper: Pubkey) -> Result<()> {
+        instructions::admin::handle_set_keeper(ctx, keeper)
+    }
+
     /// Keeper: update an asset's σ (annualised, bps).
     pub fn set_sigma(ctx: Context<SetSigma>, asset_id: u8, sigma_bps: u32) -> Result<()> {
         instructions::admin::handle_set_sigma(ctx, asset_id, sigma_bps)
     }
 
     /// Admin: pause a market, only if its oracle has been stale > 30 min.
-    pub fn pause_market(ctx: Context<SetMarketStatus>) -> Result<()> {
+    pub fn pause_market<'info>(ctx: Context<'info, SetMarketStatus<'info>>) -> Result<()> {
         instructions::admin::handle_pause_market(ctx)
     }
 
-    pub fn resume_market(ctx: Context<SetMarketStatus>) -> Result<()> {
+    pub fn resume_market<'info>(ctx: Context<'info, SetMarketStatus<'info>>) -> Result<()> {
         instructions::admin::handle_resume_market(ctx)
     }
 
@@ -71,8 +77,8 @@ pub mod abhaya {
 
     // ---------- users ----------
 
-    pub fn init_user(ctx: Context<InitUser>, sub_id: u16, replay: bool) -> Result<()> {
-        instructions::users::handle_init_user(ctx, sub_id, replay)
+    pub fn init_user(ctx: Context<InitUser>, sub_id: u16) -> Result<()> {
+        instructions::users::handle_init_user(ctx, sub_id)
     }
 
     /// DEVNET ONLY: mint mock USDC (≤ 10_000 per call) to the owner's ATA.
@@ -122,7 +128,7 @@ pub mod abhaya {
 
     // ---------- perp cranks ----------
 
-    pub fn crank_funding(ctx: Context<CrankFunding>) -> Result<()> {
+    pub fn crank_funding<'info>(ctx: Context<'info, CrankFunding<'info>>) -> Result<()> {
         instructions::perp::handle_crank_funding(ctx)
     }
 
@@ -137,11 +143,6 @@ pub mod abhaya {
         instructions::outcome::handle_settle_outcome(ctx)
     }
 
-    /// Replay markets only: settle from the ReplayOracle once replay_ts >= T.
-    pub fn settle_replay_outcome(ctx: Context<SettleReplayOutcome>) -> Result<()> {
-        instructions::outcome::handle_settle_replay_outcome(ctx)
-    }
-
     /// Permissionless crank: pay out a settled leg.
     pub fn claim(ctx: Context<Claim>) -> Result<()> {
         instructions::outcome::handle_claim(ctx)
@@ -150,16 +151,6 @@ pub mod abhaya {
     /// Keeper: roll expiring protection for opted-in users (stretch goal).
     pub fn roll_protection<'info>(ctx: Context<'info, RollProtection<'info>>, args: RollArgs) -> Result<()> {
         instructions::roll::handle_roll_protection(ctx, args)
-    }
-
-    // ---------- replay ----------
-
-    pub fn init_replay_oracle(ctx: Context<InitReplayOracle>) -> Result<()> {
-        instructions::replay_ix::handle_init_replay_oracle(ctx)
-    }
-
-    pub fn push_replay_price(ctx: Context<PushReplayPrice>, args: ReplayPriceArgs, reset: bool) -> Result<()> {
-        instructions::replay_ix::handle_push_replay_price(ctx, args, reset)
     }
 
     // ---------- health / spike ----------

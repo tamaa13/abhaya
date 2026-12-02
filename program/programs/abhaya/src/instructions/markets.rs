@@ -32,7 +32,6 @@ pub fn handle_init_market(ctx: Context<InitMarket>, args: InitMarketArgs) -> Res
     m.asset = args.asset;
     m.side = args.side;
     m.series = args.series;
-    m.replay = ac.replay;
     m.status = STATUS_ACTIVE;
     m.bump = ctx.bumps.market;
     m.layout_version = LAYOUT_VERSION;
@@ -49,10 +48,8 @@ pub fn handle_init_market(ctx: Context<InitMarket>, args: InitMarketArgs) -> Res
         require!(args.side == SIDE_ABOVE || args.side == SIDE_BELOW, AbhayaError::InvalidParams);
         require!(args.strike_e6 > 0 && args.expiry_ts > 0, AbhayaError::InvalidParams);
         require!(args.series != SERIES_PERP && args.sigma_override_bps <= 50_000, AbhayaError::InvalidParams);
-        require!((args.series == SERIES_REPLAY) == (ac.replay == 1), AbhayaError::ReplayMismatch);
-        if ac.replay == 0 {
-            require!(args.expiry_ts > now, AbhayaError::MarketExpired);
-        }
+        require!(args.series <= SERIES_DEMO10M, AbhayaError::InvalidParams);
+        require!(args.expiry_ts > now, AbhayaError::MarketExpired);
         m.strike_e6 = args.strike_e6;
         m.expiry_ts = args.expiry_ts;
         m.ln_strike_q32 = ln_q32(args.strike_e6);
