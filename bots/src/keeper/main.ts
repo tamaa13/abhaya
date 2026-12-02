@@ -20,6 +20,8 @@ import { PublicKey } from '@solana/web3.js';
 import { DEFAULT_SERIES } from './plan.ts';
 import { sponsoredSettlement } from './settlement.ts';
 import { keeperTick } from './tick.ts';
+import { newSettleWatchState, nextExpiryAfter, settlePass } from './settleWatch.ts';
+import type { Market } from '../chain/engine.ts';
 
 const log = logger('keeper');
 const ASSETS: Asset[] = ['SOL', 'BTC'];
@@ -64,11 +66,47 @@ async function checkBalance(): Promise<void> {
 let stop = false;
 process.on('SIGINT', () => (stop = true));
 process.on('SIGTERM', () => (stop = true));
+
+// Fast settlement (program v0.3 H2): a separate loop polls the configured price account every
+// second from each expiry and settles on the first update with publish_time >= T. The tick
+// settles only what this loop missed (older than SETTLE_FALLBACK_SEC). SETTLE_WATCH=0 turns it off.
+const watch = process.env.SETTLE_WATCH !== '0';
+const SETTLE_FALLBACK_SEC = Number(process.env.SETTLE_FALLBACK_SEC ?? 180);
+const settleState = newSettleWatchState();
+async function settleLoop(): Promise<void> {
+  let markets: Market[] = [];
+  let at = 0;
+  while (!stop) {
+    const nowMs = Date.now();
+    let wait = 1000;
+    try {
+      if (nowMs - at > 15_000) {
+        markets = await engine.listMarkets();
+        at = nowMs;
+      }
+      await settlePass({ engine, settlement, log }, settleState, markets, nowMs);
+      const now = nowMs / 1000;
+      const dueSoon = markets.some((m) => m.kind === 'outcome' && !m.settled && m.expiry <= now && now - m.expiry < 600 && !settleState.done.has(`${m.asset}:${m.expiry}`));
+      if (!dueSoon) {
+        const next = nextExpiryAfter(markets, now);
+        // sleep to the next expiry (refreshing the list at most every 15 s), then poll every second
+        wait = next === null ? 15_000 : Math.max(250, Math.min(15_000, (next - now) * 1000));
+        if (next !== null && next - now < 20) at = 0; // fresh list right before T
+      }
+    } catch (e) {
+      log.warn('settlement watcher error (continuing)', { err: errMsg(e) });
+      wait = 2000;
+    }
+    await new Promise((res) => setTimeout(res, wait));
+  }
+}
+if (watch) void settleLoop();
+
 while (!stop) {
   const started = Date.now();
   try {
     await checkBalance().catch((e) => log.warn('balance check failed', { err: errMsg(e) }));
-    const r = await keeperTick({ engine, prices, settlement, log, assets: ASSETS, series, autoRoll: process.env.AUTO_ROLL !== '0', closeSuperseded: !recenterOff, rollMemo }, Math.floor(started / 1000));
+    const r = await keeperTick({ engine, prices, settlement, log, assets: ASSETS, series, autoRoll: process.env.AUTO_ROLL !== '0', closeSuperseded: !recenterOff, rollMemo, ...(watch ? { settleGraceSec: SETTLE_FALLBACK_SEC, settling: settleState.inflight } : {}) }, Math.floor(started / 1000));
     if (r.listed || r.settledGroups || r.funded || r.liquidated || r.rolled || r.claimed || r.closed || r.unwound) log.info('tick', { ...r, ms: Date.now() - started });
   } catch (e) {
     log.error('tick crashed', { err: errMsg(e) });

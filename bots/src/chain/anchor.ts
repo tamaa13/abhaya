@@ -13,7 +13,8 @@
 import { AnchorProvider, BN, BorshCoder, EventParser, Program, Wallet, utils } from '@anchor-lang/core';
 import { ComputeBudgetProgram, Connection, Keypair, PublicKey, Transaction, TransactionInstruction } from '@solana/web3.js';
 import type { AccountInfo, AccountMeta, GetProgramAccountsFilter } from '@solana/web3.js';
-import type { Asset } from '@abhaya/shared';
+import type { Asset, FairValueInput } from '@abhaya/shared';
+import { yesFairValue } from '@abhaya/shared';
 import idlJson from './idl/abhaya.json' with { type: 'json' };
 import type { Abhaya } from './idl/abhaya.ts';
 import type { AccountSnapshot, BookSnapshot, Engine, Market, NewOutcomeMarket, PerpHolding, QuoteOrder, SettlementPrice } from './engine.ts';
@@ -87,6 +88,17 @@ function ataOf(owner: PublicKey, mint: PublicKey): PublicKey {
   return PublicKey.findProgramAddressSync([owner.toBuffer(), TOKEN_PROGRAM.toBuffer(), mint.toBuffer()], ATA_PROGRAM)[0];
 }
 const bn = (v: bigint | number) => new BN(v.toString());
+/**
+ * Close limit (ticks, 1..99) for rolling a leg that holds YES (`yesHeld`) or NO, at 92% of its
+ * model value: YES sells at >= 0.92·v_yes; NO buys YES back at <= 1 − 0.92·v_no. The program
+ * requires >= 90% (M2).
+ */
+export function rollCloseTicks(yesHeld: boolean, fv: FairValueInput): number {
+  const vYes = yesFairValue(fv);
+  const t = yesHeld ? Math.ceil(0.92 * vYes * 100 - 1e-9) : Math.floor((1 - 0.92 * (1 - vYes)) * 100 + 1e-9);
+  return Math.max(1, Math.min(99, t));
+}
+
 const chunks = <T>(xs: T[], n: number): T[][] => Array.from({ length: Math.ceil(xs.length / n) }, (_, i) => xs.slice(i * n, i * n + n));
 
 export function anchorEngine(o: AnchorEngineOpts): Engine {
@@ -106,18 +118,27 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
   // ---------------- sending: paced through sendConn (Helius) with public fallback ----------------
   const minGapMs = o.sendConn ? 1000 / Math.max(0.05, o.sendTps ?? 0.5) : 0;
   let nextSlot = 0;
-  async function pace(): Promise<void> {
+  let lastPriority = 0;
+  /**
+   * Pacing: normal sends queue at SEND_TPS. A priority send (settlement) jumps the queue but
+   * keeps ≥ 1 s between priority sends (Helius free plan: 1 sendTransaction/s), and pushes the
+   * queue back by one slot.
+   */
+  async function pace(priority = false): Promise<void> {
     if (!minGapMs) return;
     const now = Date.now();
-    const at = Math.max(now, nextSlot);
-    nextSlot = at + minGapMs;
+    const at = priority ? Math.max(now, lastPriority + 1000) : Math.max(now, nextSlot);
+    if (priority) {
+      lastPriority = at;
+      nextSlot = Math.max(nextSlot, at) + minGapMs;
+    } else nextSlot = at + minGapMs;
     if (at > now) await new Promise((r) => setTimeout(r, at - now));
   }
   /** Raw send: through sendConn when configured (paced); on its 429 or failure, the public RPC. */
-  async function sendRaw(raw: Buffer): Promise<string> {
+  async function sendRaw(raw: Buffer, priority = false): Promise<string> {
     const opts = { skipPreflight: false, preflightCommitment: 'confirmed' as const, maxRetries: 3 };
     if (o.sendConn) {
-      await pace();
+      await pace(priority);
       try {
         return await o.sendConn.sendRawTransaction(raw, opts);
       } catch (e) {
@@ -138,7 +159,7 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
    * confirmation polls the signature on the public RPC (no send-RPC credits). A 429 on confirm
    * can no longer make a caller rebuild and double a transaction.
    */
-  async function send(ixs: TransactionInstruction[], signers: Keypair[], cu = o.cuLimit ?? 600_000): Promise<string> {
+  async function send(ixs: TransactionInstruction[], signers: Keypair[], cu = o.cuLimit ?? 600_000, priority = false): Promise<string> {
     const tx = new Transaction().add(ComputeBudgetProgram.setComputeUnitLimit({ units: cu }), ...ixs);
     tx.feePayer = signers[0]!.publicKey;
     const b = await conn.getLatestBlockhash('confirmed');
@@ -147,7 +168,7 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
     const raw = tx.serialize();
     const signature = bs58.encode(tx.signature!);
     return sendAndConfirmIdempotent(raw, signature, b.lastValidBlockHeight, {
-      send: (bytes) => sendRaw(bytes),
+      send: (bytes) => sendRaw(bytes, priority),
       async getStatus(sig) {
         const r = await conn.getSignatureStatuses([sig]);
         const v = r.value[0];
@@ -598,14 +619,25 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
       return send([ix], [keeper], 200_000);
     },
 
-    async settleOutcomes(ids: string[], price: SettlementPrice) {
+    async settleOutcomes(ids: string[], price: SettlementPrice, opts?: { priority?: boolean }) {
       const payer = need(o.keeper ?? o.mm, 'keeper');
+      // H2 (program v0.3): only Config.assets[a].oracle may settle.
+      const want = (await oracleOf(assetId(price.asset))).toBase58();
+      if (price.priceAccount !== want) throw new Error(`settlement price account ${price.priceAccount} is not the configured oracle ${want}`);
       const ixs = await Promise.all(
         ids.map((id) => program.methods.settleOutcome().accountsPartial({ config, market: new PublicKey(id), priceUpdate: new PublicKey(price.priceAccount) }).instruction()),
       );
       let last = '';
-      for (const c of chunks(ixs, 6)) last = await send(c, [payer], 300_000);
+      for (const c of chunks(ixs, 6)) last = await send(c, [payer], 300_000, opts?.priority === true);
       return last;
+    },
+
+    async settlementOf(id: string) {
+      const info = await conn.getAccountInfo(new PublicKey(id), { commitment: 'confirmed', dataSlice: { offset: 0, length: MARKET_HEADER_BYTES } });
+      if (!info) return null;
+      const raw = decodeAccountPartial<Rec>('Market', info.data);
+      const pt = Number(raw.settle_publish_time as bigint);
+      return pt > 0 ? { publishTime: pt, price: fromE6(raw.settle_price_e6 as bigint) } : null;
     },
 
     async claimAll(id) {
@@ -717,8 +749,8 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
       return o.keeper ? (await conn.getBalance(o.keeper.publicKey, 'confirmed')) / 1e9 : Number.NaN;
     },
 
-    async listAccounts() {
-      const accs = (await scan('users')).filter((a) => a.data[USER_OFFSETS.hasPerp] === 1);
+    async listAccounts(opts?: { all?: boolean }) {
+      const accs = (await scan('users')).filter((a) => opts?.all === true || a.data[USER_OFFSETS.hasPerp] === 1);
       return Promise.all(accs.map((a) => toSnapshot(a.pubkey, decodeUserAccount(a.data))));
     },
 
@@ -796,12 +828,30 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
       const remaining = new Map<string, AccountMeta>();
       for (const meta of await marginAccounts(u, [assetId(mo.bot.asset)])) remaining.set(meta.pubkey.toBase58(), meta);
       remaining.set(toId, { pubkey: mn.pk, isSigner: false, isWritable: false });
-      const ix = await program.methods
-        .rollProtection({ closePriceTicks: bn(yesHeld ? 1 : 99), openPriceTicks: bn(yesHeld ? 99 : 1), contracts: bn(0) })
-        .accountsPartial({ keeper: keeper.publicKey, config, user, oldMarket: mo.pk, newMarket: mn.pk })
-        .remainingAccounts([...remaining.values(), ...makers.values()])
-        .instruction();
-      const sig = await send([ix], [keeper], 600_000);
+      // Program M2: the expiring leg may only be closed at >= 90% of its model value. The limit is
+      // set from the same model (program σ, oracle now) at 92%, so small differences pass; the
+      // open side stays "any price" (the user's per-leg premium cap is enforced on chain).
+      if (mo.bot.kind !== 'outcome') throw new Error(`${fromId} is not an outcome market`);
+      const ob = mo.bot;
+      const spotNow = (await readPriceUpdate(conn, ob.asset, await oracleOf(assetId(ob.asset)))).price;
+      const sig0 = ob.sigma ?? (await engine.getSigma(ob.asset));
+      const closeTicks = rollCloseTicks(yesHeld, { spot: spotNow, strike: ob.strike, sigma: sig0, tauSeconds: ob.expiry - Date.now() / 1000, side: ob.side });
+      const build = (close: number) =>
+        program.methods
+          .rollProtection({ closePriceTicks: bn(close), openPriceTicks: bn(yesHeld ? 99 : 1), contracts: bn(0) })
+          .accountsPartial({ keeper: keeper.publicKey, config, user, oldMarket: mo.pk, newMarket: mn.pk })
+          .remainingAccounts([...remaining.values(), ...makers.values()])
+          .instruction();
+      let sig: string;
+      try {
+        sig = await send([await build(closeTicks)], [keeper], 600_000);
+      } catch (e) {
+        // Still below the program's floor (model drift): roll without selling the old leg; it
+        // settles at expiry and the holder claims its value then.
+        if (!/0x177a|"Custom":\s*6010|Custom: 6010|BadPrice/.test(e instanceof Error ? e.message : String(e))) throw e;
+        o.log?.warn('roll: close below the 90% model floor; rolling without closing the old leg', { account, closeTicks });
+        sig = await send([await build(0)], [keeper], 600_000);
+      }
       invalidate(user, mo.pk, mn.pk);
       try {
         const tx = await conn.getTransaction(sig, { commitment: 'confirmed', maxSupportedTransactionVersion: 0 });

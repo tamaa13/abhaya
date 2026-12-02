@@ -5,6 +5,7 @@
  */
 import type { Asset } from '@abhaya/shared';
 import { superseded } from '@abhaya/shared';
+import { pinnedRollTargets } from '../keeper/risk.ts';
 import type { Engine, Market, OutcomeMarket, QuoteOrder } from '../chain/engine.ts';
 import type { PriceSource, Quote } from '../price/sources.ts';
 import type { Logger } from '../lib/log.ts';
@@ -74,6 +75,12 @@ export async function mmTick(d: MmDeps, s: MmState, wallNow: number, markets: re
     }
   }
 
+  let pinnedP: Promise<Set<string> | null> | undefined;
+  const pinned = () =>
+    (pinnedP ??= d.engine
+      .listAccounts({ all: true })
+      .then((a) => pinnedRollTargets(a, markets))
+      .catch(() => null));
   const apply = async (id: string, want: QuoteOrder[], minGap: number) => {
     const prev = s.placed.get(id);
     if (prev && sameQuotes(prev.orders, want)) {
@@ -115,7 +122,9 @@ export async function mmTick(d: MmDeps, s: MmState, wallNow: number, markets: re
       const om = m as OutcomeMarket;
       if (om.settled) return;
       // Re-centred ladder: stop quoting rungs with no open position that left the active set, so the keeper can close them.
-      if (q && superseded(om, q.price)) {
+      // Roll targets of open auto-roll legs stay quoted (the roll buys there); if the accounts
+      // can't be read this tick, nothing is pulled.
+      if (q && superseded(om, q.price) && (await pinned())?.has(om.id) === false) {
         if (!s.placed.has(om.id)) {
           // Unknown after an MM restart: look at the book, so quotes from a previous run still get pulled.
           const b = await d.engine.getBook(om.id);

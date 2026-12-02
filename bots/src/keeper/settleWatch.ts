@@ -1,0 +1,90 @@
+/**
+ * Fast settlement (PM, 2 Dec 2026, after program v0.3 H2): settle each (asset, expiry) group
+ * right after the configured sponsored price account shows its FIRST update with
+ * publish_time ≥ T. The sponsored account only holds the latest update (SOL ~32 s, BTC ~65 s
+ * cadence), so a settlement that lands later than the next update uses a later tick.
+ *
+ * Runs beside the tick loop: from T it polls the price account every `pollMs`, sends with
+ * priority (skips the send pacing queue) and logs the lag. The tick still settles anything
+ * older than its fallback grace (missed by the watcher, e.g. after a restart).
+ */
+import type { Engine, Market } from '../chain/engine.ts';
+import type { Logger } from '../lib/log.ts';
+import { errMsg } from '../lib/log.ts';
+import { dueForSettlement } from './plan.ts';
+import type { SettlementProvider } from './settlement.ts';
+
+export interface SettleWatchState {
+  /** Groups being settled right now (shared with the tick, which skips them). */
+  inflight: Set<string>;
+  /** Groups already settled by the watcher (the cached market list may lag behind). */
+  done: Map<string, number>;
+}
+export function newSettleWatchState(): SettleWatchState {
+  return { inflight: new Set(), done: new Map() };
+}
+export const groupKey = (asset: string, expiry: number): string => `${asset}:${expiry}`;
+
+export interface SettleWatchDeps {
+  engine: Engine;
+  settlement: SettlementProvider;
+  log: Logger;
+  /** Only groups whose expiry is at most this old are handled here (older: the tick's fallback). */
+  maxAgeSec?: number;
+}
+
+/**
+ * One pass over the due groups. `nowMs` is wall-clock ms (lag is measured in seconds with ms
+ * precision). Returns the number of groups settled.
+ */
+export async function settlePass(d: SettleWatchDeps, s: SettleWatchState, markets: readonly Market[], nowMs: number): Promise<number> {
+  const now = nowMs / 1000;
+  let n = 0;
+  for (const k of [...s.done.keys()]) if (now - s.done.get(k)! > 3600) s.done.delete(k);
+  for (const g of dueForSettlement(markets, Math.floor(now), 0)) {
+    const k = groupKey(g.asset, g.expiry);
+    if (s.inflight.has(k) || s.done.has(k) || now - g.expiry > (d.maxAgeSec ?? 600)) continue;
+    s.inflight.add(k);
+    try {
+      const r = await d.settlement.resolve(g.asset, g.expiry);
+      if (r.status === 'wait') continue;
+      const seenAt = Date.now() / 1000;
+      const sig = await d.engine.settleOutcomes(g.marketIds, r.price, { priority: true });
+      const landedAt = Date.now() / 1000;
+      s.done.set(k, g.expiry);
+      n++;
+      const used = d.engine.settlementOf ? await d.engine.settlementOf(g.marketIds[0]!).catch(() => null) : null;
+      const p = r.price;
+      (p.late ? d.log.warn : d.log.info)('settled', {
+        asset: g.asset,
+        expiry: g.expiry,
+        markets: g.marketIds.length,
+        price: p.price,
+        publishTime: p.publishTime,
+        delay: p.publishTime - g.expiry,
+        seenLagSec: round1(seenAt - p.publishTime),
+        landedLagSec: round1(landedAt - p.publishTime),
+        programPublishTime: used?.publishTime ?? null,
+        sameUpdate: used ? used.publishTime === p.publishTime : null,
+        late: p.late,
+        priceAccount: p.priceAccount,
+        via: 'watcher',
+        sig,
+      });
+    } catch (e) {
+      d.log.warn('settlement (watcher) failed; the tick retries', { asset: g.asset, expiry: g.expiry, err: errMsg(e) });
+    } finally {
+      s.inflight.delete(k);
+    }
+  }
+  return n;
+}
+
+/** Earliest expiry of an unsettled outcome market after `now` (s), or null. */
+export function nextExpiryAfter(markets: readonly Market[], now: number): number | null {
+  let best: number | null = null;
+  for (const m of markets) if (m.kind === 'outcome' && !m.settled && m.expiry > now && (best === null || m.expiry < best)) best = m.expiry;
+  return best;
+}
+
+const round1 = (x: number) => Math.round(x * 10) / 10;

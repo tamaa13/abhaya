@@ -4,13 +4,13 @@
  */
 import type { Asset } from '@abhaya/shared';
 import { MAX_SIGMA_AGE_SEC, superseded } from '@abhaya/shared';
-import type { Engine, Market } from '../chain/engine.ts';
+import type { AccountSnapshot, Engine, Market } from '../chain/engine.ts';
 import type { PriceSource } from '../price/sources.ts';
 import type { Logger } from '../lib/log.ts';
 import { errMsg } from '../lib/log.ts';
 import { closable, dueForSettlement, fundingDue, planNewMarkets } from './plan.ts';
 import type { SeriesConfig } from './plan.ts';
-import { planRolls, scanLiquidations } from './risk.ts';
+import { pinnedRollTargets, planRolls, rollTargetsToList, scanLiquidations } from './risk.ts';
 import { feedStale } from './settlement.ts';
 import type { SettlementProvider } from './settlement.ts';
 
@@ -29,6 +29,12 @@ export interface KeeperDeps {
   autoRoll?: boolean;
   /** Close superseded protect rungs (re-centring). Default true; PROTECT_RECENTER=0 turns it off. */
   closeSuperseded?: boolean;
+  /**
+   * When the fast settlement watcher runs (settleWatch.ts), the tick only settles groups older
+   * than this (fallback) and skips groups the watcher has in flight. Default 5 s (tick settles).
+   */
+  settleGraceSec?: number;
+  settling?: Set<string>;
   /** Remembers (account, market) rolls already attempted, so a RollSkipped is retried at most every 5 min. */
   rollMemo?: Map<string, number>;
 }
@@ -83,16 +89,26 @@ export async function keeperTick(d: KeeperDeps, now: number): Promise<TickReport
   });
   const haveAll = d.assets.every((a) => spot[a] !== undefined && sigma[a] !== undefined);
 
+  // Accounts (cached scan): needed for roll targets before listing, for liquidations and rolls,
+  // and to keep roll targets from being closed as superseded.
+  let accounts: AccountSnapshot[] | null = null;
+  await step('accounts', async () => {
+    accounts = await d.engine.listAccounts({ all: true }); // auto-roll legs may sit on accounts without a perp
+  });
+  const accts = (): AccountSnapshot[] => accounts ?? [];
+
   await step('list', async () => {
     if (!haveAll) return;
-    const plan = planNewMarkets({ now, assets: d.assets, spot: spot as Record<Asset, number>, sigma: sigma as Record<Asset, number>, series: d.series, existing: markets });
+    const rollTargets = d.autoRoll === false ? [] : rollTargetsToList(accts(), markets, now);
+    const plan = planNewMarkets({ now, assets: d.assets, spot: spot as Record<Asset, number>, sigma: sigma as Record<Asset, number>, series: d.series, existing: markets, rollTargets });
     if (plan.length === 0) return;
     const sigs = await d.engine.createOutcomeMarkets(plan);
     r.listed = plan.length;
     d.log.info('listed outcome markets', { count: plan.length, txs: sigs.length, expiries: [...new Set(plan.map((m) => m.expiry))] });
   });
 
-  for (const g of dueForSettlement(markets, now)) {
+  for (const g of dueForSettlement(markets, now, d.settleGraceSec ?? 5)) {
+    if (d.settling?.has(`${g.asset}:${g.expiry}`)) continue;
     await step(`settle ${g.asset}@${g.expiry}`, async () => {
       const s = await d.settlement.resolve(g.asset, g.expiry);
       if (s.status === 'wait') return;
@@ -114,10 +130,9 @@ export async function keeperTick(d: KeeperDeps, now: number): Promise<TickReport
   }
 
   await step('liquidations+rolls', async () => {
-    if (!haveAll) return;
+    if (!haveAll || accounts === null) return;
     const byId = new Map(markets.map((m) => [m.id, m]));
-    const accounts = await d.engine.listAccounts();
-    const cands = scanLiquidations(accounts, { now, spot: spot as Record<Asset, number>, sigma: sigma as Record<Asset, number>, markets: byId });
+    const cands = scanLiquidations(accts().filter((a) => a.perp || (a.extraPerps?.length ?? 0) > 0), { now, spot: spot as Record<Asset, number>, sigma: sigma as Record<Asset, number>, markets: byId });
     for (const c of cands.slice(0, d.maxLiquidationsPerTick ?? 5)) {
       await step(`liquidate ${c.address}`, async () => {
         const sig = await d.engine.liquidate(c.address);
@@ -125,7 +140,7 @@ export async function keeperTick(d: KeeperDeps, now: number): Promise<TickReport
         d.log.warn('liquidation sent', { account: c.address, asset: c.asset, equity: c.equity, maintenance: c.maintenance, health: c.healthRatio, sig });
       });
     }
-    for (const a of d.autoRoll === false ? [] : planRolls(accounts, markets, now)) {
+    for (const a of d.autoRoll === false ? [] : planRolls(accts(), markets, now)) {
       const k = `${a.account}:${a.from}`;
       if (d.rollMemo && now - (d.rollMemo.get(k) ?? 0) < 300) continue;
       d.rollMemo?.set(k, now);
@@ -158,10 +173,13 @@ export async function keeperTick(d: KeeperDeps, now: number): Promise<TickReport
   }
   // Superseded protect rungs (re-centred ladder): close once nobody has a position and both books
   // are empty (the MM pulls its quotes first). The program refuses inside T − 5 min.
-  for (const m of d.closeSuperseded === false ? [] : markets) {
+  // Roll targets of open auto-roll legs are pinned (program M2 needs the same strike); without
+  // the accounts this tick nothing is closed early.
+  const pinned = accounts === null ? null : pinnedRollTargets(accts(), markets);
+  for (const m of d.closeSuperseded === false || pinned === null ? [] : markets) {
     if (m.kind !== 'outcome' || m.settled) continue;
     const s = spot[m.asset];
-    if (s === undefined || !superseded(m, s)) continue;
+    if (s === undefined || !superseded(m, s) || pinned?.has(m.id) !== false) continue;
     // holders drops to 0 once the MM's cancel_all frees its (flat) leg slot.
     if ((m.bookOrders ?? 1) > 0 || (m.openPairs ?? 1) > 0 || (m.escrow ?? 1) > 0 || (m.holders ?? 1) > 0 || m.expiry - now <= 360) continue;
     await step(`close superseded ${m.id}`, async () => {

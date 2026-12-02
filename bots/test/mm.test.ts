@@ -192,3 +192,29 @@ test('after an MM restart, quotes left on a superseded rung by the previous run 
   assert.equal(b.bids.length + b.asks.length, 0);
   assert.equal((await mmTick(deps, fresh, now + 120, markets)).pulled, 0, 'no repeat cancel');
 });
+
+test('mm keeps quoting a superseded rung that is the roll target of an open auto-roll leg', async () => {
+  const { simEngine } = await import('../src/chain/sim.ts');
+  const { mmTick, newMmState } = await import('../src/mm/tick.ts');
+  const quiet = { debug() {}, info() {}, warn() {}, error() {} };
+  const T1 = Date.UTC(2026, 11, 3, 8) / 1000;
+  const now = T1 - 3000;
+  const engine = simEngine({ now: () => now });
+  await engine.createOutcomeMarkets([
+    { asset: 'SOL', side: 'below', strike: 63.1, expiry: T1, series: 'protect-daily' },
+    { asset: 'SOL', side: 'below', strike: 63.1, expiry: T1 + 86400, series: 'protect-weekly' },
+  ]);
+  const markets = (await engine.listMarkets()).filter((m) => m.kind === 'outcome');
+  const oldM = markets.find((m) => m.kind === 'outcome' && m.expiry === T1)!;
+  const tgt = markets.find((m) => m.kind === 'outcome' && m.expiry === T1 + 86400)!;
+  const prices = { get: async (a: 'SOL' | 'BTC') => ({ price: a === 'SOL' ? 72 : 59750, conf: 0.02, publishTime: now, source: 'sponsored' as const }) };
+  const holder = { address: 'u', owner: 'x', collateral: 100, outcomes: [{ marketId: oldM.id, yes: 30, no: 0, rollCap: 2 }] };
+  const withHolder = { ...engine, listAccounts: async () => [holder] };
+  await mmTick({ engine: withHolder, prices, log: quiet, assets: ['SOL'] as const, clock: () => now }, newMmState(), now, markets);
+  assert.ok((await engine.getBook(tgt.id)).asks.length > 0, 'pinned target quoted although off-ladder');
+  // nobody opted in → the same rung is superseded and pulled
+  const noHolder = { ...engine, listAccounts: async () => [] };
+  const r = await mmTick({ engine: noHolder, prices, log: quiet, assets: ['SOL'] as const, clock: () => now }, newMmState(), now + 60, markets);
+  assert.ok(r.pulled >= 1);
+  assert.equal((await engine.getBook(tgt.id)).asks.length, 0);
+});

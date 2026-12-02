@@ -61,8 +61,9 @@ function sideFor(policy: SidePolicy, strike: number, center: number): OutcomeSid
   return strike <= center ? 'below' : 'above';
 }
 
+/** Identity of a market by (asset, side, strike, expiry): the same tuple the market PDA uses. */
 export function marketKey(m: { asset: Asset; side: OutcomeSide; strike: number; expiry: number }): string {
-  return `${m.asset}:${m.side}:${m.strike}:${m.expiry}`;
+  return `${m.asset}:${m.side}:${Math.round(m.strike * 1e6)}:${m.expiry}`;
 }
 
 
@@ -73,6 +74,8 @@ export interface PlanInput {
   sigma: Readonly<Record<Asset, number>>;
   series: readonly SeriesConfig[];
   existing: readonly Market[];
+  /** Same-strike roll targets of open auto-roll legs (keeper/risk.ts rollTargetsToList). */
+  rollTargets?: readonly NewOutcomeMarket[];
 }
 
 /**
@@ -97,6 +100,14 @@ export function planNewMarkets(input: PlanInput): NewOutcomeMarket[] {
     if (!cfg.enabled) continue;
     for (const e of nextExpiries(cfg.series, input.now, cfg.lookahead)) members.set(e, [...(members.get(e) ?? []), cfg]);
   }
+  // A roll target in a 'sigma' (Predict) series lists its expiry's whole ladder at the same
+  // time: that ladder is only listed while the expiry has no markets, so a lone early roll
+  // target would otherwise block it.
+  for (const t of input.rollTargets ?? []) {
+    const cfg = input.series.find((c) => c.enabled && c.series === t.series && c.ladder.kind === 'sigma');
+    const cur = members.get(t.expiry) ?? [];
+    if (cfg && !cur.includes(cfg)) members.set(t.expiry, [...cur, cfg]);
+  }
   const out: NewOutcomeMarket[] = [];
   for (const expiry of [...members.keys()].sort((a, b) => a - b)) {
     const cfgs = members.get(expiry)!.sort((a, b) => seriesPeriodSeconds(b.series) - seriesPeriodSeconds(a.series));
@@ -119,16 +130,12 @@ export function planNewMarkets(input: PlanInput): NewOutcomeMarket[] {
           continue;
         }
         const offsets = cfg.ladder.offsets[asset];
-        if (have.length) {
-          // Re-lay only when the nearest rung on EITHER side (longs: below, shorts: above) has
-          // drifted more than `recenter` from where the first rung should be now.
-          if (!cfg.ladder.recenter) continue;
-          const tol = cfg.ladder.recenter[asset];
-          const near = (side: OutcomeSide, target: number) => have.some((x) => x.side === side && Math.abs(x.strike / target - 1) <= tol);
-          if (near('below', spot * (1 - offsets[0]!)) && near('above', spot * (1 + offsets[0]!))) continue;
-        }
-        // Only targets with no same-side rung within the re-lay tolerance: a re-lay fills gaps,
-        // it does not stack near-duplicates next to rungs that are still close enough to use.
+        // Without re-centring a listed ladder never moves.
+        if (have.length && !cfg.ladder.recenter) continue;
+        // Every target with no same-side rung within the re-lay tolerance gets one. This is the
+        // same test as isActiveRung (@abhaya/shared), so each target always has exactly one
+        // active rung: rungs off every target are superseded and closed, and their targets are
+        // filled here, not only when the nearest rung drifts.
         const tolNear = cfg.ladder.recenter?.[asset] ?? 0;
         for (const t of pctLadder(spot, offsets)) {
           const near = [...have, ...out.filter((x) => x.asset === asset && x.expiry === expiry)].some(
@@ -138,6 +145,15 @@ export function planNewMarkets(input: PlanInput): NewOutcomeMarket[] {
         }
       }
     }
+  }
+  // Roll targets (program M2: a roll needs the same strike in the next expiry). Listed even when
+  // re-centring would not list that strike.
+  const exists = new Set(input.existing.filter((m) => m.kind === 'outcome').map((m) => marketKey(m as OutcomeMarket)));
+  for (const t of input.rollTargets ?? []) {
+    const k = marketKey(t);
+    if (exists.has(k) || out.some((x) => marketKey(x) === k)) continue;
+    exists.add(k);
+    out.push({ ...t });
   }
   return out;
 }

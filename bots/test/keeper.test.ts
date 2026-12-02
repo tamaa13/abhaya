@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DEFAULT_SERIES, PROTECT_OFFSETS, closable, dueForSettlement, fundingDue, pctLadder, pctStrikeUnit, planNewMarkets } from '../src/keeper/plan.ts';
 import type { SeriesConfig } from '../src/keeper/plan.ts';
-import { planRolls, scanLiquidations } from '../src/keeper/risk.ts';
+import { planRolls, rollTargetsToList, scanLiquidations } from '../src/keeper/risk.ts';
 import type { AccountSnapshot, Market, OutcomeMarket } from '../src/chain/engine.ts';
 
 const NOW = Date.UTC(2026, 11, 2, 13, 44) / 1000;
@@ -140,14 +140,13 @@ test('liquidation scan flags under-margined accounts, worst first; protection he
   assert.ok(c.every((x) => x.healthRatio < 1));
 });
 
-test('auto-roll (v0.2): opted-in legs only, inside [T − min(1h, life/4), T), next expiry, nearest strike', () => {
-  const T1 = Date.UTC(2026, 11, 3, 8) / 1000;
-  const T2 = T1 + 86400;
+test('auto-roll (program M2): opted-in legs only, inside [T − min(1h, life/4), T), SAME strike in the next daily expiry', () => {
+  const T1 = Date.UTC(2026, 11, 3, 8) / 1000; // Thu 08:00
+  const T2 = T1 + 86400; // Fri 08:00 (labelled weekly)
   const markets: Market[] = [
     om({ id: 'old', strike: 69, expiry: T1, side: 'below', createdTs: T1 - 86400 }),
     om({ id: 'n68', strike: 68, expiry: T2, side: 'below' }),
     om({ id: 'n70', strike: 70, expiry: T2, side: 'below' }),
-    om({ id: 'n72', strike: 72, expiry: T2, side: 'below' }),
     om({ id: 'far', strike: 69, expiry: T2 + 86400, side: 'below' }),
   ];
   const perp = { marketId: 'SOL-PERP', asset: 'SOL' as const, size: 5, entry: 72, fundingOwed: 0 };
@@ -156,20 +155,69 @@ test('auto-roll (v0.2): opted-in legs only, inside [T − min(1h, life/4), T), n
     { address: 'off', owner: 'x', collateral: 100, perp, outcomes: [{ marketId: 'old', yes: 40, no: 0 }] },
     { address: 'no', owner: 'x', collateral: 100, outcomes: [{ marketId: 'old', yes: 0, no: 25, rollCap: 2 }] },
   ];
+  // Nearby strikes do not count any more: without "below 69" at T2 nothing is planned.
+  assert.deepEqual(planRolls(accounts, markets, T1 - 600), [], 'no same-strike market at T2, no roll');
+  const withTarget = [...markets, om({ id: 'n69', strike: 69, expiry: T2, side: 'below', series: 'protect-weekly' })];
   // life = 1 day → window = [T − 1h, T); the last 20 s are left out so the tx lands in time
-  assert.deepEqual(planRolls(accounts, markets, T1 - 3601), [], 'before the window');
-  assert.deepEqual(planRolls(accounts, markets, T1 - 10), [], 'too close to T');
-  const r = planRolls(accounts, markets, T1 - 600);
-  // 68 and 70 tie at distance 1 from 69; "below" prefers the lower strike. NO holders roll too.
-  assert.deepEqual(r, [
-    { account: 'opt', from: 'old', to: 'n68', contracts: 40 },
-    { account: 'no', from: 'old', to: 'n68', contracts: 25 },
+  assert.deepEqual(planRolls(accounts, withTarget, T1 - 3601), [], 'before the window');
+  assert.deepEqual(planRolls(accounts, withTarget, T1 - 10), [], 'too close to T');
+  assert.deepEqual(planRolls(accounts, withTarget, T1 - 600), [
+    { account: 'opt', from: 'old', to: 'n69', contracts: 40 },
+    { account: 'no', from: 'old', to: 'n69', contracts: 25 },
   ]);
   // short-lived market: life 40 min → window = last 10 min
   const short = [om({ id: 'h', strike: 69, expiry: T1, side: 'below', createdTs: T1 - 2400 }), om({ id: 'h2', strike: 69, expiry: T2, side: 'below' })];
   const acc = [{ address: 'p', owner: 'x', collateral: 1, outcomes: [{ marketId: 'h', yes: 1, no: 0, rollCap: 1 }] }];
   assert.deepEqual(planRolls(acc, short, T1 - 601), []);
   assert.equal(planRolls(acc, short, T1 - 599).length, 1);
+});
+
+test('roll targets: the keeper lists the same strike in the next daily expiry from 30 min before the window, even off-ladder; pinned rungs are never superseded-closed', async () => {
+  const { rollTargetFor, rollTargetsToList, pinnedRollTargets } = await import('../src/keeper/risk.ts');
+  const { simEngine } = await import('../src/chain/sim.ts');
+  const { keeperTick } = await import('../src/keeper/tick.ts');
+  const T1 = Date.UTC(2026, 11, 3, 8) / 1000; // Thu 08:00 daily
+  const old = om({ id: 'old', strike: 63.1, expiry: T1, side: 'below', createdTs: T1 - 86400 });
+  assert.deepEqual(rollTargetFor(old), { asset: 'SOL', side: 'below', strike: 63.1, expiry: T1 + 86400, series: 'protect-weekly' }, 'Thu → Fri 08:00 (weekly label)');
+  assert.equal(rollTargetFor({ ...old, expiry: T1 + 86400, series: 'protect-weekly' }).expiry, T1 + 2 * 86400, 'weekly Fri → Sat daily');
+  assert.equal(rollTargetFor({ ...old, expiry: T1 + 86400, series: 'protect-weekly' }).series, 'protect-daily');
+  const acct: AccountSnapshot = { address: 'u', owner: 'x', collateral: 100, outcomes: [{ marketId: 'old', yes: 30, no: 0, rollCap: 2 }] };
+  assert.deepEqual(rollTargetsToList([acct], [old], T1 - 3600 - 1801), [], 'too early');
+  assert.equal(rollTargetsToList([acct], [old], T1 - 3600 - 1799).length, 1, '30 min before the window opens');
+  assert.deepEqual(rollTargetsToList([{ ...acct, outcomes: [{ marketId: 'old', yes: 30, no: 0 }] }], [old], T1 - 600), [], 'not opted in');
+
+  // The planner lists it although 63.1 is on no ladder target (spot 72: targets 68.4/66.6/64.8/61.2).
+  const now = T1 - 3000;
+  const series = DEFAULT_SERIES.filter((x) => x.series.startsWith('protect'));
+  const base = planNewMarkets({ now, assets: ['SOL'], spot: { ...spot, SOL: 72 }, sigma, series, existing: [old] });
+  const listed = planNewMarkets({ now, assets: ['SOL'], spot: { ...spot, SOL: 72 }, sigma, series, existing: [old], rollTargets: rollTargetsToList([acct], [old], now) });
+  const extra = listed.filter((m) => !base.some((b) => b.side === m.side && b.strike === m.strike && b.expiry === m.expiry));
+  assert.deepEqual(extra, [{ asset: 'SOL', side: 'below', strike: 63.1, expiry: T1 + 86400, series: 'protect-weekly' }]);
+  // ... listed once only
+  const target = om({ id: 'tgt', strike: 63.1, expiry: T1 + 86400, side: 'below', series: 'protect-weekly' });
+  const again = planNewMarkets({ now, assets: ['SOL'], spot: { ...spot, SOL: 72 }, sigma, series, existing: [old, target], rollTargets: rollTargetsToList([acct], [old], now) });
+  assert.ok(!again.some((m) => m.strike === 63.1), 'not re-listed');
+  assert.deepEqual([...pinnedRollTargets([acct], [old, target])], ['tgt']);
+
+  // keeperTick: the empty, off-ladder target is superseded by the rule but pinned, so it stays.
+  const engine = simEngine({ now: () => now });
+  await engine.createOutcomeMarkets([
+    { asset: 'SOL', side: 'below', strike: 63.1, expiry: T1, series: 'protect-daily' },
+    { asset: 'SOL', side: 'below', strike: 63.1, expiry: T1 + 86400, series: 'protect-weekly' },
+    { asset: 'SOL', side: 'below', strike: 62.9, expiry: T1 + 86400, series: 'protect-weekly' }, // off-ladder, not a roll target
+  ]);
+  const ms = await engine.listMarkets();
+  const get = (k: number, e: number) => ms.find((m) => m.kind === 'outcome' && m.strike === k && m.expiry === e)! as OutcomeMarket;
+  Object.assign(get(63.1, T1), { createdTs: T1 - 86400, holders: 1, openPairs: 30, escrow: 30, bookOrders: 0 });
+  for (const m of [get(63.1, T1 + 86400), get(62.9, T1 + 86400)]) Object.assign(m, { holders: 0, openPairs: 0, escrow: 0, bookOrders: 0 });
+  const holder: AccountSnapshot = { address: 'u', owner: 'x', collateral: 100, outcomes: [{ marketId: get(63.1, T1).id, yes: 30, no: 0, rollCap: 2 }] };
+  const wrapped = { ...engine, listMarkets: async () => ms, listAccounts: async () => [holder] };
+  const prices = { get: async (a: 'SOL' | 'BTC') => ({ price: a === 'SOL' ? 72 : 59750, conf: 0.02, publishTime: now, source: 'sponsored' as const }) };
+  const settlement = { resolve: async () => ({ status: 'wait' as const, publishTime: now }) };
+  const quiet = { debug() {}, info() {}, warn() {}, error() {} };
+  await keeperTick({ engine: wrapped, prices, settlement, log: quiet, assets: ['SOL'] as const, series: [], autoRoll: false }, now);
+  const closed = engine.events.filter((e) => e.kind === 'closeMarket').map((e) => e.id);
+  assert.deepEqual(closed, [get(62.9, T1 + 86400).id], 'the pinned roll target survives; the other off-ladder rung is closed');
 });
 
 test('settlement classification: wait before T, ready in window, late after (never an admin price)', async () => {
@@ -251,4 +299,38 @@ test('a failed market list ends the tick: nothing is listed, settled or closed f
   assert.equal(r.listed, 0);
   assert.equal(r.errors.length, 1);
   assert.equal(engine.events.filter((e) => e.kind !== 'setSigma').length, 0);
+});
+
+test('roll close limit is >= 90% of model value on the held side (program M2), clamped to 1..99 ticks', async () => {
+  const { rollCloseTicks } = await import('../src/chain/anchor.ts');
+  const { yesFairValue } = await import('@abhaya/shared');
+  for (const [spotPx, strike, tau] of [[72, 64.8, 1800], [72, 71.5, 1800], [72, 72.5, 600], [72, 80, 3000], [60, 64.8, 1800]] as const) {
+    for (const side of ['below', 'above'] as const) {
+      const fv = { spot: spotPx, strike, sigma: 0.7, tauSeconds: tau, side };
+      const vYes = yesFairValue(fv);
+      const y = rollCloseTicks(true, fv);
+      const n = rollCloseTicks(false, fv);
+      assert.ok(y >= 1 && y <= 99 && n >= 1 && n <= 99);
+      assert.ok(y / 100 >= 0.9 * vYes - 1e-12, `YES held: sell at ${y} vs v ${vYes}`);
+      assert.ok(1 - n / 100 >= 0.9 * (1 - vYes) - 1e-12, `NO held: buy YES at ${n} vs v_no ${1 - vYes}`);
+      // and not absurdly strict: within ~3 ticks of the 90% floor when the value is material
+      if (vYes > 0.05) assert.ok(y / 100 <= 0.92 * vYes + 0.01 + 1e-12);
+    }
+  }
+});
+
+test('an hourly (Predict) roll target lists its whole ladder with it, and accounts without a perp are rolled too', () => {
+  const T1 = Date.UTC(2026, 11, 2, 17) / 1000;
+  const now = T1 - 1500;
+  const old = om({ id: 'h', strike: 72, expiry: T1, side: 'above', series: 'predict-hourly', createdTs: T1 - 3586 });
+  const noPerp: AccountSnapshot = { address: 'np', owner: 'x', collateral: 50, outcomes: [{ marketId: 'h', yes: 10, no: 0, rollCap: 5 }] };
+  const targets = rollTargetsToList([noPerp], [old], now);
+  assert.deepEqual(targets, [{ asset: 'SOL', side: 'above', strike: 72, expiry: T1 + 3600, series: 'predict-hourly' }]);
+  const series = DEFAULT_SERIES.filter((x) => x.series === 'predict-hourly');
+  const plan = planNewMarkets({ now, assets: ['SOL'], spot: { ...spot, SOL: 72.1 }, sigma, series, existing: [old], rollTargets: targets });
+  const next = plan.filter((m) => m.expiry === T1 + 3600);
+  assert.ok(next.some((m) => m.strike === 72), 'the roll target');
+  assert.ok(next.length >= 5, `and the 18:00 ladder (${next.length} markets)`);
+  // window [T − life/4, T) = last ~15 min
+  assert.equal(planRolls([noPerp], [old, om({ id: 'n', strike: 72, expiry: T1 + 3600, side: 'above', series: 'predict-hourly' })], T1 - 600).length, 1);
 });

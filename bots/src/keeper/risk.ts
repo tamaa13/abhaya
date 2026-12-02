@@ -2,9 +2,10 @@
  * Pure liquidation pre-filter and auto-roll planning. The program re-checks everything;
  * the keeper only decides which transactions are worth sending.
  */
-import { DEFAULT_MARGIN_PARAMS, margin, seriesPeriodSeconds } from '@abhaya/shared';
+import { DEFAULT_MARGIN_PARAMS, isExpiryOf, margin, nextExpiries, seriesPeriodSeconds } from '@abhaya/shared';
 import type { Asset, MarginParams, OutcomeHolding, Portfolio } from '@abhaya/shared';
 import type { AccountSnapshot, BookSnapshot, Market, OutcomeMarket } from '../chain/engine.ts';
+import { marketKey } from './plan.ts';
 
 export interface RiskContext {
   now: number;
@@ -95,10 +96,61 @@ export interface RollAction {
   contracts: number;
 }
 
-/** Rolls stay within a family: Predict hourly, daily/weekly protection, or the 10-minute demo series. */
-function rollFamily(series: OutcomeMarket['series']): string {
-  if (series === 'protect-daily' || series === 'protect-weekly') return 'protect';
-  return series;
+/**
+ * Where a leg rolls to (program v0.2.2, M2): the SAME asset, side and strike, at the next expiry
+ * of its family. Protection (daily or weekly) rolls into the next daily expiry, T + 24 h: the
+ * cheapest continuous cover (a Friday 08:00 expiry is labelled weekly, as in the planner).
+ * Predict hourly and the demo series roll into their own next expiry.
+ */
+export interface RollTarget {
+  asset: Asset;
+  side: OutcomeMarket['side'];
+  strike: number;
+  expiry: number;
+  series: OutcomeMarket['series'];
+}
+export function rollTargetFor(m: Pick<OutcomeMarket, 'asset' | 'side' | 'strike' | 'expiry' | 'series'>): RollTarget {
+  if (m.series === 'protect-daily' || m.series === 'protect-weekly') {
+    const expiry = nextExpiries('protect-daily', m.expiry)[0]!;
+    return { asset: m.asset, side: m.side, strike: m.strike, expiry, series: isExpiryOf('protect-weekly', expiry) ? 'protect-weekly' : 'protect-daily' };
+  }
+  return { asset: m.asset, side: m.side, strike: m.strike, expiry: nextExpiries(m.series, m.expiry)[0]!, series: m.series };
+}
+
+/** Open legs whose owner opted in to auto-roll (roll cap > 0, non-zero position, market unsettled). */
+export function openRollLegs(accounts: readonly AccountSnapshot[], markets: readonly Market[]): Array<{ account: string; market: OutcomeMarket; contracts: number }> {
+  const byId = new Map(markets.filter((m): m is OutcomeMarket => m.kind === 'outcome' && !m.settled).map((m) => [m.id, m]));
+  const out: Array<{ account: string; market: OutcomeMarket; contracts: number }> = [];
+  for (const a of accounts) {
+    for (const pos of a.outcomes) {
+      const qty = pos.yes - pos.no;
+      const m = byId.get(pos.marketId);
+      if (m && pos.rollCap && pos.rollCap > 0 && qty !== 0) out.push({ account: a.address, market: m, contracts: Math.abs(qty) });
+    }
+  }
+  return out;
+}
+
+/**
+ * Roll targets the keeper must list, so the program's same-strike rule can be met: for every
+ * open auto-roll leg, from `leadSec` before its roll window opens. Re-centring would otherwise
+ * never list an off-ladder strike in the next expiry, and the roll would be skipped.
+ */
+export function rollTargetsToList(accounts: readonly AccountSnapshot[], markets: readonly Market[], now: number, leadSec = 1800): RollTarget[] {
+  const out = new Map<string, RollTarget>();
+  for (const l of openRollLegs(accounts, markets)) {
+    const [start] = rollWindow(l.market);
+    if (now < start - leadSec || now >= l.market.expiry) continue;
+    const t = rollTargetFor(l.market);
+    out.set(marketKey(t), t);
+  }
+  return [...out.values()];
+}
+
+/** Market ids that are the roll target of an open auto-roll leg: never pulled or closed early. */
+export function pinnedRollTargets(accounts: readonly AccountSnapshot[], markets: readonly Market[]): Set<string> {
+  const want = new Set(openRollLegs(accounts, markets).map((l) => marketKey(rollTargetFor(l.market))));
+  return new Set(markets.filter((m) => m.kind === 'outcome' && !m.settled && want.has(marketKey(m as OutcomeMarket))).map((m) => m.id));
 }
 
 /**
@@ -112,39 +164,20 @@ export function rollWindow(m: Pick<OutcomeMarket, 'expiry' | 'createdTs' | 'seri
 
 /**
  * Legs whose owner opted in (per-leg roll cap > 0) and whose market is inside the program's
- * roll window are rolled into the NEAREST next expiry of the same family, asset and side
- * (a weekly position may roll into a daily one: continuous cover at the lowest premium), at
- * the listed strike closest to the original (ties: the more protective one: lower for
- * "below", higher for "above"). The program enforces the cap; over-cap or unfillable rolls
- * succeed without trading and emit RollSkipped. The last `marginSec` before T is left out
- * so the transaction lands inside the window.
+ * roll window are rolled into their roll target (rollTargetFor: same strike, next expiry of the
+ * family), if that market is listed and active. The program enforces the cap, contracts <= old
+ * size and a close >= 90% of model value; over-cap or unfillable rolls succeed without trading
+ * and emit RollSkipped. The last `marginSec` before T is left out so the transaction lands
+ * inside the window.
  */
 export function planRolls(accounts: readonly AccountSnapshot[], markets: readonly Market[], now: number, marginSec = 20): RollAction[] {
-  const outcomes = markets.filter((m): m is OutcomeMarket => m.kind === 'outcome' && !m.settled);
+  const byKey = new Map(markets.filter((m): m is OutcomeMarket => m.kind === 'outcome' && !m.settled).map((m) => [marketKey(m), m]));
   const actions: RollAction[] = [];
-  for (const a of accounts) {
-    for (const pos of a.outcomes) {
-      const qty = pos.yes - pos.no;
-      if (!(pos.rollCap && pos.rollCap > 0) || qty === 0) continue;
-      const m = outcomes.find((x) => x.id === pos.marketId);
-      if (!m) continue;
-      const [start, end] = rollWindow(m);
-      if (now < start || now >= end - marginSec) continue;
-      const family = rollFamily(m.series);
-      const next = outcomes
-        .filter((x) => x.asset === m.asset && x.side === m.side && rollFamily(x.series) === family && x.expiry > m.expiry)
-        .sort((x, y) => x.expiry - y.expiry);
-      const nextExpiry = next[0]?.expiry;
-      if (nextExpiry === undefined) continue;
-      const candidates = next.filter((x) => x.expiry === nextExpiry);
-      candidates.sort((x, y) => {
-        const d = Math.abs(x.strike - m.strike) - Math.abs(y.strike - m.strike);
-        if (d !== 0) return d;
-        return m.side === 'below' ? x.strike - y.strike : y.strike - x.strike;
-      });
-      const to = candidates[0];
-      if (to) actions.push({ account: a.address, from: m.id, to: to.id, contracts: Math.abs(qty) });
-    }
+  for (const l of openRollLegs(accounts, markets)) {
+    const [start, end] = rollWindow(l.market);
+    if (now < start || now >= end - marginSec) continue;
+    const to = byKey.get(marketKey(rollTargetFor(l.market)));
+    if (to) actions.push({ account: l.account, from: l.market.id, to: to.id, contracts: l.contracts });
   }
   return actions;
 }

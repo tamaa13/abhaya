@@ -32,6 +32,7 @@ export interface SimEngine extends Engine {
 export function simEngine(opts: { sigma?: Partial<Record<Asset, number>>; now?: () => number; collateral?: number } = {}): SimEngine {
   const now = opts.now ?? (() => Math.floor(Date.now() / 1000));
   const markets = new Map<string, Market>();
+  const settledAt = new Map<string, { publishTime: number; price: number }>();
   const books = new Map<string, BookSnapshot>();
   const sigma = new Map<Asset, number>(Object.entries(opts.sigma ?? { SOL: 0.7, BTC: 0.55 }) as Array<[Asset, number]>);
   const sigmaTs = new Map<Asset, number>();
@@ -91,16 +92,20 @@ export function simEngine(opts: { sigma?: Partial<Record<Asset, number>>; now?: 
       sigmaTs.set(asset, now());
       return sig('setSigma', { asset, sigma: s });
     },
-    async settleOutcomes(ids: string[], price: SettlementPrice) {
+    async settleOutcomes(ids: string[], price: SettlementPrice, opts?: { priority?: boolean }) {
       for (const id of ids) {
         const m = markets.get(id);
         if (!m || m.kind !== 'outcome' || m.settled) throw new Error(`cannot settle ${id}`);
         m.settled = true;
         m.settlementPrice = price.price;
+        settledAt.set(id, { publishTime: price.publishTime, price: price.price });
         m.closable = true;
         m.holders = 0;
       }
-      return sig('settleOutcomes', { ids, price: price.price, publishTime: price.publishTime, late: price.late, priceAccount: price.priceAccount });
+      return sig('settleOutcomes', { ids, price: price.price, publishTime: price.publishTime, late: price.late, priceAccount: price.priceAccount, priority: opts?.priority === true });
+    },
+    async settlementOf(id: string) {
+      return settledAt.get(id) ?? null;
     },
     async claimAll(id) {
       const m = markets.get(id);

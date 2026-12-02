@@ -137,7 +137,10 @@ export interface Engine {
   getSigmaState(asset: Asset): Promise<{ sigma: number; updatedTs: number | null }>;
   setSigma(asset: Asset, sigma: number): Promise<string>;
 
-  settleOutcomes(marketIds: string[], price: SettlementPrice): Promise<string>;
+  /** `priority`: skip the send pacing queue (settlement must land on the first update ≥ T). */
+  settleOutcomes(marketIds: string[], price: SettlementPrice, opts?: { priority?: boolean }): Promise<string>;
+  /** The publish time and price the program settled a market with (null if not settled). */
+  settlementOf?(marketId: string): Promise<{ publishTime: number; price: number } | null>;
   /** Crank `claim` for every holder of a settled market; returns the number of claims sent. */
   claimAll(marketId: string): Promise<number>;
   crankFunding(perpMarketId: string): Promise<string>;
@@ -154,7 +157,8 @@ export interface Engine {
    */
   ownAccount(marketId: string): Promise<AccountSnapshot>;
 
-  listAccounts(): Promise<AccountSnapshot[]>;
+  /** Sub-accounts holding a perp (liquidation scan); `all: true` also returns accounts without one (auto-roll legs). */
+  listAccounts(opts?: { all?: boolean }): Promise<AccountSnapshot[]>;
   /** The keeper key's SOL balance (rent float + fees), if this engine has one. */
   keeperBalance?(): Promise<number>;
   liquidate(accountAddress: string): Promise<string>;
