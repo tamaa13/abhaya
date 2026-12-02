@@ -159,10 +159,15 @@ pub struct SetAutoRoll<'info> {
     pub owner: Signer<'info>,
     #[account(mut, has_one = owner @ AbhayaError::Unauthorized)]
     pub user: AccountLoader<'info, UserAccount>,
+    /// The outcome market of the leg to auto-roll.
+    pub market: AccountLoader<'info, Market>,
 }
 
-/// Opt in (max premium per roll, micro-USDC) or out (0) of keeper auto-roll.
+/// Opt a held protection leg in (max net premium per roll, micro-USDC) or out (0).
 pub fn handle_set_auto_roll(ctx: Context<SetAutoRoll>, max_premium_e6: u64) -> Result<()> {
-    ctx.accounts.user.load_mut()?.roll_max_premium_e6 = max_premium_e6;
+    let mk = ctx.accounts.market.key();
+    let mut u = ctx.accounts.user.load_mut()?;
+    let leg = u.legs.iter_mut().find(|l| l.market == mk && l.qty != 0).ok_or(AbhayaError::RollNotAllowed)?;
+    leg.roll_max_premium_e6 = max_premium_e6;
     Ok(())
 }

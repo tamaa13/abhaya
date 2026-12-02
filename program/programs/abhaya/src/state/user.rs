@@ -22,8 +22,8 @@ pub struct OutcomePosition {
     pub market: Pubkey,
     /// > 0 YES contracts, < 0 NO contracts.
     pub qty: i64,
-    /// Contracts of the held side reserved by resting closing orders.
-    pub locked_qty: u64,
+    /// Auto-roll opt-in for this leg: max net premium per roll in micro-USDC (0 = off).
+    pub roll_max_premium_e6: u64,
     /// Net cash paid (display only).
     pub cost_e6: i64,
     pub strike_e6: u64,
@@ -53,8 +53,7 @@ pub struct UserAccount {
     pub locked_e6: u64,
     pub total_deposited_e6: u64,
     pub total_withdrawn_e6: u64,
-    /// Auto-roll: max premium per roll (0 = off).
-    pub roll_max_premium_e6: u64,
+    pub _reserved1: [u8; 8],
     pub _reserved0: [u8; 8],
     /// Indexed by asset id (0 SOL, 1 BTC).
     pub perps: [PerpPosition; 2],

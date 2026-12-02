@@ -87,6 +87,29 @@ pub struct Claimed {
 }
 
 #[event]
+pub struct ProtectionRolled {
+    pub user: Pubkey,
+    pub old_market: Pubkey,
+    pub new_market: Pubkey,
+    pub closed_contracts: u64,
+    pub opened_contracts: u64,
+    /// Net premium paid (opening cost - closing proceeds), micro-USDC; negative = received.
+    pub premium_e6: i64,
+}
+
+/// The keeper tried to roll but did not trade. reason: 1 = premium above the user's cap,
+/// 2 = not enough liquidity to open the new protection, 3 = the account would fall below MM.
+#[event]
+pub struct RollSkipped {
+    pub user: Pubkey,
+    pub old_market: Pubkey,
+    pub new_market: Pubkey,
+    pub reason: u8,
+    pub est_premium_e6: i64,
+    pub max_premium_e6: u64,
+}
+
+#[event]
 pub struct ProtectedOpened {
     pub user: Pubkey,
     pub perp_market: Pubkey,

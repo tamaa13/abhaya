@@ -420,6 +420,22 @@ impl Env {
         Instruction::new_with_bytes(abhaya::ID, &abhaya::instruction::Liquidate { max_lots }.data(), metas)
     }
 
+    pub fn auto_roll_ix(&self, owner: &Keypair, market: Pubkey, max_premium_e6: u64) -> Instruction {
+        Instruction::new_with_bytes(
+            abhaya::ID,
+            &abhaya::instruction::SetAutoRoll { max_premium_e6 }.data(),
+            abhaya::accounts::SetAutoRoll { owner: owner.pubkey(), user: user_pda(&owner.pubkey(), 0), market }.to_account_metas(None),
+        )
+    }
+
+    pub fn roll_ix(&self, keeper: &Keypair, user: Pubkey, old: Pubkey, new: Pubkey, args: RollArgs, ctx: &[Pubkey], makers: &[Pubkey]) -> Instruction {
+        let mut metas = abhaya::accounts::RollProtection { keeper: keeper.pubkey(), config: config_pda(), user, old_market: old, new_market: new }
+            .to_account_metas(None);
+        metas.extend(ctx.iter().map(|k| AccountMeta::new_readonly(*k, false)));
+        metas.extend(makers.iter().map(|k| AccountMeta::new(*k, false)));
+        Instruction::new_with_bytes(abhaya::ID, &abhaya::instruction::RollProtection { args }.data(), metas)
+    }
+
     pub fn fund_insurance(&mut self, funder: &Keypair, amount_e6: u64) {
         let ix = Instruction::new_with_bytes(
             abhaya::ID,

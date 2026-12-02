@@ -104,9 +104,6 @@ Smoke test (`scripts/devnet/smoke.ts`). The test owner holds **0 SOL** throughou
 
 On-chain IDL: program-metadata account `F6iavihMXxGeAgL49G8kC1NZDgmC9qrnQDDZYcwkVhaf` (seed `idl`, zlib). It decompresses byte-for-byte to `client/src/idl/abhaya.json`, so explorers can decode Abhaya transactions. The first three upload attempts hit HTTP 429 on the public RPC; their partial accounts were closed and the rent reclaimed. The upload then succeeded through a rate-limited private RPC.
 
-Not yet done:
-- **`roll_protection` is still a stub** (stretch goal).
-
 ### Disclosures (mocks and fallbacks)
 
 - **USDC is a mock** SPL mint (`["usdc_mint"]` PDA, 6 dp) with a `faucet` instruction (≤ 10,000 per call). The faucet only exists in builds with the `devnet` feature.

@@ -538,3 +538,98 @@ fn stale_sigma_pauses_new_risk_but_not_liquidation() {
     );
     env.fails_with(&[bad], &[&p, &alice], E::Unauthorized);
 }
+
+#[test]
+fn auto_roll_before_expiry_cap_and_closed_positions() {
+    let mut env = Env::new();
+    env.init_protocol();
+    let p = env.payer.insecure_clone();
+    let k = env.keeper.insecure_clone();
+    let t0 = env.now;
+    let perp = market_pda(SOL, 0, 0, 0);
+    let old = env.init_market(SOL, SIDE_BELOW, 70_000_000, t0 + 4 * 3_600, SERIES_DAILY);
+    let new = env.init_market(SOL, SIDE_BELOW, 70_000_000, t0 + 28 * 3_600, SERIES_DAILY);
+    let other = env.init_market(SOL, SIDE_ABOVE, 70_000_000, t0 + 28 * 3_600, SERIES_DAILY);
+    let ctx = [perp, old, new, env.sol_oracle];
+    let (bob, ub) = env.new_user(50_000 * USDC);
+    let (mm, umm) = env.new_user(10_000 * USDC);
+    let ix = env.order_ix(&bob, perp, order(ORDER_ASK, 72_000, 100_000, ORDER_LIMIT), &[perp, env.sol_oracle], &[]);
+    env.ok(&[ix], &[&p, &bob]);
+    // MM: old market bid 0.10 / ask 0.20, new market ask 0.25 (YES of "below 70")
+    let ix = env.orders_ix(&mm, old, vec![order(ORDER_BID, 10, 1_000, ORDER_POST_ONLY), order(ORDER_ASK, 20, 1_000, ORDER_POST_ONLY)], &[old, env.sol_oracle]);
+    env.ok(&[ix], &[&p, &mm]);
+    let ix = env.order_ix(&mm, new, order(ORDER_ASK, 25, 1_000, ORDER_POST_ONLY), &[old, new, env.sol_oracle], &[]);
+    env.ok(&[ix], &[&p, &mm]);
+
+    // three protected users: alice (cap 20), carol (cap 5), dave (closes before the roll)
+    let mut who = vec![];
+    for cap in [20 * USDC, 5 * USDC, 20 * USDC] {
+        let (o, u) = env.new_user(200 * USDC);
+        let ix = env.protected_ix(&o, perp, old, order(ORDER_BID, 72_000, 10_000, ORDER_IOC), order(ORDER_BID, 20, 100, ORDER_IOC), &ctx, &[ub, umm]);
+        env.ok(&[ix], &[&p, &o]);
+        let ix = env.auto_roll_ix(&o, old, cap);
+        env.ok(&[ix], &[&p, &o]);
+        who.push((o, u));
+    }
+    let (alice, ua) = (&who[0].0.insecure_clone(), who[0].1);
+    let (_, uc) = (&who[1].0, who[1].1);
+    let (dave, ud) = (&who[2].0.insecure_clone(), who[2].1);
+    assert_eq!(env.user(&ua).legs.iter().find(|l| l.market == old).unwrap().roll_max_premium_e6, 20 * USDC);
+    // opting in a market you don't hold fails
+    let ix = env.auto_roll_ix(alice, new, 1);
+    env.fails_with(&[ix], &[&p, alice], E::RollNotAllowed);
+
+    let args = RollArgs { close_price_ticks: 10, open_price_ticks: 25, contracts: 0 };
+    // too early: window is the last min(1h, life/4) before expiry
+    let ix = env.roll_ix(&k, ua, old, new, args, &ctx, &[umm]);
+    env.fails_with(&[ix], &[&p, &k], E::RollWindow);
+    // only the keeper
+    let ix = env.roll_ix(alice, ua, old, new, args, &ctx, &[umm]);
+    env.fails_with(&[ix], &[&p, alice], E::Unauthorized);
+    // the new market must be the same asset/side, later expiry
+    env.set_time(t0 + 4 * 3_600 - 1_800);
+    env.set_price(SOL, raw(72_000), env.now);
+    let ix = env.roll_ix(&k, ua, old, other, args, &ctx, &[umm]);
+    env.fails_with(&[ix], &[&p, &k], E::WrongMarket);
+
+    // dave closes his protection before the keeper gets there -> no roll
+    let close = OrderArgs { reduce_only: true, ..order(ORDER_ASK, 10, 100, ORDER_IOC) };
+    let ix = env.order_ix(dave, old, close, &ctx, &[umm]);
+    env.ok(&[ix], &[&p, dave]);
+    assert!(env.user(&ud).legs.iter().all(|l| l.market != old));
+    let ix = env.roll_ix(&k, ud, old, new, args, &ctx, &[umm]);
+    env.fails_with(&[ix], &[&p, &k], E::RollNotAllowed);
+
+    // carol: premium 100*(0.25-0.10) = 15 USDC > cap 5 -> skipped, event, nothing traded
+    let before = env.user(&uc);
+    let ix = env.roll_ix(&k, uc, old, new, args, &ctx, &[umm]);
+    env.ok(&[ix], &[&p, &k]);
+    let sk = &env.events::<RollSkipped>()[0];
+    assert_eq!((sk.reason, sk.est_premium_e6, sk.max_premium_e6), (1, 15 * USDC as i64, 5 * USDC));
+    let after = env.user(&uc);
+    assert_eq!((after.collateral_e6, after.legs.iter().find(|l| l.market == old).unwrap().qty), (before.collateral_e6, 100));
+    assert!(after.legs.iter().all(|l| l.market != new));
+    // not enough liquidity at the limit -> skipped with reason 2
+    let ix = env.roll_ix(&k, ua, old, new, RollArgs { open_price_ticks: 24, ..args }, &ctx, &[umm]);
+    env.ok(&[ix], &[&p, &k]);
+    assert_eq!(env.events::<RollSkipped>()[0].reason, 2);
+
+    // alice: within cap -> rolled before expiry
+    let c0 = env.user(&ua).collateral_e6;
+    let ix = env.roll_ix(&k, ua, old, new, args, &ctx, &[umm]);
+    env.ok(&[ix], &[&p, &k]);
+    println!("roll_protection CU = {}", env.last_cu);
+    let ev = &env.events::<ProtectionRolled>()[0];
+    assert_eq!((ev.closed_contracts, ev.opened_contracts, ev.premium_e6), (100, 100, 15 * USDC as i64));
+    let a = env.user(&ua);
+    assert_eq!(c0 - a.collateral_e6, 15 * USDC as i64);
+    assert!(a.legs.iter().all(|l| l.market != old), "old leg closed and slot freed");
+    let nl = a.legs.iter().find(|l| l.market == new).unwrap();
+    assert_eq!((nl.qty, nl.roll_max_premium_e6), (100, 20 * USDC), "opt-in moves to the new leg");
+    env.check_conservation(&[ua, uc, ud, ub, umm], &[perp, old, new, other]);
+    // after expiry nothing can be rolled from the old market
+    env.set_time(t0 + 4 * 3_600 + 1);
+    env.set_price(SOL, raw(72_000), env.now);
+    let ix = env.roll_ix(&k, uc, old, new, args, &ctx, &[umm]);
+    env.fails_with(&[ix], &[&p, &k], E::RollWindow);
+}
