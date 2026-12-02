@@ -17,8 +17,25 @@ pnpm typecheck
 | `/trade/sol`, `/trade/btc` | the ticket: long/short, size, leverage, the Protect switch, and the same order priced without and with protection (margin, liquidation price, room, cost per day, payoff) |
 | `/predict` | hourly outcome markets, standalone |
 | `/portfolio` | equity, margin, positions, protection countdown and auto-renew, history |
-| `/replay` | the 10 Oct 2025 crash, the same position run without and with protection. Labelled as a replay |
-| `/` | landing: first-visit loader, hero (a still for now; the scroll film is not rendered yet), the problem in numbers, the same order priced twice, replay teaser |
+| `/` | landing: first-visit loader, hero (a still for now; the scroll film is not rendered yet), the problem in numbers, the same order priced twice |
+
+## One engine for every number
+
+The app does no margin math of its own. `src/lib/engine/margin.ts` and `model.ts` re-export `@abhaya/shared`
+(`bots/shared/src`), the float mirror of the program's fixed-point margin engine that the bots also use, kept in step
+with the Rust code by cross-check vectors there. `src/lib/engine/engine.test.ts` asserts the web's functions are the
+shared ones (same function objects, not copies). `tsconfig.json` and `next.config.ts` alias three modules from the repo:
+
+| alias | source | used for |
+|---|---|---|
+| `@abhaya/shared` | `bots/shared/src` | margin, equity, liquidation price, fair value, ladders, expiry schedule, realized vol |
+| `@abhaya/bots/keeper/plan` | `bots/src/keeper/plan.ts` | which outcome markets the mock lists (the keeper's own series table) |
+| `@abhaya/bots/mm/quotes` | `bots/src/mm/quotes.ts` | what the mock's books quote (the market maker's own quote function) |
+
+What `web/` decides itself, in `src/lib/engine/quote.ts`, is only what to price: the protection is YES on a listed
+"below K" market for a long ("above K" for a short); the count is the fewest contracts that make the order admissible
+at the margin posted and move liquidation twice the engine's scenario range further away (SOL 15%, BTC 7.5%), capped
+at four times that range in payout; the default strike is the cheapest listed one that manages both.
 
 ## What is mocked today
 
@@ -26,23 +43,33 @@ Nothing in this app talks to Solana yet. Every item below is a stand-in, and eac
 
 | what | stand-in | file | replaced by |
 |---|---|---|---|
-| margin account, orders, settlement, liquidation, auto-renew | kept in the browser's localStorage; orders fill at the shown price; "signatures" start with `mock:` | `src/lib/account/mock.ts` | the program's TS client |
-| margin maths (scenario margin, outcome model, liquidation price) | a TypeScript mirror of DESIGN.md §4 | `src/lib/engine/*` | values read from the program |
-| engine parameters | assumed here, not confirmed by the program: sigma SOL 0.70 / BTC 0.45, haircut 10%, maintenance 50% of initial, maker spread $0.01 per contract, protection size = notional × scenario range × 1.3, strike steps 2.5% / 1.25% | `src/lib/engine/params.ts` | Market accounts |
+| wallet and margin account, orders, settlement, liquidation, auto-renew | kept in the browser's localStorage behind the `AbhayaClient` interface; orders fill level by level against the mock books and fail whole if the book or the margin check cannot take them; "signatures" start with `mock:`; funding is not simulated | `src/lib/client/mock.ts` | `src/lib/client/chain.ts` against the program (`NEXT_PUBLIC_ABHAYA_CLIENT=devnet`) |
+| which outcome markets exist | the keeper's listing rules run in the browser; ladders are centred on the current price (on-chain they are fixed when listed) | `src/lib/venue/sim.ts` | the program's Market accounts |
+| order books | the market maker's quote function at zero inventory and zero oracle confidence | `src/lib/venue/sim.ts` | the books inside the Market accounts |
+| σ per asset | 30-day realized vol of Coinbase hourly closes, computed like the bots' vol service (`/api/sigma`); 0.737 / 0.582 if that route is down | `src/app/api/sigma/route.ts`, `src/lib/engine/params.ts` | the program's Config (`sigma_bps`) |
 | live prices | Coinbase public market data through `/api/prices` | `src/app/api/prices/*` | the program's oracle (Pyth) |
 | sign-in and wallet | a demo session with a placeholder address; no Privy, no wallet, no signing | `src/lib/session.ts` | Privy (email, embedded Solana wallet, Solflare/Phantom) |
-| faucet | adds $1,000 to the mock account | `src/lib/account/mock.ts` | a devnet mint through a server route |
+| faucet | adds $1,000 to the mock wallet | `src/lib/client/mock.ts` | the program's `faucet` instruction through a server relay |
 
-## The replay
+Known differences between the mock and the program, beyond the above: auto-renew rolls into the next expiry of the same
+series (the keeper rolls into the nearest next Protect expiry); a close always completes (beyond the book's depth the
+mock fills the rest at the last level); perp taker fee 5 bps and liquidation fee 1% are the proposed values.
 
-`src/content/replay-2025-10-10.json` holds real one-minute SOL and BTC candles for 10 Oct 2025, 19:40–23:40 UTC, cut
-from ab-bots' Coinbase fixture by `scripts/replay-fixture.mjs`. The two outcomes shown (liquidated / still open) are
-computed by the engine mirror with the parameters above; they are not on-chain transactions. With those parameters a
-10x SOL long opened at 20:00 UTC is liquidated at 20:59 UTC without protection and stays open with it; a 20x BTC long
-is liquidated at 20:56 UTC without protection and at 21:17 UTC with it, and the page says so.
+## The 10 Oct 2025 evidence
 
-The "$19 billion liquidated" figure (landing and replay) is attributed to CoinGlass in the text but is not yet linked
-to a source page. To do before submission.
+There is no replay feature (removed 2 Dec 2026: the app is for trying hands-on). The landing still quotes that night
+as static evidence. `src/content/oct10-2025.json` holds real one-minute SOL and BTC candles for 10 Oct 2025,
+19:40–23:40 UTC, and the 30-day realized volatility up to the event, cut from ab-bots' Coinbase fixture by
+`scripts/cut-oct10.mjs`. `src/lib/evidence/oct10.ts` asks the app's own ticket what it would have offered at 20:00 UTC
+(same `quote()` as the Trade page, same listing and quote rules, the shared engine), then runs the night's prices past
+the two accounts. The landing's copy is generated from the result, whatever it is. It is an engine preview, not
+on-chain transactions. With the rules in this tree: a 10x long of 2.433 SOL at 205.44 is liquidated at 20:59 UTC at
+194.63 without protection; with 80 contracts of "SOL below 190 at 08:00 UTC" ($3.00, 0.60% of the position) its
+liquidation price is 163.48 and it stays open through the 176.85 low. Those protection figures follow the keeper's
+listing constants and the market maker's quote constants, so they move when ab-bots changes either.
+
+The "$19 billion liquidated" figure is attributed to CoinGlass in the text but is not yet linked to a source page.
+To do before submission.
 
 ## Design
 

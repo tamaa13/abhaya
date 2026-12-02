@@ -9,10 +9,9 @@ const NAV = [
   { href: "/trade/sol", match: "/trade", label: "Trade" },
   { href: "/predict", match: "/predict", label: "Predict" },
   { href: "/portfolio", match: "/portfolio", label: "Portfolio" },
-  { href: "/replay", match: "/replay", label: "Replay" },
 ];
 
-/** The top of every app page: the name, the four places, and your account. */
+/** The top of every app page: the name, the three places, and your account. */
 export function AppHeader() {
   const path = usePathname();
   return (

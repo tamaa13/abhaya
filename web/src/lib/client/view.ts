@@ -1,0 +1,99 @@
+// Reading an account: its portfolio per asset as the engine sees it, and the account-wide totals. Pure functions over
+// the shared engine (lib/engine/margin re-exports it); used by the pages, the ticket and the mock alike.
+
+import { liquidationPrice, margin, type MarginResult, type Portfolio } from "@/lib/engine/margin";
+import { ASSETS, marginParams, type Asset } from "@/lib/engine/params";
+import { topOf } from "@/lib/venue/sim";
+import type { AccountState, Leg, PerpPosition, Venue } from "./types";
+
+/** one asset's slice of an account, as the engine's Portfolio. `collateral` is whatever backs it. */
+export function portfolioOf(perp: PerpPosition | undefined, legs: readonly Leg[], asset: Asset, v: Venue, collateral = 0): Portfolio {
+  return {
+    collateral,
+    perpSize: perp?.size ?? 0,
+    perpEntry: perp?.entry ?? 0,
+    outcomes: legs
+      .filter((l) => l.market.asset === asset && l.qty !== 0)
+      .map((l) => ({
+        side: l.market.side,
+        strike: l.market.strike,
+        tauSeconds: Math.max(0, l.market.expiry - v.now),
+        sigma: v.sigma[asset],
+        yes: Math.max(l.qty, 0),
+        no: Math.max(-l.qty, 0),
+        // equity counts a leg at min(model, the book's bid for the held side): program/INTERFACE.md §4
+        top: topOf(v.book(l.market)),
+      })),
+  };
+}
+
+export type Summary = {
+  /** collateral + unrealized perp result + what the legs count for when opening or withdrawing: min(model, book bid) */
+  equity: number;
+  /** the same with legs at their model value alone: what the liquidation check uses, so that a market maker pulling
+   *  its bids cannot make a protected account liquidatable (@abhaya/shared, margin.ts) */
+  maintenanceEquity: number;
+  /** initial margin the open perps require */
+  marginUsed: number;
+  maintenance: number;
+  /** equity − margin used */
+  free: number;
+  /** what can go back to the wallet now */
+  withdrawable: number;
+  /** per asset: where its perp is liquidated, holding the other market still. null: nowhere in range. */
+  liquidation: Partial<Record<Asset, number | null>>;
+  /** per asset: unrealized perp result */
+  pnl: Partial<Record<Asset, number>>;
+  perAsset: Partial<Record<Asset, MarginResult>>;
+  /** per asset: its part of maintenance equity (perp result + legs at model value) */
+  modelEquity: Partial<Record<Asset, number>>;
+};
+
+export function summarize(a: AccountState, v: Venue): Summary {
+  const perAsset: Summary["perAsset"] = {};
+  const pnl: Summary["pnl"] = {};
+  let equity = a.collateral;
+  let maintenanceEquity = a.collateral;
+  const model: Partial<Record<Asset, number>> = {};
+  let marginUsed = 0;
+  let maintenance = 0;
+  for (const asset of ASSETS) {
+    const px = v.price[asset];
+    if (!px || px <= 0) continue;
+    const perp = a.perps[asset];
+    if (!perp && !a.legs.some((l) => l.market.asset === asset)) continue;
+    const pf = portfolioOf(perp, a.legs, asset, v);
+    const r = margin(pf, px, marginParams(asset));
+    perAsset[asset] = r;
+    equity += r.equity;
+    // (model only = the same portfolio with no book tops; holds for either version of the shared engine)
+    model[asset] = margin({ ...pf, outcomes: pf.outcomes.map((o) => ({ ...o, top: undefined })) }, px, marginParams(asset)).equity;
+    maintenanceEquity += model[asset]!;
+    marginUsed += r.initialMargin;
+    maintenance += r.maintenanceMargin;
+    if (perp) pnl[asset] = perp.size * (px - perp.entry);
+  }
+  const liquidation: Summary["liquidation"] = {};
+  for (const asset of ASSETS) {
+    const px = v.price[asset];
+    const perp = a.perps[asset];
+    if (!px || !perp) continue;
+    // the rest of the account (the other market's equity above its maintenance margin) backs this perp too
+    let rest = a.collateral;
+    for (const other of ASSETS) if (other !== asset && perAsset[other]) rest += model[other]! - perAsset[other]!.maintenanceMargin;
+    liquidation[asset] = liquidationPrice(portfolioOf(perp, a.legs, asset, v, rest), px, marginParams(asset));
+  }
+  const free = equity - marginUsed;
+  return { equity, maintenanceEquity, marginUsed, maintenance, free, withdrawable: Math.max(0, Math.min(a.collateral, free)), liquidation, pnl, perAsset, modelEquity: model };
+}
+
+/** the side of an outcome market that protects a perp: a long is hurt below, a short above */
+export const protectiveSide = (side: "long" | "short") => (side === "long" ? "below" : "above") as "below" | "above";
+
+/** legs that protect the perp on `asset`: YES on the side that hurts it, in a Protect series */
+export function protectionOf(a: AccountState, asset: Asset): Leg[] {
+  const p = a.perps[asset];
+  if (!p) return [];
+  const side = protectiveSide(p.size > 0 ? "long" : "short");
+  return a.legs.filter((l) => l.market.asset === asset && l.qty > 0 && l.market.side === side && l.market.series !== "predict-hourly");
+}

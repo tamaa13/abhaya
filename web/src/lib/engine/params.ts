@@ -1,66 +1,46 @@
-// MOCK MIRROR of the on-chain engine's parameters (DESIGN.md §4 and §12). The web app computes previews with these
-// until ab-program publishes its client; then the numbers come from the Market accounts and this file goes away.
+// What the app needs to know about each market that is not margin math: names, display precision, lot sizes, and the
+// leverage caps the margin parameters imply. The margin parameters themselves come from @abhaya/shared
+// (DEFAULT_MARGIN_PARAMS, program/INTERFACE.md §4) until they are read from the program's Config account.
 
-export type Asset = "SOL" | "BTC";
+import { DEFAULT_MARGIN_PARAMS, type Asset, type MarginParams } from "@abhaya/shared";
 
-export type MarketParams = {
+export type { Asset };
+export const ASSETS: readonly Asset[] = ["SOL", "BTC"];
+
+export type AssetInfo = {
   asset: Asset;
   name: string;
-  /** margin scenario range: the engine reprices the account at 7 prices across ±range */
-  range: number;
-  /** buffer added to the worst scenario loss, as a share of notional */
-  buffer: number;
-  /** floor on initial margin as a share of notional: sets the leverage cap with protection */
-  floor: number;
-  maxLeverage: number;
-  maxLeverageProtected: number;
-  /** annualised volatility the outcome model prices with (an admin parameter in the MVP) */
-  sigma: number;
-  /** distance between protection strikes, as a share of price */
-  strikeStep: number;
   priceDecimals: number;
   sizeDecimals: number;
+  /** perp lot in base units (program/INTERFACE.md §1) */
+  lot: number;
 };
 
-export const MARKETS: Record<Asset, MarketParams> = {
-  SOL: {
-    asset: "SOL",
-    name: "Solana",
-    range: 0.075,
-    buffer: 0.025,
-    floor: 0.05,
-    maxLeverage: 10,
-    maxLeverageProtected: 20,
-    sigma: 0.7,
-    strikeStep: 0.025,
-    priceDecimals: 2,
-    sizeDecimals: 2,
-  },
-  BTC: {
-    asset: "BTC",
-    name: "Bitcoin",
-    range: 0.0375,
-    buffer: 0.0125,
-    floor: 0.025,
-    maxLeverage: 20,
-    maxLeverageProtected: 40,
-    sigma: 0.45,
-    strikeStep: 0.0125,
-    priceDecimals: 0,
-    sizeDecimals: 4,
-  },
+export const ASSET_INFO: Readonly<Record<Asset, AssetInfo>> = {
+  SOL: { asset: "SOL", name: "Solana", priceDecimals: 2, sizeDecimals: 3, lot: 0.001 },
+  BTC: { asset: "BTC", name: "Bitcoin", priceDecimals: 0, sizeDecimals: 4, lot: 0.0001 },
 };
 
-/** the 7 scenario points, as multiples of a market's range */
-export const SCENARIOS = [-1, -2 / 3, -1 / 3, 0, 1 / 3, 2 / 3, 1] as const;
-/** haircut on a protection contract's value when it counts as collateral */
-export const HAIRCUT = 0.1;
-/** maintenance margin as a share of initial margin */
-export const MM_RATIO = 0.5;
-/** what the market maker adds to the model value when you buy one contract (each pays 1 USDC) */
-export const SPREAD = 0.01;
-/** default protection size: contracts per USDC of notional = range × this */
-export const COVER = 1.3;
+const round = (x: number) => Math.round(x * 1e6) / 1e6;
+/** the most leverage a perp gets on its own: 1 / (buffer + scenario range). SOL 10x, BTC 20x. */
+export const plainCap = (p: MarginParams) => round(1 / (p.bufferFrac + p.scenarioRange));
+/** the most it gets with protection: 1 / (buffer + floor). SOL 20x, BTC 40x. */
+export const protectedCap = (p: MarginParams) => round(1 / (p.bufferFrac + p.floorFrac));
 
-export const YEAR_MS = 365 * 24 * 3600 * 1000;
-export const DAY_MS = 24 * 3600 * 1000;
+export const marginParams = (asset: Asset): MarginParams => DEFAULT_MARGIN_PARAMS[asset];
+
+/**
+ * σ per asset until it is read from the program's Config (the keeper's vol service posts it there): that service's
+ * estimate on 2 Dec 2026, 30-day realized vol of hourly closes (bots/README.md, "vol"). /api/sigma recomputes it
+ * the same way every hour; these values stand in only if that route cannot reach its source.
+ */
+export const FALLBACK_SIGMA: Readonly<Record<Asset, number>> = { SOL: 0.737, BTC: 0.582 };
+
+/** perp taker fee, as a share of notional (program Config `taker_fee_bps`, proposal 5) */
+export const TAKER_FEE = 0.0005;
+/** liquidation fee, as a share of the liquidated notional (program Config `liq_fee_bps`, proposal 100) */
+export const LIQ_FEE = 0.01;
+/** a sub-account holds at most this many outcome positions (program UserAccount.legs) */
+export const MAX_LEGS = 8;
+
+export const DAY_S = 86_400;
