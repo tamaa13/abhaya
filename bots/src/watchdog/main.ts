@@ -26,6 +26,7 @@ const incidentsFile = join(dir, 'watchdog.incidents.json');
 
 const open = new Map<string, Condition>(existsSync(incidentsFile) ? (JSON.parse(readFileSync(incidentsFile, 'utf8')) as Array<[string, Condition]>) : []);
 const downSince: Record<string, number> = {};
+let expiredSince: number | undefined;
 
 function alive(pid: unknown): boolean {
   if (typeof pid !== 'number') return false;
@@ -66,7 +67,10 @@ function tick(): void {
     else downSince[svc] ??= now;
     st[svc] = { alive: up, state };
   }
-  const cur = evaluate(st, now, { downSince, lowSol: Number(process.env.KEEPER_LOW_SOL ?? 0.3) });
+  const eb = Number(st.mm?.state.expiredBooks ?? 0);
+  if (eb > 0) expiredSince ??= now;
+  else expiredSince = undefined;
+  const cur = evaluate(st, now, { downSince, lowSol: Number(process.env.KEEPER_LOW_SOL ?? 0.3), ...(expiredSince !== undefined ? { expiredSince } : {}) });
   const { alerts, recovered } = transitions(open, cur);
   for (const c of alerts) announce('ALERT', c, now);
   for (const c of recovered) announce('RECOVERED', c, now);

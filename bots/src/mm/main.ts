@@ -92,6 +92,7 @@ while (!stop) {
       wall,
       markets,
     );
+    svcState({ expiredBooks: r.expiredBooks ?? 0, lastTickAt: Math.floor(Date.now() / 1000) });
     if (r.requoted || r.pulled || r.errors.length) log.info('tick', { ...r, ms: Date.now() - started });
   } catch (e) {
     log.error('tick crashed', { err: errMsg(e) });

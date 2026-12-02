@@ -8,6 +8,7 @@
  *   vol stale           on-chain σ older than 5 h (programs refuse risk-adding orders at 6 h)
  *   health stale        no health row for > 5 min
  *   keeper low-sol      keeper SOL below the alert threshold
+ *   mm books-expired    active books whose quotes lapsed on-chain, for > 5 min (2 Dec 18:11Z incident)
  */
 export interface SvcStatus {
   alive: boolean;
@@ -26,7 +27,7 @@ export interface Condition {
 export const STALE_SEC = 300;
 export const SIGMA_STALE_ALERT_SEC = 5 * 3600;
 
-export function evaluate(s: Record<string, SvcStatus>, now: number, opts: { downSince?: Record<string, number>; lowSol?: number } = {}): Condition[] {
+export function evaluate(s: Record<string, SvcStatus>, now: number, opts: { downSince?: Record<string, number>; lowSol?: number; expiredSince?: number } = {}): Condition[] {
   const out: Condition[] = [];
   const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
   for (const [svc, st] of Object.entries(s)) {
@@ -44,6 +45,9 @@ export function evaluate(s: Record<string, SvcStatus>, now: number, opts: { down
     if (svc === 'vol') {
       const minAge = Math.min(...['SOL', 'BTC'].map((a) => num(st.state[`sigmaUpdatedTs_${a}`])).filter((x): x is number => x !== undefined).map((t) => t));
       if (Number.isFinite(minAge) && now - minAge > SIGMA_STALE_ALERT_SEC) out.push({ key: 'vol stale', svc, what: 'stale', since: minAge, detail: 'σ older than 5 h on-chain' });
+    }
+    if (svc === 'mm' && opts.expiredSince !== undefined && now - opts.expiredSince > STALE_SEC) {
+      out.push({ key: 'mm books-expired', svc, what: 'books-expired', since: opts.expiredSince, detail: `${num(st.state.expiredBooks) ?? '?'} books' quotes lapsed without a refresh` });
     }
     if (svc === 'keeper') {
       const sol = num(st.state.keeperSol);

@@ -40,7 +40,8 @@ export interface MmDeps {
 }
 
 export interface MmState {
-  placed: Map<string, { orders: QuoteOrder[]; at: number }>;
+  /** expiresAt (v0.5): when these quotes stop filling on-chain. */
+  placed: Map<string, { orders: QuoteOrder[]; at: number; expiresAt?: number }>;
 }
 
 export function newMmState(): MmState {
@@ -53,6 +54,8 @@ export interface MmReport {
   skipped: number;
   /** Non-urgent requotes left for a later tick (per-tick budget). */
   deferred?: number;
+  /** Active books whose quotes have expired on-chain without a refresh (should stay 0). */
+  expiredBooks?: number;
   errors: string[];
 }
 
@@ -140,7 +143,7 @@ export async function mmTick(d: MmDeps, s: MmState, wallNow: number, markets: re
       }
       const expiresAt = a.ttlSec !== undefined ? Math.floor(Math.min(wallNow + a.ttlSec, a.expiresCap ?? Number.POSITIVE_INFINITY)) : undefined;
       await d.engine.replaceQuotes(a.id, a.want, expiresAt !== undefined ? { expiresAt } : undefined);
-      s.placed.set(a.id, { orders: a.want, at: wallNow });
+      s.placed.set(a.id, { orders: a.want, at: wallNow, ...(expiresAt !== undefined ? { expiresAt } : {}) });
       r.requoted++;
     } catch (e) {
       r.errors.push(`${a.id}: ${errMsg(e)}`);
@@ -226,5 +229,16 @@ export async function mmTick(d: MmDeps, s: MmState, wallNow: number, markets: re
   const go = [...urgent, ...rest.slice(0, budget)];
   if (rest.length > budget) r.deferred = rest.length - budget;
   for (let i = 0; i < go.length; i += conc) await Promise.all(go.slice(i, i + conc).map(exec));
+  // Health signal for the watchdog: active books whose quotes lapsed on-chain (the 18:11Z incident).
+  // Books inside their last 2 min are expected to be empty and don't count.
+  const stopSec = (d.outcomeCfg ?? DEFAULT_OUTCOME_QUOTES).stopBeforeExpiry;
+  let expiredBooks = 0;
+  for (const m of markets) {
+    const p = s.placed.get(m.id);
+    if (!p?.orders.length || p.expiresAt === undefined || p.expiresAt > wallNow) continue;
+    if (m.kind === 'outcome' && (m.settled || m.expiry - wallNow <= stopSec)) continue;
+    expiredBooks++;
+  }
+  r.expiredBooks = expiredBooks;
   return r;
 }

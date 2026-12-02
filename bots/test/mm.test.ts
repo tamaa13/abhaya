@@ -399,3 +399,22 @@ test('regression (2 Dec 18:11Z): protection books are refreshed before their quo
     for (const m of weekly) assert.ok((engine.quoteExpiry(m.id) ?? 0) > wall, `weekly ${m.id} quotes still live at +${wall - t0} s`);
   }
 });
+
+test('the MM reports active books whose quotes lapsed (watchdog signal); 0 while it keeps up', async () => {
+  const { simEngine } = await import('../src/chain/sim.ts');
+  const { mmTick, newMmState } = await import('../src/mm/tick.ts');
+  const quiet = { debug() {}, info() {}, warn() {}, error() {} };
+  const t0 = Date.UTC(2026, 11, 2, 17, 0) / 1000;
+  const engine = simEngine({ now: () => t0 });
+  await engine.createOutcomeMarkets([64, 65, 66].map((k) => ({ asset: 'SOL' as const, side: 'below' as const, strike: k, expiry: t0 + 2 * 86400, series: 'protect-weekly' as const })));
+  const ms = (await engine.listMarkets()).filter((m) => m.kind === 'outcome');
+  let wall = t0;
+  const prices = { get: async (a: 'SOL' | 'BTC') => ({ price: a === 'SOL' ? 72 : 59750, conf: 0.02, publishTime: wall, source: 'sponsored' as const }) };
+  const st = newMmState();
+  const deps = (b: number) => ({ engine, prices, log: quiet, assets: ['SOL'] as const, clock: () => wall, quoteTtlSec: { perp: 180, outcome: 600 }, maxRequotesPerTick: b });
+  assert.equal((await mmTick(deps(10), st, wall, ms)).expiredBooks, 0);
+  wall = t0 + 601;
+  assert.equal((await mmTick(deps(0), st, wall, ms)).expiredBooks, 3, 'budget 0: nothing refreshed, all three lapsed');
+  wall = t0 + 631;
+  assert.equal((await mmTick(deps(10), st, wall, ms)).expiredBooks, 0, 'refreshed');
+});

@@ -29,3 +29,10 @@ test('watchdog: ALERT once per incident, RECOVERED once when it clears', () => {
   assert.equal(r.recovered.length, 1);
   assert.equal(transitions(open, []).recovered.length, 0);
 });
+
+test('watchdog: MM books whose quotes lapsed for > 5 min raise "mm books-expired" (the 18:11Z incident)', () => {
+  const s = { mm: up({ startedAt: now - 3600, lastTxAt: now - 5, expiredBooks: 8 }) };
+  assert.equal(evaluate(s, now, { expiredSince: now - 200 }).length, 0, 'not yet 5 min');
+  const c = evaluate(s, now, { expiredSince: now - 301 });
+  assert.equal(c[0]?.key, 'mm books-expired');
+});
