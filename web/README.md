@@ -17,7 +17,7 @@ pnpm typecheck
 | `/trade/sol`, `/trade/btc` | the ticket: long/short, size, leverage, the Protect switch, and the same order priced without and with protection (margin, liquidation price, room, cost per day, payoff) |
 | `/predict` | hourly outcome markets, standalone |
 | `/portfolio` | equity, margin, positions, protection countdown and auto-renew, history |
-| `/` | landing: first-visit loader, hero (a still for now; the scroll film is not rendered yet), the problem in numbers, the same order priced twice |
+| `/` | landing: first-visit loader, the hero's scroll film of 10 Oct 2025, the problem in numbers, the same order priced twice |
 
 ## One engine for every number
 
@@ -153,14 +153,30 @@ shape. On charts an up candle is hollow and a down candle is filled, both in ink
 a status is a solid, hollow or dim square beside its word. Charts have a hover and keyboard readout and a table of the
 same data.
 
-**The hero** is being redone as a scroll-driven film of a machined object: the evening of 10 Oct 2025 as a row of
-15-minute candles (`assets/blender/candles.py`, Blender 5.2, Cycles; self-contained, it needs only Blender and this
-folder plus the fixture in `bots/fixtures`). Bodies are bars from open to close, brushed aluminium when the candle
-closed up and graphite when it closed down; wicks are polished pins to the high and the low; a smoked-glass blade sits
-at the unprotected liquidation price and the steel base's top at the protected one. Everything is to scale from the
-real tape, with one drawing convention: a body thinner than about a dollar is drawn a dollar thick so it can be seen.
-The two levels are read from `assets/blender/levels.json`, which `scripts/hero-levels.ts` writes from the same evidence
-the landing quotes, so the picture and the page cannot disagree; re-run both when the engine's or the bots' rules
-change. Studio softboxes only: no emissive material, no glow, no compositing. The storyboard is out for approval; **until
-the film is rendered the landing still shows the previous still** (`public/hero/wick.webp`, the rejected block in red
-and green, from `assets/blender/hero.py`). `forms.py`, `concepts*.py` and `hero.py` are earlier rounds.
+**The hero** is a scroll-driven film of a machined object: the evening of 10 Oct 2025 as a row of 15-minute candles
+standing on pins (the form and storyboard Tama approved on 2 Dec).
+
+- *What it shows.* Bodies are bars from open to close, brushed aluminium when the candle closed up and graphite when it
+  closed down; wicks are polished pins to the high and the low; each candle stands on a dark pin with a groove per
+  dollar; a smoked-glass blade sits at the unprotected liquidation price and the steel base's top is the protected one.
+  Everything is to scale from the real tape (Coinbase 1-minute candles, the bots' fixture), with one drawing convention:
+  a body thinner than about a dollar is drawn a dollar thick so it can be seen. The night's low stops 14.45 above the
+  steel, and that gap is in the picture.
+- *Where the numbers come from.* The two levels are read from `assets/blender/levels.json`, which
+  `scripts/hero-levels.ts` writes from the same evidence the landing quotes, so the picture and the page cannot
+  disagree; re-run both when the engine's or the bots' rules change. The film itself has no text in it: every figure
+  on screen is HTML laid on the object at positions exported from the film's own camera
+  (`src/content/hero-film.json`).
+- *How it is made.* `assets/blender/candles.py` (Blender 5.2, Cycles, 320 samples and OpenImageDenoise, AgX, a 110 mm
+  lens, softboxes only: no emissive material, no glow, no compositing). It is self-contained: it needs Blender, this
+  folder and the fixture in `bots/fixtures`. `--shot film` renders 151 frames at 1600x1000, `--shot film --portrait
+  --frames 76` the phone framing at 720x1080, `--shot track` the label positions; `film_encode.py` flattens the frames
+  over the hero's ground and writes WebP into `public/hero/film/`.
+- *How it plays* (`src/components/landing/HeroFilm.tsx`, `film.ts`). First paint needs one frame (the one the page rests
+  on: the 20:59 wick at the glass). Frames then load every 4th first and the rest after; a frame not loaded yet shows
+  its nearest neighbour. On a first visit the loader hands over to frame 0 and the opening plays once by itself up to
+  the resting frame; from there scroll drives it. Under reduced motion there is no scrubbing: the last frame is shown
+  as a still with its labels.
+
+`forms.py`, `concepts*.py` and `hero.py` are earlier rounds (`public/hero/wick.webp` is the last of them and is no
+longer used).
