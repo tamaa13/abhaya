@@ -1,7 +1,8 @@
 /**
  * Vol updater: posts σ per asset from 30-day realized vol of hourly closes
  * (Pyth Pro with PYTH_API_KEY, else Coinbase, else Binance; see src/vol/estimate.ts).
- * Posts on start, on a ≥2% change, or every 6 h; clamps to [0.2, 3.0].
+ * Posts on start, on a ≥2% change, or when the on-chain σ is older than 50 min (the program
+ * blocks protected users' new risk once σ is > 6 h old); clamps to [0.2, 3.0].
  *
  *   pnpm vol            hourly loop
  *   pnpm vol --once     one pass (cron / manual)
@@ -18,28 +19,23 @@ const ASSETS: Asset[] = ['SOL', 'BTC'];
 const PERIOD_MS = Number(process.env.VOL_PERIOD_MS ?? 3_600_000);
 const once = process.argv.includes('--once');
 
-const { cluster } = await connectGuarded();
-const engine = await makeEngine('vol');
+const { conn, cluster } = await connectGuarded();
+const engine = await makeEngine('vol', conn, cluster, log);
 log.info('vol up', { cluster, engine: engine.cluster, once });
-const lastPost = new Map<Asset, number>();
 
 async function pass(): Promise<void> {
   const now = Math.floor(Date.now() / 1000);
   for (const a of ASSETS) {
     try {
       const est = await estimateSigma(a, now);
-      let current: number | null = null;
-      try {
-        current = await engine.getSigma(a);
-      } catch {
-        current = null;
-      }
-      if (!shouldPost(current, est.sigma, lastPost.get(a) ?? null, now)) {
-        log.info('σ unchanged', { asset: a, current, estimate: est.sigma, source: est.source });
+      // Staleness comes from the on-chain sigma_updated_ts, so a restart can't skip a refresh.
+      const state = await engine.getSigmaState(a).catch(() => null);
+      const current = state?.sigma ?? null;
+      if (!shouldPost(current, est.sigma, state?.updatedTs ?? null, now)) {
+        log.info('σ unchanged', { asset: a, current, estimate: est.sigma, source: est.source, updatedAgo: state?.updatedTs ? now - state.updatedTs : null });
         continue;
       }
       const sig = await engine.setSigma(a, est.sigma);
-      lastPost.set(a, now);
       log.info('σ posted', { asset: a, from: current, to: est.sigma, raw: est.raw, source: est.source, bars: est.bars, window: [est.from, est.to], firstUrl: est.urls[0], sig });
     } catch (e) {
       log.error('σ update failed', { asset: a, err: errMsg(e) });

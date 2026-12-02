@@ -1,9 +1,9 @@
 /**
  * One keeper pass: list → settle → fund → liquidate → roll → close. Each step is isolated
- * so one failing RPC call never stops the others. Replay markets are left to the replay
- * feeder (it owns the replay clock).
+ * so one failing RPC call never stops the others.
  */
 import type { Asset } from '@abhaya/shared';
+import { MAX_SIGMA_AGE_SEC } from '@abhaya/shared';
 import type { Engine, Market } from '../chain/engine.ts';
 import type { PriceSource } from '../price/sources.ts';
 import type { Logger } from '../lib/log.ts';
@@ -25,6 +25,8 @@ export interface KeeperDeps {
   maxSpotAgeForListing?: number;
   /** Cap per pass so one bad pass cannot flood the cluster. */
   maxLiquidationsPerTick?: number;
+  /** Send roll_protection (off until the program implements it; INTERFACE v0.1 has a stub). */
+  autoRoll?: boolean;
 }
 
 export interface TickReport {
@@ -34,12 +36,14 @@ export interface TickReport {
   funded: number;
   liquidated: number;
   rolled: number;
+  claimed: number;
   closed: number;
+  unwound: number;
   errors: string[];
 }
 
 export async function keeperTick(d: KeeperDeps, now: number): Promise<TickReport> {
-  const r: TickReport = { listed: 0, settledGroups: 0, late: 0, funded: 0, liquidated: 0, rolled: 0, closed: 0, errors: [] };
+  const r: TickReport = { listed: 0, settledGroups: 0, late: 0, funded: 0, liquidated: 0, rolled: 0, claimed: 0, closed: 0, unwound: 0, errors: [] };
   const step = async (name: string, f: () => Promise<void>) => {
     try {
       await f();
@@ -61,7 +65,11 @@ export async function keeperTick(d: KeeperDeps, now: number): Promise<TickReport
       const q = await d.prices.get(a);
       if (feedStale(q.publishTime, now)) d.log.error('price feed stale > 30 min: admin may pause markets (program side)', { asset: a, age: now - q.publishTime });
       if (now - q.publishTime <= (d.maxSpotAgeForListing ?? 300)) spot[a] = q.price;
-      sigma[a] = await d.engine.getSigma(a);
+      const st = await d.engine.getSigmaState(a);
+      sigma[a] = st.sigma;
+      if (st.updatedTs !== null && now - st.updatedTs > MAX_SIGMA_AGE_SEC - 3600) {
+        d.log.error('σ is close to or past the 6 h limit: protected users cannot add risk (SigmaStale). Is the vol updater running?', { asset: a, ageSec: now - st.updatedTs });
+      }
     }
   });
   const haveAll = d.assets.every((a) => spot[a] !== undefined && sigma[a] !== undefined);
@@ -76,7 +84,6 @@ export async function keeperTick(d: KeeperDeps, now: number): Promise<TickReport
   });
 
   for (const g of dueForSettlement(markets, now)) {
-    if (g.replay) continue;
     await step(`settle ${g.asset}@${g.expiry}`, async () => {
       const s = await d.settlement.resolve(g.asset, g.expiry);
       if (s.status === 'wait') return;
@@ -89,7 +96,7 @@ export async function keeperTick(d: KeeperDeps, now: number): Promise<TickReport
   }
 
   for (const m of markets) {
-    if (m.kind !== 'perp' || m.replay || !fundingDue(m.lastFundingTs, now)) continue;
+    if (m.kind !== 'perp' || !fundingDue(m.lastFundingTs, now)) continue;
     await step(`funding ${m.id}`, async () => {
       const sig = await d.engine.crankFunding(m.id);
       r.funded++;
@@ -100,8 +107,7 @@ export async function keeperTick(d: KeeperDeps, now: number): Promise<TickReport
   await step('liquidations+rolls', async () => {
     if (!haveAll) return;
     const byId = new Map(markets.map((m) => [m.id, m]));
-    // Replay accounts are valued at replay prices by the replay service, never at live spot.
-    const accounts = (await d.engine.listAccounts()).filter((a) => !a.perp || byId.get(a.perp.marketId)?.replay !== true);
+    const accounts = await d.engine.listAccounts();
     const cands = scanLiquidations(accounts, { now, spot: spot as Record<Asset, number>, sigma: sigma as Record<Asset, number>, markets: byId });
     for (const c of cands.slice(0, d.maxLiquidationsPerTick ?? 5)) {
       await step(`liquidate ${c.address}`, async () => {
@@ -110,7 +116,7 @@ export async function keeperTick(d: KeeperDeps, now: number): Promise<TickReport
         d.log.warn('liquidation sent', { account: c.address, asset: c.asset, equity: c.equity, maintenance: c.maintenance, health: c.healthRatio, sig });
       });
     }
-    for (const a of planRolls(accounts, markets, now)) {
+    for (const a of d.autoRoll ? planRolls(accounts, markets, now) : []) {
       await step(`roll ${a.account}`, async () => {
         const sig = await d.engine.rollProtection(a.account, a.from, a.to);
         r.rolled++;
@@ -119,8 +125,20 @@ export async function keeperTick(d: KeeperDeps, now: number): Promise<TickReport
     }
   });
 
+  await step('unwind liquidator inventory', async () => {
+    const sigs = await d.engine.unwindLiquidatorInventory();
+    r.unwound = sigs.length;
+    if (sigs.length) d.log.info('liquidator inventory unwound', { sigs });
+  });
+
+  // Claim every holder of a settled market, then close it for rent.
+  for (const m of markets) {
+    if (m.kind !== 'outcome' || !m.settled || (m.holders ?? 0) === 0) continue;
+    await step(`claim ${m.id}`, async () => {
+      r.claimed += await d.engine.claimAll(m.id);
+    });
+  }
   for (const m of closable(markets)) {
-    if (m.replay) continue;
     await step(`close ${m.id}`, async () => {
       await d.engine.closeMarket(m.id);
       r.closed++;

@@ -1,2 +1,3 @@
-# local devnet keypairs made by scripts/setup-keys.ts — never commit
+# keypairs live in ~/.config/abhaya/bots (outside the repo); this is a belt-and-braces ignore
 .keys/
+*keypair*.json

@@ -1,0 +1,522 @@
+/**
+ * Anchor adapter: implements the bots' Engine against the deployed Abhaya program
+ * (program/INTERFACE.md v0.1, IDL vendored in src/chain/idl, synced by scripts/sync-idl.sh).
+ * Instructions are built with the official Anchor 1.x client; accounts are decoded with the
+ * IDL-driven zero-copy decoder (src/chain/zc.ts).
+ *
+ * Keys: keeper (Config.keeper: markets, σ, cranks, liquidator), mm (market-maker owner).
+ * The MM uses one sub-account per market (UserAccount = 1 perp per asset + ≤ 8 legs):
+ *   sub 1 + assetId     perp quoting for that asset
+ *   sub ≥ 100           one outcome market each, reused after the market is claimed
+ * Sub-accounts are created and funded (devnet `faucet` + `deposit`) on first use.
+ */
+import { AnchorProvider, BN, Program, Wallet, utils } from '@anchor-lang/core';
+import { ComputeBudgetProgram, Connection, Keypair, PublicKey, Transaction, TransactionInstruction, sendAndConfirmTransaction } from '@solana/web3.js';
+import type { AccountMeta, GetProgramAccountsFilter } from '@solana/web3.js';
+import type { Asset } from '@abhaya/shared';
+import idlJson from './idl/abhaya.json' with { type: 'json' };
+import type { Abhaya } from './idl/abhaya.ts';
+import type { AccountSnapshot, BookSnapshot, Engine, Market, NewOutcomeMarket, PerpHolding, QuoteOrder, SettlementPrice } from './engine.ts';
+import {
+  E6,
+  OUTCOME_UNITS,
+  PERP_UNITS,
+  PROGRAM_ID,
+  SERIES_CODE,
+  SIDE_CODE,
+  USER_ACCOUNT_SIZE,
+  USER_OFFSETS,
+  LEG_SIZE,
+  assetFromId,
+  assetId,
+  configPda,
+  decodeUserAccount,
+  fromE6,
+  insurancePda,
+  lotsToSize,
+  marketPda,
+  perpEntry,
+  perpMarketPda,
+  priceToTicks,
+  seriesFromCode,
+  sideFromCode,
+  sizeToLots,
+  ticksToPrice,
+  toE6,
+  userPda,
+  vaultPda,
+} from './layout.ts';
+import type { MarketUnits, UserAccountRaw } from './layout.ts';
+import { accountSize, decodeAccount, decodeAccountPartial, discriminator, fieldOffset } from './zc.ts';
+import { readPriceUpdate } from '../lib/sponsored.ts';
+import type { Logger } from '../lib/log.ts';
+
+type Rec = Record<string, unknown>;
+const bs58 = utils.bytes.bs58;
+const TOKEN_PROGRAM = new PublicKey('TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA');
+const ATA_PROGRAM = new PublicKey('ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL');
+const MARKET_HEADER_BYTES = fieldOffset('Market', 'bids');
+const ORDER_TYPE = { limit: 0, ioc: 1, postOnly: 2 } as const;
+
+export interface AnchorEngineOpts {
+  conn: Connection;
+  cluster: 'devnet' | 'localnet';
+  keeper?: Keypair;
+  mm?: Keypair;
+  log?: Logger;
+  /** USDC to fund each new MM sub-account (devnet faucet ≤ 10_000 per call). */
+  mmOutcomeUsdc?: number;
+  mmPerpUsdc?: number;
+  liquidatorUsdc?: number;
+  /** Compute-unit limit for margin-heavy transactions. */
+  cuLimit?: number;
+}
+
+interface MarketEntry {
+  pk: PublicKey;
+  raw: Rec;
+  bot: Market;
+}
+
+function ataOf(owner: PublicKey, mint: PublicKey): PublicKey {
+  return PublicKey.findProgramAddressSync([owner.toBuffer(), TOKEN_PROGRAM.toBuffer(), mint.toBuffer()], ATA_PROGRAM)[0];
+}
+const bn = (v: bigint | number) => new BN(v.toString());
+const chunks = <T>(xs: T[], n: number): T[][] => Array.from({ length: Math.ceil(xs.length / n) }, (_, i) => xs.slice(i * n, i * n + n));
+
+export function anchorEngine(o: AnchorEngineOpts): Engine {
+  const { conn } = o;
+  const anyKey = o.keeper ?? o.mm;
+  if (!anyKey) throw new Error('anchorEngine needs at least one of keeper / mm keys');
+  const program = new Program<Abhaya>(idlJson as unknown as Abhaya, new AnchorProvider(conn, new Wallet(anyKey), { commitment: 'confirmed' }));
+  const config = configPda();
+  const markets = new Map<string, MarketEntry>();
+  let configCache: { at: number; raw: Rec } | null = null;
+
+  const need = (k: Keypair | undefined, role: string): Keypair => {
+    if (!k) throw new Error(`${role} key not loaded for this service`);
+    return k;
+  };
+
+  async function send(ixs: TransactionInstruction[], signers: Keypair[], cu = o.cuLimit ?? 600_000): Promise<string> {
+    const tx = new Transaction().add(ComputeBudgetProgram.setComputeUnitLimit({ units: cu }), ...ixs);
+    tx.feePayer = signers[0]!.publicKey;
+    return sendAndConfirmTransaction(conn, tx, signers, { commitment: 'confirmed' });
+  }
+
+  // ---------------- config ----------------
+  async function getConfig(maxAgeMs = 30_000): Promise<Rec> {
+    if (configCache && Date.now() - configCache.at < maxAgeMs) return configCache.raw;
+    const info = await conn.getAccountInfo(config, 'confirmed');
+    if (!info) throw new Error(`Config ${config.toBase58()} not initialised on this cluster`);
+    configCache = { at: Date.now(), raw: decodeAccount<Rec>('Config', info.data) };
+    return configCache.raw;
+  }
+  async function assetCfg(id: number): Promise<Rec> {
+    return ((await getConfig()).assets as Rec[])[id]!;
+  }
+  async function oracleOf(id: number): Promise<PublicKey> {
+    return (await assetCfg(id)).oracle as PublicKey;
+  }
+  async function usdcMint(): Promise<PublicKey> {
+    return (await getConfig()).usdc_mint as PublicKey;
+  }
+
+  // ---------------- markets ----------------
+  function toBot(pk: PublicKey, m: Rec): Market {
+    const asset = assetFromId(m.asset as number);
+    const side = sideFromCode(m.side as number);
+    if (side === 'perp') return { kind: 'perp', id: pk.toBase58(), asset, lastFundingTs: Number(m.last_funding_ts) };
+    const settled = (m.status as number) === 2;
+    const holders = m.holders as number;
+    const sigmaBps = m.sigma_override_bps as number;
+    return {
+      kind: 'outcome',
+      id: pk.toBase58(),
+      asset,
+      side,
+      strike: fromE6(m.strike_e6 as bigint),
+      expiry: Number(m.expiry_ts),
+      series: seriesFromCode(m.series as number),
+      ...(sigmaBps ? { sigma: sigmaBps / 1e4 } : {}),
+      settled,
+      ...(settled ? { settlementPrice: fromE6(m.settle_price_e6 as bigint), settledLate: (m.settled_late as number) === 1 } : {}),
+      holders,
+      closable: settled && holders === 0,
+    };
+  }
+
+  async function loadMarket(id: string): Promise<MarketEntry> {
+    const pk = new PublicKey(id);
+    const info = await conn.getAccountInfo(pk, 'confirmed');
+    if (!info) throw new Error(`market ${id} not found`);
+    const raw = decodeAccount<Rec>('Market', info.data);
+    const e = { pk, raw, bot: toBot(pk, raw) };
+    markets.set(id, e);
+    return e;
+  }
+  async function cachedMarket(id: string): Promise<MarketEntry> {
+    return markets.get(id) ?? loadMarket(id);
+  }
+  function unitsOf(m: Market): MarketUnits {
+    return m.kind === 'perp' ? PERP_UNITS[m.asset] : OUTCOME_UNITS;
+  }
+
+  interface BookOrder {
+    user: PublicKey;
+    priceTicks: bigint;
+    qtyLots: bigint;
+  }
+  function bookOf(raw: Rec): { bids: BookOrder[]; asks: BookOrder[] } {
+    const take = (arr: Rec[], n: number) => arr.slice(0, n).map((x) => ({ user: x.user as PublicKey, priceTicks: x.price_ticks as bigint, qtyLots: x.qty_lots as bigint }));
+    return { bids: take(raw.bids as Rec[], raw.bid_count as number), asks: take(raw.asks as Rec[], raw.ask_count as number) };
+  }
+
+  // ---------------- user accounts ----------------
+  async function fetchUser(pk: PublicKey): Promise<UserAccountRaw | null> {
+    const info = await conn.getAccountInfo(pk, 'confirmed');
+    return info ? decodeUserAccount(info.data) : null;
+  }
+  const userFilters = (extra: GetProgramAccountsFilter[] = []): GetProgramAccountsFilter[] => [
+    { dataSize: USER_ACCOUNT_SIZE },
+    { memcmp: { offset: 0, bytes: bs58.encode(discriminator('UserAccount')) } },
+    ...extra,
+  ];
+
+  async function toSnapshot(address: PublicKey, u: UserAccountRaw): Promise<AccountSnapshot> {
+    const perps: PerpHolding[] = [];
+    for (const p of u.perps) {
+      if (p.baseLots === 0n) continue;
+      const asset = assetFromId(p.assetId);
+      const mk = perpMarketPda(asset);
+      const m = await cachedMarket(mk.toBase58()).catch(() => null);
+      // cum_funding is in 1e-12 USDC per lot; owed = (cum − snapshot) × lots (sign per program).
+      const cum = m ? (m.raw.cum_funding as bigint) : p.fundingSnapshot;
+      const fundingOwed = Number((cum - p.fundingSnapshot) * p.baseLots) / 1e12;
+      perps.push({ marketId: mk.toBase58(), asset, size: lotsToSize(p.baseLots, PERP_UNITS[asset]), entry: perpEntry(p, PERP_UNITS[asset]), fundingOwed });
+    }
+    perps.sort((a, b) => Math.abs(b.size * b.entry) - Math.abs(a.size * a.entry));
+    return {
+      address: address.toBase58(),
+      owner: u.owner.toBase58(),
+      collateral: fromE6(u.collateralE6),
+      locked: fromE6(u.lockedE6),
+      ...(perps[0] ? { perp: perps[0] } : {}),
+      ...(perps.length > 1 ? { extraPerps: perps.slice(1) } : {}),
+      outcomes: u.legs.map((l) => ({ marketId: l.market.toBase58(), yes: l.qty > 0n ? Number(l.qty) : 0, no: l.qty < 0n ? Number(-l.qty) : 0 })),
+      autoRoll: { enabled: u.rollMaxPremiumE6 > 0n, maxPremiumPerRoll: fromE6(u.rollMaxPremiumE6) },
+    };
+  }
+
+  /** remaining_accounts for a sub-account's margin check (INTERFACE §5): leg + perp markets, oracles. */
+  async function marginAccounts(u: UserAccountRaw | null, extraAssetIds: number[] = []): Promise<AccountMeta[]> {
+    const keys = new Map<string, AccountMeta>();
+    const assets = new Set<number>(extraAssetIds);
+    if (u) {
+      for (const l of u.legs) {
+        keys.set(l.market.toBase58(), { pubkey: l.market, isSigner: false, isWritable: false });
+        assets.add(l.assetId);
+      }
+      for (const p of u.perps) {
+        if (p.baseLots === 0n && p.openBidLots === 0n && p.openAskLots === 0n) continue;
+        const mk = perpMarketPda(assetFromId(p.assetId));
+        keys.set(mk.toBase58(), { pubkey: mk, isSigner: false, isWritable: false });
+        assets.add(p.assetId);
+      }
+    }
+    for (const a of assets) {
+      const or = await oracleOf(a);
+      keys.set(or.toBase58(), { pubkey: or, isSigner: false, isWritable: false });
+    }
+    return [...keys.values()];
+  }
+
+  // ---------------- funding sub-accounts ----------------
+  async function fundIxs(owner: Keypair, user: PublicKey, usdc: number): Promise<TransactionInstruction[]> {
+    const mint = await usdcMint();
+    const ata = ataOf(owner.publicKey, mint);
+    const ixs: TransactionInstruction[] = [];
+    let left = BigInt(Math.round(usdc * E6));
+    while (left > 0n) {
+      const amt = left > 10_000n * BigInt(E6) ? 10_000n * BigInt(E6) : left;
+      ixs.push(await program.methods.faucet(bn(amt)).accountsPartial({ owner: owner.publicKey, payer: owner.publicKey, config, usdcMint: mint, ownerUsdc: ata }).instruction());
+      left -= amt;
+    }
+    ixs.push(
+      await program.methods
+        .deposit(bn(BigInt(Math.round(usdc * E6))))
+        .accountsPartial({ owner: owner.publicKey, config, user, ownerUsdc: ata, vault: vaultPda(), tokenProgram: TOKEN_PROGRAM })
+        .instruction(),
+    );
+    return ixs;
+  }
+  async function ensureSub(owner: Keypair, subId: number, usdc: number): Promise<PublicKey> {
+    const user = userPda(owner.publicKey, subId);
+    if (await conn.getAccountInfo(user, 'confirmed')) return user;
+    const init = await program.methods.initUser(subId).accountsPartial({ owner: owner.publicKey, payer: owner.publicKey, user }).instruction();
+    const sig = await send([init, ...(await fundIxs(owner, user, usdc))], [owner]);
+    o.log?.info('sub-account created and funded', { owner: owner.publicKey.toBase58(), subId, usdc, sig });
+    return user;
+  }
+
+  // MM sub-account allocation
+  const mmSubs = { loaded: false, byMarket: new Map<string, number>(), free: [] as number[], next: 100 };
+  async function loadMmSubs(): Promise<void> {
+    const mm = need(o.mm, 'mm');
+    const accs = await conn.getProgramAccounts(PROGRAM_ID, { filters: userFilters([{ memcmp: { offset: USER_OFFSETS.owner, bytes: mm.publicKey.toBase58() } }]) });
+    mmSubs.byMarket.clear();
+    mmSubs.free = [];
+    for (const a of accs) {
+      const u = decodeUserAccount(a.account.data);
+      if (u.subId < 100) continue;
+      mmSubs.next = Math.max(mmSubs.next, u.subId + 1);
+      if (u.legs.length === 0) mmSubs.free.push(u.subId);
+      for (const l of u.legs) mmSubs.byMarket.set(l.market.toBase58(), u.subId);
+    }
+    mmSubs.loaded = true;
+  }
+  async function mmSubFor(m: Market): Promise<{ subId: number; user: PublicKey }> {
+    const mm = need(o.mm, 'mm');
+    if (m.kind === 'perp') {
+      const subId = 1 + assetId(m.asset);
+      return { subId, user: await ensureSub(mm, subId, o.mmPerpUsdc ?? 20_000) };
+    }
+    if (!mmSubs.loaded) await loadMmSubs();
+    let subId = mmSubs.byMarket.get(m.id);
+    if (subId === undefined) {
+      subId = mmSubs.free.shift() ?? mmSubs.next++;
+      mmSubs.byMarket.set(m.id, subId);
+    }
+    return { subId, user: await ensureSub(mm, subId, o.mmOutcomeUsdc ?? 500) };
+  }
+
+  // ---------------- Engine ----------------
+  const engine: Engine = {
+    cluster: o.cluster,
+
+    async listMarkets() {
+      const accs = await conn.getProgramAccounts(PROGRAM_ID, {
+        filters: [{ dataSize: accountSize('Market') }, { memcmp: { offset: 0, bytes: bs58.encode(discriminator('Market')) } }],
+        dataSlice: { offset: 0, length: MARKET_HEADER_BYTES },
+      });
+      const out: Market[] = [];
+      const seen = new Set<string>();
+      for (const a of accs) {
+        const raw = decodeAccountPartial<Rec>('Market', a.account.data);
+        const bot = toBot(a.pubkey, raw);
+        const prev = markets.get(bot.id);
+        markets.set(bot.id, { pk: a.pubkey, raw: { ...(prev?.raw ?? {}), ...raw }, bot });
+        seen.add(bot.id);
+        out.push(bot);
+      }
+      for (const id of [...markets.keys()]) if (!seen.has(id)) markets.delete(id);
+      return out;
+    },
+
+    async createOutcomeMarkets(list: NewOutcomeMarket[]) {
+      const keeper = need(o.keeper, 'keeper');
+      const ixs = await Promise.all(
+        list.map((m) => {
+          const strikeE6 = toE6(m.strike);
+          const market = marketPda(m.asset, m.side, strikeE6, BigInt(m.expiry));
+          return program.methods
+            .initMarket({
+              asset: assetId(m.asset),
+              side: SIDE_CODE[m.side],
+              strikeE6: bn(strikeE6),
+              expiryTs: bn(m.expiry),
+              series: SERIES_CODE[m.series],
+              sigmaOverrideBps: m.sigma ? Math.round(m.sigma * 1e4) : 0,
+            })
+            .accountsPartial({ keeper: keeper.publicKey, payer: keeper.publicKey, config, market })
+            .instruction();
+        }),
+      );
+      const sigs: string[] = [];
+      for (const c of chunks(ixs, 4)) sigs.push(await send(c, [keeper], 400_000));
+      return sigs;
+    },
+
+    async closeMarket(id) {
+      const keeper = need(o.keeper, 'keeper');
+      const ix = await program.methods.closeMarket().accountsPartial({ keeper: keeper.publicKey, config, market: new PublicKey(id), rentReceiver: keeper.publicKey }).instruction();
+      const sig = await send([ix], [keeper], 100_000);
+      markets.delete(id);
+      return sig;
+    },
+
+    async oracleAccount(asset) {
+      // Re-read Config often: if the admin ever repoints an oracle, quotes must follow within seconds.
+      return (((await getConfig(5_000)).assets as Rec[])[assetId(asset)]!.oracle as PublicKey).toBase58();
+    },
+
+    async getSigma(asset) {
+      return ((await assetCfg(assetId(asset))).sigma_bps as number) / 1e4;
+    },
+
+    async getSigmaState(asset) {
+      const a = await assetCfg(assetId(asset));
+      const ts = Number(a.sigma_updated_ts as bigint);
+      return { sigma: (a.sigma_bps as number) / 1e4, updatedTs: ts > 0 ? ts : null };
+    },
+
+    async setSigma(asset, sigma) {
+      const keeper = need(o.keeper, 'keeper');
+      const ix = await program.methods.setSigma(assetId(asset), Math.round(sigma * 1e4)).accountsPartial({ keeper: keeper.publicKey, config }).instruction();
+      configCache = null;
+      return send([ix], [keeper], 200_000);
+    },
+
+    async settleOutcomes(ids: string[], price: SettlementPrice) {
+      const payer = need(o.keeper ?? o.mm, 'keeper');
+      const ixs = await Promise.all(
+        ids.map((id) => program.methods.settleOutcome().accountsPartial({ config, market: new PublicKey(id), priceUpdate: new PublicKey(price.priceAccount) }).instruction()),
+      );
+      let last = '';
+      for (const c of chunks(ixs, 6)) last = await send(c, [payer], 300_000);
+      return last;
+    },
+
+    async claimAll(id) {
+      const payer = need(o.keeper ?? o.mm, 'keeper');
+      const market = new PublicKey(id);
+      const holders = new Map<string, PublicKey>();
+      // A leg sits in one of the leg slots: memcmp the market key at each slot offset.
+      const slots = (accountSize('UserAccount') - USER_OFFSETS.legs) / LEG_SIZE;
+      for (let i = 0; i < Math.floor(slots); i++) {
+        const accs = await conn.getProgramAccounts(PROGRAM_ID, {
+          filters: userFilters([{ memcmp: { offset: USER_OFFSETS.legs + i * LEG_SIZE, bytes: market.toBase58() } }]),
+          dataSlice: { offset: 0, length: 0 },
+        });
+        for (const a of accs) holders.set(a.pubkey.toBase58(), a.pubkey);
+      }
+      const ixs = await Promise.all([...holders.values()].map((user) => program.methods.claim().accountsPartial({ market, user }).instruction()));
+      for (const c of chunks(ixs, 8)) await send(c, [payer], 400_000);
+      return ixs.length;
+    },
+
+    async crankFunding(id) {
+      const payer = need(o.keeper ?? o.mm, 'keeper');
+      const m = await cachedMarket(id);
+      const ix = await program.methods.crankFunding().accountsPartial({ config, market: m.pk, oracle: await oracleOf(assetId(m.bot.asset)) }).instruction();
+      return send([ix], [payer], 200_000);
+    },
+
+    async getBook(id) {
+      const m = await loadMarket(id);
+      const u = unitsOf(m.bot);
+      const agg = (os: BookOrder[]) => {
+        const lv = new Map<bigint, number>();
+        for (const x of os) lv.set(x.priceTicks, (lv.get(x.priceTicks) ?? 0) + lotsToSize(x.qtyLots, u));
+        return [...lv.entries()].map(([t, size]) => ({ price: ticksToPrice(t, u), size }));
+      };
+      const b = bookOf(m.raw);
+      const snap: BookSnapshot = { marketId: id, bids: agg(b.bids), asks: agg(b.asks) };
+      return snap;
+    },
+
+    async replaceQuotes(id, orders: QuoteOrder[]) {
+      const mm = need(o.mm, 'mm');
+      const m = await loadMarket(id);
+      const { user } = await mmSubFor(m.bot);
+      const u = unitsOf(m.bot);
+      // PostOnly that would cross is rejected (and would revert the whole tx): drop orders
+      // that cross other makers' resting orders (ours are cancelled in the same tx).
+      const b = bookOf(m.raw);
+      const others = (os: BookOrder[]) => os.filter((x) => !x.user.equals(user));
+      const bestOtherBid = others(b.bids)[0]?.priceTicks ?? null;
+      const bestOtherAsk = others(b.asks)[0]?.priceTicks ?? null;
+      const maxTicks = m.bot.kind === 'outcome' ? 99n : null;
+      const args = [];
+      for (const q of orders) {
+        let t = priceToTicks(q.price, u, q.side);
+        if (maxTicks !== null) t = t < 1n ? 1n : t > maxTicks ? maxTicks : t;
+        const lots = sizeToLots(q.size, u);
+        if (lots <= 0n || t <= 0n) continue;
+        if (q.side === 'bid' && bestOtherAsk !== null && t >= bestOtherAsk) continue;
+        if (q.side === 'ask' && bestOtherBid !== null && t <= bestOtherBid) continue;
+        args.push({ side: q.side === 'bid' ? 0 : 1, priceTicks: bn(t), qtyLots: bn(lots), orderType: ORDER_TYPE.postOnly, clientOrderId: bn(q.clientId), reduceOnly: false });
+      }
+      const remaining = await marginAccounts(await fetchUser(user), [assetId(m.bot.asset)]);
+      const ixs = [await program.methods.cancelAll().accountsPartial({ owner: mm.publicKey, user, market: m.pk }).instruction()];
+      if (args.length) {
+        ixs.push(await program.methods.placeOrders(args.slice(0, 8)).accountsPartial({ owner: mm.publicKey, config, user, market: m.pk }).remainingAccounts(remaining).instruction());
+      }
+      return send(ixs, [mm]);
+    },
+
+    async cancelAll(id) {
+      const mm = need(o.mm, 'mm');
+      const m = await cachedMarket(id);
+      const { user } = await mmSubFor(m.bot);
+      return send([await program.methods.cancelAll().accountsPartial({ owner: mm.publicKey, user, market: m.pk }).instruction()], [mm], 200_000);
+    },
+
+    async ownAccount(marketId) {
+      const m = await cachedMarket(marketId);
+      const { user } = await mmSubFor(m.bot);
+      const u = await fetchUser(user);
+      if (!u) throw new Error(`sub-account ${user.toBase58()} missing`);
+      return toSnapshot(user, u);
+    },
+
+    async listAccounts() {
+      const accs = await conn.getProgramAccounts(PROGRAM_ID, { filters: userFilters([{ memcmp: { offset: USER_OFFSETS.hasPerp, bytes: bs58.encode(Buffer.from([1])) } }]) });
+      return Promise.all(accs.map((a) => toSnapshot(a.pubkey, decodeUserAccount(a.account.data))));
+    },
+
+    async liquidate(address) {
+      const keeper = need(o.keeper, 'keeper');
+      const target = new PublicKey(address);
+      const tu = await fetchUser(target);
+      if (!tu) throw new Error(`target ${address} missing`);
+      const p = [...tu.perps].filter((x) => x.baseLots !== 0n).sort((a, b) => Number((b.baseLots < 0n ? -b.baseLots : b.baseLots) - (a.baseLots < 0n ? -a.baseLots : a.baseLots)))[0];
+      if (!p) throw new Error(`target ${address} has no perp`);
+      const asset = assetFromId(p.assetId);
+      const liquidator = await ensureSub(keeper, 1, o.liquidatorUsdc ?? 20_000);
+      const lu = await fetchUser(liquidator);
+      const remaining = new Map<string, AccountMeta>();
+      for (const meta of [...(await marginAccounts(tu)), ...(await marginAccounts(lu, [p.assetId]))]) remaining.set(meta.pubkey.toBase58(), meta);
+      const maxLots = p.baseLots < 0n ? -p.baseLots : p.baseLots;
+      const ix = await program.methods
+        .liquidate(bn(maxLots))
+        .accountsPartial({ liquidatorOwner: keeper.publicKey, config, liquidator, target, perpMarket: perpMarketPda(asset), vault: vaultPda(), insurance: insurancePda(), tokenProgram: TOKEN_PROGRAM })
+        .remainingAccounts([...remaining.values()])
+        .instruction();
+      return send([ix], [keeper], 1_000_000);
+    },
+
+    async unwindLiquidatorInventory() {
+      if (!o.keeper) return [];
+      const keeper = o.keeper;
+      const liquidator = userPda(keeper.publicKey, 1);
+      const lu = await fetchUser(liquidator);
+      if (!lu) return [];
+      const sigs: string[] = [];
+      for (const p of lu.perps) {
+        if (p.baseLots === 0n) continue;
+        const asset = assetFromId(p.assetId);
+        const mk = await loadMarket(perpMarketPda(asset).toBase58());
+        const spot = (await readPriceUpdate(conn, asset, await oracleOf(p.assetId))).price;
+        const selling = p.baseLots > 0n;
+        // IOC reduce-only, at most 2% through the oracle; cross the makers on the other side.
+        const limit = priceToTicks(spot * (selling ? 0.98 : 1.02), PERP_UNITS[asset], selling ? 'ask' : 'bid');
+        const book = bookOf(mk.raw);
+        const makers = new Map<string, AccountMeta>();
+        for (const x of (selling ? book.bids : book.asks).slice(0, 6)) makers.set(x.user.toBase58(), { pubkey: x.user, isSigner: false, isWritable: true });
+        const ix = await program.methods
+          .placeOrder({ side: selling ? 1 : 0, priceTicks: bn(limit), qtyLots: bn(selling ? p.baseLots : -p.baseLots), orderType: ORDER_TYPE.ioc, clientOrderId: bn(9_000), reduceOnly: true })
+          .accountsPartial({ owner: keeper.publicKey, config, user: liquidator, market: mk.pk })
+          .remainingAccounts([...(await marginAccounts(lu)), ...makers.values()])
+          .instruction();
+        sigs.push(await send([ix], [keeper], 1_000_000));
+      }
+      return sigs;
+    },
+
+    async rollProtection() {
+      throw new Error('roll_protection is a stub in the program (INTERFACE v0.1); auto-roll is not live');
+    },
+  };
+  return engine;
+}

@@ -134,3 +134,28 @@ test('a smooth (1-day) outcome inside the range is real protection, not a grid a
   assert.ok(close(points7.initialMargin, truth.initialMargin, 1e-6));
   assert.ok(margin(p, spot, SOL).initialMargin >= truth.initialMargin);
 });
+
+test('cross-check against ab-program LiteSVM numbers (INTERFACE v0.1, maintenance = model-only credit)', () => {
+  // 100 USDC; long 15 SOL @ 72 (taker fee 5 bps = 0.54); 100 YES "below 70" bought @ 0.20, T = now + 3600 s, σ 0.6.
+  const collateral = 100 - 0.54 - 20;
+  const leg = { side: 'below' as const, strike: 70, sigma: 0.6, yes: 100, no: 0 };
+  const atEntry = (outcomes: Portfolio['outcomes']) => margin({ collateral, perpSize: 15, perpEntry: 72, outcomes }, 72, SOL);
+  assert.ok(close(atEntry([]).initialMargin, 108, 1e-9), 'IM without protection 108');
+  assert.ok(close(atEntry([{ ...leg, tauSeconds: 3600 }]).initialMargin, 54, 1e-9), 'IM with protection 54 (floor)');
+  // At $69, 60 s later: program E 123.405505 / MM 51.224103; without the leg E 34.46 / MM 51.75.
+  const at69 = margin({ collateral, perpSize: 15, perpEntry: 72, outcomes: [{ ...leg, tauSeconds: 3540 }] }, 69, SOL);
+  assert.ok(Math.abs(at69.maintenanceEquity - 123.405505) < 1e-3, `E ${at69.maintenanceEquity}`); // CDF table err ≤ 7.4e-6/contract
+  assert.ok(Math.abs(at69.maintenanceMargin - 51.224103) < 2e-3, `MM ${at69.maintenanceMargin}`);
+  const bare = margin({ collateral, perpSize: 15, perpEntry: 72, outcomes: [] }, 69, SOL);
+  assert.ok(close(bare.maintenanceEquity, 34.46, 1e-9) && close(bare.maintenanceMargin, 51.75, 1e-9));
+  assert.equal(bare.liquidatable, true);
+  assert.equal(at69.liquidatable, false, 'protection keeps the account alive through the drop');
+});
+
+test('maintenance credit ignores the book: pulling bids cannot make a protected account liquidatable', () => {
+  const leg = { side: 'below' as const, strike: 70, sigma: 0.6, yes: 100, no: 0, tauSeconds: 3540 };
+  const p: Portfolio = { collateral: 79.46, perpSize: 15, perpEntry: 72, outcomes: [{ ...leg, top: { bestYesBid: null, bestYesAsk: null } }] };
+  const r = margin(p, 69, SOL);
+  assert.ok(r.equity < r.maintenanceEquity, 'initial equity uses the (empty) book');
+  assert.equal(r.liquidatable, false);
+});

@@ -22,3 +22,4 @@ export { PYTH_FEED_IDS } from './feeds.ts';
 export type { Asset } from './feeds.ts';
 export { DEFAULT_MARGIN_PARAMS, margin, equity, legsCredit, scenarioMoves, scenarioPrices, liquidationPrice } from './margin.ts';
 export type { MarginParams, MarginResult, OutcomeHolding, Portfolio } from './margin.ts';
+export { MAX_SIGMA_AGE_SEC, sigmaStale } from './sigma.ts';

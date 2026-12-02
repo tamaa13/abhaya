@@ -11,16 +11,17 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "node --test 'shared/test/**/*.test.ts' 'test/**/*.test.ts'",
     "spike:pyth": "node --env-file-if-exists=.env scripts/spike-pyth.ts",
-    "fixture:replay": "node --env-file-if-exists=.env scripts/fetch-replay-fixture.ts",
     "keeper": "node --env-file-if-exists=.env src/keeper/main.ts",
     "mm": "node --env-file-if-exists=.env src/mm/main.ts",
     "vol": "node --env-file-if-exists=.env src/vol/main.ts",
-    "replay": "node --env-file-if-exists=.env src/replay/main.ts",
     "sample:sponsored": "node --env-file-if-exists=.env scripts/sample-sponsored.ts",
-    "vectors": "node scripts/gen-vectors.ts"
+    "vectors": "node scripts/gen-vectors.ts",
+    "setup:keys": "node --env-file-if-exists=.env scripts/setup-keys.ts",
+    "fixture:oct10": "node --env-file-if-exists=.env scripts/fetch-replay-fixture.ts"
   },
   "dependencies": {
     "@abhaya/shared": "workspace:*",
+    "@anchor-lang/core": "1.2.2",
     "@pythnetwork/hermes-client": "^3",
     "@solana/web3.js": "^1"
   },

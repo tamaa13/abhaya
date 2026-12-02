@@ -6,6 +6,7 @@
  * margin, and it is never used for the demo or for any claim in the README.
  */
 import type { Asset } from '@abhaya/shared';
+import { sponsoredFeedAddress } from '../lib/sponsored.ts';
 import type {
   AccountSnapshot,
   BookSnapshot,
@@ -15,7 +16,6 @@ import type {
   OutcomeMarket,
   PerpMarket,
   QuoteOrder,
-  ReplayPricePoint,
   SettlementPrice,
 } from './engine.ts';
 
@@ -34,6 +34,7 @@ export function simEngine(opts: { sigma?: Partial<Record<Asset, number>>; now?: 
   const markets = new Map<string, Market>();
   const books = new Map<string, BookSnapshot>();
   const sigma = new Map<Asset, number>(Object.entries(opts.sigma ?? { SOL: 0.7, BTC: 0.55 }) as Array<[Asset, number]>);
+  const sigmaTs = new Map<Asset, number>();
   const accounts = new Map<string, AccountSnapshot>();
   const events: SimEvent[] = [];
   let n = 0;
@@ -42,11 +43,9 @@ export function simEngine(opts: { sigma?: Partial<Record<Asset, number>>; now?: 
     return `sim:${++n}`;
   };
   for (const asset of ['SOL', 'BTC'] as const) {
-    for (const replay of [false, true]) {
-      const id = `${asset}-PERP${replay ? '-REPLAY' : ''}`;
-      const m: PerpMarket = { kind: 'perp', id, asset, replay, lastFundingTs: now() };
-      markets.set(id, m);
-    }
+    const id = `${asset}-PERP`;
+    const m: PerpMarket = { kind: 'perp', id, asset, lastFundingTs: now() };
+    markets.set(id, m);
   }
 
   return {
@@ -61,9 +60,9 @@ export function simEngine(opts: { sigma?: Partial<Record<Asset, number>>; now?: 
     async createOutcomeMarkets(list: NewOutcomeMarket[]) {
       const sigs: string[] = [];
       for (const m of list) {
-        const id = `${m.asset}-${m.side}-${m.strike}-${m.expiry}${m.replay ? '-R' : ''}`;
+        const id = `${m.asset}-${m.side}-${m.strike}-${m.expiry}`;
         if (markets.has(id)) continue;
-        const om: OutcomeMarket = { kind: 'outcome', id, settled: false, replay: m.replay ?? false, ...m };
+        const om: OutcomeMarket = { kind: 'outcome', id, settled: false, ...m };
         markets.set(id, om);
         sigs.push(sig('createOutcomeMarket', { id }));
       }
@@ -74,13 +73,22 @@ export function simEngine(opts: { sigma?: Partial<Record<Asset, number>>; now?: 
       books.delete(id);
       return sig('closeMarket', { id });
     },
+    async oracleAccount(asset) {
+      return sponsoredFeedAddress(asset).toBase58();
+    },
     async getSigma(asset) {
       const s = sigma.get(asset);
       if (s === undefined) throw new Error(`no σ for ${asset}`);
       return s;
     },
+    async getSigmaState(asset) {
+      const s = sigma.get(asset);
+      if (s === undefined) throw new Error(`no σ for ${asset}`);
+      return { sigma: s, updatedTs: sigmaTs.get(asset) ?? null };
+    },
     async setSigma(asset, s) {
       sigma.set(asset, s);
+      sigmaTs.set(asset, now());
       return sig('setSigma', { asset, sigma: s });
     },
     async settleOutcomes(ids: string[], price: SettlementPrice) {
@@ -90,8 +98,18 @@ export function simEngine(opts: { sigma?: Partial<Record<Asset, number>>; now?: 
         m.settled = true;
         m.settlementPrice = price.price;
         m.closable = true;
+        m.holders = 0;
       }
-      return sig('settleOutcomes', { ids, price: price.price, publishTime: price.publishTime, late: price.late, priceKind: price.kind });
+      return sig('settleOutcomes', { ids, price: price.price, publishTime: price.publishTime, late: price.late, priceAccount: price.priceAccount });
+    },
+    async claimAll(id) {
+      const m = markets.get(id);
+      if (m && m.kind === 'outcome') m.holders = 0;
+      sig('claimAll', { id });
+      return 0;
+    },
+    async unwindLiquidatorInventory() {
+      return [];
     },
     async crankFunding(id) {
       const m = markets.get(id);
@@ -123,9 +141,6 @@ export function simEngine(opts: { sigma?: Partial<Record<Asset, number>>; now?: 
     },
     async rollProtection(address, from, to) {
       return sig('rollProtection', { address, from, to });
-    },
-    async pushReplayPrices(points: ReplayPricePoint[]) {
-      return sig('pushReplayPrices', { points });
     },
   };
 }

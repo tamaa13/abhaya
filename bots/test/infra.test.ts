@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { GENESIS, classifyGenesis } from '../src/lib/cluster.ts';
 import { clampSigma, shouldPost } from '../src/vol/estimate.ts';
+import { sigmaStale } from '@abhaya/shared';
 
 test('cluster guard refuses mainnet and testnet, allows devnet and localhost', () => {
   assert.equal(classifyGenesis(GENESIS.mainnet, 'https://api.mainnet-beta.solana.com'), 'forbidden');
@@ -12,11 +13,16 @@ test('cluster guard refuses mainnet and testnet, allows devnet and localhost', (
   assert.equal(classifyGenesis('UnknownGenesis111', 'https://rpc.example.com'), 'forbidden');
 });
 
-test('vol updater posts on first run, on ≥2% moves, or when stale; σ is clamped', () => {
+test('vol updater posts on first run, on ≥2% moves, or once the on-chain σ is 50 min old (program limit 6 h); σ is clamped', () => {
   assert.equal(shouldPost(null, 0.7, null, 0), true);
   assert.equal(shouldPost(0.7, 0.71, 0, 60), false);
   assert.equal(shouldPost(0.7, 0.72, 0, 60), true);
-  assert.equal(shouldPost(0.7, 0.7, 0, 6 * 3600), true);
+  assert.equal(shouldPost(0.7, 0.7, 0, 50 * 60 - 1), false);
+  assert.equal(shouldPost(0.7, 0.7, 0, 50 * 60), true);
+  assert.equal(shouldPost(0.7, 0.7, null, 60), true, 'never set on-chain → post');
+  assert.equal(sigmaStale(0, 6 * 3600), false);
+  assert.equal(sigmaStale(0, 6 * 3600 + 1), true);
+  assert.equal(sigmaStale(null, 0), true);
   assert.equal(clampSigma(0.01), 0.2);
   assert.equal(clampSigma(9), 3);
   assert.equal(clampSigma(0.65), 0.65);
