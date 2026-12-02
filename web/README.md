@@ -87,12 +87,19 @@ node --import tsx scripts/devnet-smoke.ts http://localhost:3201   # a 0-SOL owne
 - **Still a stand-in in devnet mode:**
   - Sign-in. With `NEXT_PUBLIC_PRIVY_APP_ID` set, the devnet build signs in through **Privy**
     (`src/components/shell/PrivySession.tsx`, `@privy-io/react-auth` 3.52.2): email login creates an embedded Solana
-    wallet configured to sign without a popup; Phantom and Solflare connect as external wallets on devnet. Its dialog
-    opens and the app builds and loads with it; **a real email login and a transaction signed by the embedded wallet
-    have not been run yet** (it needs a person with an inbox). What has been run end to end is the fallback offered
-    beside it: a **test wallet**, a devnet keypair made in the browser and kept in its localStorage
-    (`src/lib/session.ts`). The relay does not verify a Privy token yet.
-  - The chart's history and the 24h figures still come from Coinbase; the price the ticket trades on is the oracle's.
+    wallet that signs without a popup; Phantom and Solflare connect as external wallets on devnet. **Run on 3 Dec 2026
+    with the Privy dashboard's test account** (a fixed test email and code, not a person's inbox): sign-in in the
+    browser shows the embedded wallet `E86Yeucm…KheGXb` and reads its account. That wallet holds 0 SOL and its first
+    four transactions all carry the relay as fee payer and the wallet's own signature: init_user + faucet
+    [`2ADKoTRM…`](https://explorer.solana.com/tx/2ADKoTRMcFx8uaCUD1VqddL5h3NmonbYxBpMKw6wPerr9jSXvMdquZUe3RMSJXHTBpXmKEggPfB8YgerpSLX5d9A?cluster=devnet),
+    deposit [`5zLkhaFp…`](https://explorer.solana.com/tx/5zLkhaFpta5ov1Eome1cCDvNP5bRHr23xektkbB5kpsFAQpiWui3xygEJRuPjHwSz8HNwu8fqoqpJBe5rM3avrJn?cluster=devnet),
+    place_protected + set_auto_roll [`2eF5EXC8…`](https://explorer.solana.com/tx/2eF5EXC8kyTni2rwLGNKCHSCJUDMHigM1ByYtVe26SdxCoG4Vzy58nFgcARwwf4D1Zsorz7eLMj6eyeKSJhNJPn6?cluster=devnet),
+    place_order [`2c6SNofG…`](https://explorer.solana.com/tx/2c6SNofGppvDRzdNMRTXZnHasvDZB21hkR7TfcPhzETvaV3fMdSa9UU9BmiS4Gj5tbXb3jynGMfPm9zQx1vo2Wi4?cluster=devnet)
+    (sent during the program agent's end-to-end run through this app). **Not yet run:** a real person's email inbox,
+    and Phantom or Solflare. A **test wallet** (a devnet keypair made in the browser and kept in its localStorage,
+    `src/lib/session.ts`) is offered beside Privy. The relay does not verify a Privy token.
+  - The chart's candles follow the on-chain oracle from the moment the page opens; its earlier history and the 24h
+    figures come from Coinbase when it can be reached, and are blank when it cannot. The price the ticket trades on is the oracle's.
   - History is this browser's own log of what it sent, plus what it sees change (a settlement, a liquidation). The
     program keeps events in transaction logs, not in an account.
   - Closing is two transactions: the close, then a withdraw of what is free (the amount is only known after the close).
