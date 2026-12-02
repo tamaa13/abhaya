@@ -51,7 +51,7 @@ Every service refuses to run unless the RPC's genesis hash is devnet or a local 
 
 ## Running the devnet services (local supervisor)
 
-The keeper, MM, vol updater and the twins health logger run on this Mac for now (Tama, 2 Dec 2026); a VPS comes later. They run in a dedicated tmux session, `abhaya-svc`, one window per service. Each window runs a restart loop, so the services keep going when the terminal or agent session that started them ends.
+The keeper, MM, vol updater, the twins health logger and a watchdog run on this Mac for now (Tama, 2 Dec 2026); a VPS comes later. They run in a dedicated tmux session, `abhaya-svc`, one window per service. Each window runs a restart loop, so the services keep going when the terminal or agent session that started them ends.
 
 ```sh
 bots/scripts/svc.sh start        # start every service that is not running
@@ -70,6 +70,8 @@ bots/scripts/svc.sh attach       # watch the windows (detach: Ctrl-b d)
 - **Config:** `scripts/svc.env` holds the committed defaults (RPC URL, send rates, tick intervals, health tags). Override in `~/.config/abhaya/bots/svc.env` (or `$ABHAYA_SVC_ENV`). The Helius send URL stays in `~/.config/abhaya/helius-devnet-rpc-url`.
 - **VPS-ready:** bash, tmux and node only, with paths relative to the repo or `$HOME` and configuration from env; nothing macOS-specific.
 - **Auto-roll skip rate:** `node scripts/roll-report.ts bots/logs/keeper.log --from <ISO>` (see Auto-roll below).
+- **Watchdog** (5th window, `src/watchdog/`): every 30 s it reads the state files. On a new incident it appends `HH:MM ALERT <svc> <what> <since>` to the PM inbox (relayed to Tama's WhatsApp) and shows a macOS notification; when the incident clears, it writes `RECOVERED`. Each incident is announced once, also across watchdog restarts. Rules are in the Failure modes table.
+- **A second machine (VPS, later):** run the same `svc.sh start` there with `KEEPER_ROLE=standby` and `MM_ROLE=standby` in `~/.config/abhaya/bots/svc.env`. The standby keeper acts 15–30 s after the primary would; the standby MM quotes only while the primary is silent. See Failure modes.
 
 ## Failure modes
 
