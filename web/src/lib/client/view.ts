@@ -88,6 +88,60 @@ export function summarize(a: AccountState, v: Venue): Summary {
 }
 
 /** the side of an outcome market that protects a perp: a long is hurt below, a short above */
+/** What the chain itself says about the venue's upkeep (no server of ours is asked): see health(). */
+export type Health = {
+  /** assets whose perp book has no quote on one side right now */
+  liquidityPaused: Asset[];
+  /** unix seconds since when the keeper's work has been late (funding not cranked, or a market not settled), or null */
+  keeperDelayedSince: number | null;
+};
+
+/**
+ * Upkeep signals, read from accounts only:
+ *   liquidity paused   a perp book with no bid or no ask (an order may not fill)
+ *   keeper delayed     funding is cranked every hour and a market is settled at its time; either is counted late after
+ *                      a grace of three minutes (funding) or one minute (settlement), since when it was due
+ * Nothing here blocks anything: deposits, closes and withdrawals do not depend on the keeper or the market maker.
+ */
+export function health(perps: readonly { asset: Asset; bids: number; asks: number; lastFundingTs: number }[], outcomes: readonly { expiry: number; active: boolean }[], nowSec: number): Health {
+  const liquidityPaused = perps.filter((p) => p.bids === 0 || p.asks === 0).map((p) => p.asset);
+  const late: number[] = [];
+  for (const p of perps) if (p.lastFundingTs > 0 && nowSec > p.lastFundingTs + 3600 + 180) late.push(p.lastFundingTs + 3600);
+  for (const o of outcomes) if (o.active && nowSec > o.expiry + 60) late.push(o.expiry);
+  return { liquidityPaused, keeperDelayedSince: late.length ? Math.min(...late) : null };
+}
+
+/**
+ * Where a held outcome position stands around its expiry: still running, past its time and waiting for the oracle
+ * price to settle it, or settled (with the price, how long after the expiry it was published, and what it pays).
+ * "Above K" pays if the price is above K, "below K" if it is below; at exactly K neither does.
+ */
+export function settleState(l: Leg, nowSec: number, price: (x: number) => string, money: (x: number) => string): { state: "open" | "settling" | "settled"; text: string } {
+  if (l.settled) {
+    const yes = l.market.side === "above" ? l.settled.price > l.market.strike : l.settled.price < l.market.strike;
+    const won = l.qty > 0 ? yes : !yes && l.settled.price !== l.market.strike;
+    const lag = Math.max(0, Math.round(l.settled.lag));
+    return {
+      state: "settled",
+      text: `Settled at ${price(l.settled.price)}, a price published ${lag} s after the expiry${l.settled.late ? " (late: over 120 s)" : ""}. ${won ? `You were right: ${money(Math.abs(l.qty))} is being paid.` : "It went the other way: nothing is paid."}`,
+    };
+  }
+  if (l.market.expiry <= nowSec) return { state: "settling", text: "Settling: waiting for the oracle price at the expiry." };
+  return { state: "open", text: "" };
+}
+
+/** Why a renewal did not happen, and what comes next. The keeper tries again every tick until five minutes before the end. */
+export function skippedLine(sk: NonNullable<Leg["skipped"]>, expiry: number, nowSec: number, money: (x: number) => string, clockOf: (ms: number) => string): string {
+  const why =
+    sk.reason === 1
+      ? `Protection did not renew: it would cost ${money(sk.est)}, above your cap of ${money(sk.cap)}.`
+      : sk.reason === 2
+        ? "Protection did not renew: nobody was selling the next one at a fair price."
+        : `Protection did not renew: not enough free collateral (${money(sk.est)} needed).`;
+  const until = expiry - 300;
+  return nowSec < until ? `${why} Trying again until ${clockOf(until * 1000)}.` : `${why} It ends at ${clockOf(expiry * 1000)} as it is.`;
+}
+
 export const protectiveSide = (side: "long" | "short") => (side === "long" ? "below" : "above") as "below" | "above";
 
 /** legs that protect the perp on `asset`: YES on the side that hurts it, in a Protect series */

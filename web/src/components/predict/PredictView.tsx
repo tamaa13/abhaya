@@ -1,7 +1,7 @@
 "use client";
 import { useMemo, useState, useRef } from "react";
 import { Button, Label, Rule, Segmented, Status } from "@/components/ui";
-import { client, summarize, useAccount, useVenue } from "@/lib/client";
+import { client, summarize, useAccount, useVenue, settleState } from "@/lib/client";
 import { cx } from "@/lib/cx";
 import type { Asset } from "@/lib/engine/params";
 import { clock, left, price as fmtPrice, usd } from "@/lib/format";
@@ -170,6 +170,7 @@ export function PredictView() {
           <ul>
             {mine.map((l) => {
               const n = Math.abs(l.qty);
+              const st = settleState(l, venue.now, (x) => fmtPrice(l.market.asset, x), (x) => usd(x));
               return (
                 <li key={l.market.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-6 border-b border-rule py-3.5">
                   <span className="text-[15px] text-fg">
@@ -178,8 +179,9 @@ export function PredictView() {
                       {" "}
                       · {n} contracts · paid {usd(l.cost, true)} · pays {usd(n)}
                     </span>
+                    {st.state !== "open" && <span className="mt-1 block text-[13px] text-fg">{st.text}</span>}
                   </span>
-                  <span className="tabular font-mono text-[12px] text-fg-2">{left((l.market.expiry - venue.now) * 1000)}</span>
+                  <span className="tabular font-mono text-[12px] text-fg-2">{st.state === "open" ? left((l.market.expiry - venue.now) * 1000) : st.state === "settling" ? "Settling…" : "Settled"}</span>
                 </li>
               );
             })}

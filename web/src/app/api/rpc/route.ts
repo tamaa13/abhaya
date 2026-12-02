@@ -12,6 +12,7 @@ const READS = new Set([
   "getLatestBlockhash",
   "getSignatureStatuses",
   "getTransaction",
+  "getSignaturesForAddress",
   "getBalance",
   "getTokenAccountBalance",
   "getSlot",
@@ -30,6 +31,29 @@ function refuse(call: Call): string | null {
   return null;
 }
 
+// Every open tab asks for the same scan of the program's Market accounts every 25 s, and it is the call RPC providers
+// limit hardest. The proxy keeps the last answer for a few seconds and shares one request in flight between callers,
+// so a room full of judges costs the endpoint one scan, not one each. Failed answers are not kept.
+type Scan = { status: number; json: { result?: unknown; error?: unknown } };
+const scans = new Map<string, { at: number; answer: Promise<Scan> }>();
+const SCAN_TTL = 8_000;
+function scan(params: unknown): Promise<Scan> {
+  const key = JSON.stringify(params);
+  const now = Date.now();
+  const hit = scans.get(key);
+  if (hit && now - hit.at < SCAN_TTL) return hit.answer;
+  const answer = (async (): Promise<Scan> => {
+    const r = await fetch(rpcUrl(), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getProgramAccounts", params }), cache: "no-store", signal: AbortSignal.timeout(15_000) });
+    const j = (await r.json()) as { result?: unknown; error?: unknown };
+    if (!r.ok || j.error !== undefined) scans.delete(key);
+    return { status: r.status, json: j.error !== undefined ? { error: j.error } : { result: j.result } };
+  })();
+  answer.catch(() => scans.delete(key));
+  scans.set(key, { at: now, answer });
+  if (scans.size > 50) for (const [k, v] of scans) if (now - v.at > SCAN_TTL) scans.delete(k);
+  return answer;
+}
+
 export async function POST(req: Request) {
   if (!allow(`rpc:${clientKey(req)}`, 600, 60_000)) return NextResponse.json({ jsonrpc: "2.0", error: { code: -32005, message: "too many requests" }, id: null }, { status: 429 });
   let body: Call | Call[];
@@ -45,6 +69,11 @@ export async function POST(req: Request) {
     if (why) return NextResponse.json({ jsonrpc: "2.0", error: { code: -32601, message: why }, id: c.id ?? null }, { status: 403 });
   }
   try {
+    // the program-account scan: one answer shared by everyone who asks within a few seconds
+    if (!Array.isArray(body) && body.method === "getProgramAccounts") {
+      const { status, json } = await scan(body.params);
+      return NextResponse.json({ jsonrpc: "2.0", id: body.id ?? null, ...json }, { status, headers: { "cache-control": "no-store" } });
+    }
     const r = await fetch(rpcUrl(), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), cache: "no-store", signal: AbortSignal.timeout(15_000) });
     return new NextResponse(await r.text(), { status: r.status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
   } catch {

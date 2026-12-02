@@ -170,3 +170,19 @@ test("10 Oct 2025: the bare 10x SOL long is liquidated at 20:59 UTC; the ticket'
   assert.equal(n.covered.liquidated === null, n.covered.minHealth >= 0);
   for (const alt of n.alternatives) assert.equal(alt.fate.liquidated === null, alt.fate.minHealth >= 0);
 });
+
+test("ticket: only rungs on the current ladder are offered; a rung left behind by a re-laid ladder is not", () => {
+  const v = venue(72.4);
+  const real = v.markets.SOL.filter((m) => m.series === "protect-daily" && m.side === "below");
+  assert.ok(real.length >= 4 && real.every((m) => shared.isActiveRung(m, 72.4)), "the keeper's own ladder is active");
+  // a strike 3% under the price: inside the band, but between rungs (the nearest target is 5% under)
+  const stale = { ...real[0], strike: 70.2, id: "stale" };
+  assert.equal(shared.isActiveRung(stale, 72.4), false);
+  const withStale = { ...v, markets: { ...v.markets, SOL: [...v.markets.SOL, stale] } };
+  const q = quote({ asset: "SOL", side: "long", notional: 500, leverage: 10, expiry: real[0].expiry, strike: null }, EMPTY_ACCOUNT, withStale)!;
+  assert.ok(q.options.length >= 4);
+  assert.ok(!q.options.some((o) => o.market.id === "stale"), "the stale rung is not offered");
+  // picking it by hand does not bring it back either
+  const forced = quote({ asset: "SOL", side: "long", notional: 500, leverage: 10, expiry: real[0].expiry, strike: 70.2 }, EMPTY_ACCOUNT, withStale)!;
+  assert.notEqual(forced.with?.market.id, "stale");
+});

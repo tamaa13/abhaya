@@ -19,6 +19,21 @@ export type LandingTape = {
   lo: number;
   hi: number;
   source: string;
+  /** what the hero's film says in words, from the same evidence */
+  film: {
+    /** the 15-minute candle that first reaches the unprotected liquidation price: its low, its close, and the minute the bare long is liquidated */
+    wickLow: number;
+    wickClose: number;
+    liquidatedAt: number | null;
+    /** the minute of the night's low */
+    lowAt: number;
+    /** how far the low stayed above the protected liquidation price */
+    gap: number;
+    /** the protection held: contracts, strike, what it cost in all */
+    contracts: number;
+    strike: number;
+    cost: number;
+  };
 };
 
 export function landingTape(n: Night): LandingTape {
@@ -31,7 +46,21 @@ export function landingTape(n: Night): LandingTape {
   const parts = swings(line.map((p) => p[1])).map((s) => ({ points: line.slice(s.from, s.to + 1), up: s.up }));
   const bare = n.quote.without.liquidation!;
   const covered = n.protection.liquidation ?? lowBar.low * 0.9;
+  // the film's candles are 15 minutes long from 20:00 UTC: the first whose low is under the bare liquidation price
+  const start = Date.UTC(2025, 9, 10, 20, 0);
+  const quarter = (k: number) => n.bars.filter((x) => x.t >= start + k * 900_000 && x.t < start + (k + 1) * 900_000);
+  const first = [0, 1, 2, 3, 4, 5, 6, 7].map(quarter).find((c) => c.length > 0 && Math.min(...c.map((x) => x.low)) < bare) ?? quarter(3);
   return {
+    film: {
+      wickLow: Math.min(...first.map((x) => x.low)),
+      wickClose: first[first.length - 1].close,
+      liquidatedAt: n.bare.liquidated ? n.bars[n.bare.liquidated.i].t : null,
+      lowAt: n.bars[n.low.i].t,
+      gap: lowBar.low - covered,
+      contracts: n.protection.contracts,
+      strike: n.protection.market.strike,
+      cost: n.protection.cost,
+    },
     candles: bars.map((b) => [(b.t - from) / (to - from), b.open, b.high, b.low, b.close]),
     swings: parts,
     entry: n.price,

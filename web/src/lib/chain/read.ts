@@ -81,6 +81,13 @@ export type ChainMarket = {
   asks: ChainOrder[];
   /** perp: cumulative funding per lot (1e-12 USDC) */
   cumFunding: number;
+  /** perp: when funding was last cranked (unix seconds); it is due an hour later */
+  lastFundingTs: number;
+  /** a settled outcome market: the oracle price it settled on, when that price was published, and the program's late flag (published more than 120 s after the expiry) */
+  settle?: { price: number; publishTime: number; late: boolean };
+  /** perp, program v0.3: cumulative socialized loss per lot on each side (1e-12 USDC) */
+  cumLossLong: number;
+  cumLossShort: number;
 };
 
 export function chainMarket(address: PublicKey, m: MarketData): ChainMarket {
@@ -100,10 +107,14 @@ export function chainMarket(address: PublicKey, m: MarketData): ChainMarket {
     bids: m.bids.slice(0, num(m.bidCount)).map(order),
     asks: m.asks.slice(0, num(m.askCount)).map(order),
     cumFunding: num(m.cumFunding),
+    lastFundingTs: num(m.lastFundingTs),
+    cumLossLong: num(m.cumLossLong),
+    cumLossShort: num(m.cumLossShort),
   };
   if (side !== SIDE.perp) {
     const series = (SERIES[num(m.series)] ?? "protect-daily") as ExpirySeries;
     out.outcome = { id: address.toBase58(), asset, side: side === SIDE.above ? "above" : "below", strike: num(m.strikeE6) / USDC, expiry: num(m.expiryTs), series };
+    if (status === "settled") out.settle = { price: num(m.settlePriceE6) / USDC, publishTime: num(m.settlePublishTime), late: num(m.settledLate) !== 0 };
   }
   return out;
 }
@@ -122,6 +133,20 @@ export function bookOf(m: ChainMarket): Book {
   return { bids: merge(m.bids), asks: merge(m.asks) };
 }
 
+/**
+ * What a perp position owes that the program has not yet taken from collateral, in USDC: funding since the position's
+ * snapshot and, since program v0.3, its own side's share of any socialized loss since its snapshot. Both indices are
+ * 1e-12 USDC per lot; the loss is rounded up to a micro-USDC against the account, as the program does
+ * (engine/risk.rs; the bots' mirror is src/chain/anchor.ts toSnapshot). Equity subtracts it.
+ */
+export function owed(lots: number, fundingSnap: number, lossSnapLong: number, lossSnapShort: number, m: Pick<ChainMarket, "cumFunding" | "cumLossLong" | "cumLossShort">): number {
+  const big = (x: number) => BigInt(Math.trunc(x));
+  const fundingE12 = big(lots) * (big(m.cumFunding) - big(fundingSnap));
+  const lossE12 = lots > 0 ? big(lots) * (big(m.cumLossLong) - big(lossSnapLong)) : -big(lots) * (big(m.cumLossShort) - big(lossSnapShort));
+  const loss = lossE12 > 0n ? Number((lossE12 + 999_999n) / 1_000_000n) / 1e6 : 0;
+  return Number(fundingE12) / 1e12 + loss;
+}
+
 // ── the margin account ──────────────────────────────────────────────────────────────────────────────────────────────
 export type ChainAccount = {
   collateral: number;
@@ -134,6 +159,7 @@ export type ChainAccount = {
 
 export function chainAccount(u: UserData, risk: Record<Asset, AssetRisk>, markets: Map<string, ChainMarket>): ChainAccount {
   const perps: ChainAccount["perps"] = {};
+  let due = 0;
   u.perps.forEach((p, id) => {
     const lots = num(p.baseLots);
     if (!lots) return;
@@ -141,6 +167,8 @@ export function chainAccount(u: UserData, risk: Record<Asset, AssetRisk>, market
     const per = risk[asset].lotsPerUnit;
     // quote_e6 is the signed cost basis: entry price = −quote / base
     perps[asset] = { asset, size: lots / per, entry: (-num(p.quoteE6) / lots) * (per / USDC), openedAt: 0, bareLiquidation: null };
+    const pm = markets.get(risk[asset].perpMarket.toBase58());
+    if (pm) due += owed(lots, num(p.fundingSnapshot), num(u.lossSnapLong[id]), num(u.lossSnapShort[id]), pm);
   });
   const legs: Leg[] = [];
   const legMarkets: PublicKey[] = [];
@@ -155,5 +183,6 @@ export function chainAccount(u: UserData, risk: Record<Asset, AssetRisk>, market
     const market: OutcomeMarket = known ?? { id: key, asset: ASSET_OF[num(l.asset)], side, strike: num(l.strikeE6) / USDC, expiry: num(l.expiryTs), series: "protect-daily" };
     legs.push({ market, qty, cost: num(l.costE6) / USDC, openedAt: 0, roll: num(l.rollMaxPremiumE6) / USDC });
   }
-  return { collateral: num(u.collateralE6) / USDC, locked: num(u.lockedE6) / USDC, perps, legs, legMarkets };
+  // (collateral as the margin check will see it: less what the positions owe in funding and socialized loss)
+  return { collateral: num(u.collateralE6) / USDC - due, locked: num(u.lockedE6) / USDC, perps, legs, legMarkets };
 }

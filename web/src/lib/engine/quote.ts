@@ -10,7 +10,7 @@
 //   - which strike by default: the cheapest listed one that manages both, if it costs no more than 1% of the
 //     position per day. If none does, nothing is pre-selected (the strikes can still be picked by hand).
 
-import { seriesPeriodSeconds, type ExpirySeries } from "@abhaya/shared";
+import { isActiveRung, seriesPeriodSeconds, type ExpirySeries } from "@abhaya/shared";
 import type { AccountState, PerpPosition, Venue } from "@/lib/client/types";
 import { portfolioOf, protectiveSide, summarize } from "@/lib/client/view";
 import { depth, take, topOf, walk, type Level, type OutcomeMarket } from "@/lib/venue/sim";
@@ -179,7 +179,9 @@ export function quote(t: TicketInput, account: AccountState, v: Venue): Quote | 
 
   // protection on offer: Protect series, on the side that hurts, out of the money, with more than a minute left
   const hurt = protectiveSide(t.side);
-  const listed = v.markets[t.asset].filter((m) => PROTECT_SERIES.includes(m.series) && m.side === hurt && (hurt === "below" ? m.strike < price : m.strike > price) && m.expiry - v.now > 60);
+  // Only rungs the keeper keeps and the market maker quotes (@abhaya/shared isActiveRung: inside the band, on the current
+  // ladder). A rung left behind by a re-laid ladder is about to be closed, so it is not offered for new protection.
+  const listed = v.markets[t.asset].filter((m) => PROTECT_SERIES.includes(m.series) && m.side === hurt && (hurt === "below" ? m.strike < price : m.strike > price) && m.expiry - v.now > 60 && (m.series === "demo-10m" || isActiveRung(m, price)));
   const terms: Term[] = [];
   for (const m of listed) if (!terms.some((x) => x.expiry === m.expiry)) terms.push({ expiry: m.expiry, series: m.series, left: m.expiry - v.now });
   terms.sort((a, b) => a.expiry - b.expiry);

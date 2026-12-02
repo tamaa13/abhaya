@@ -565,3 +565,49 @@ input[type="number"]::-webkit-outer-spin-button {
     clip-path: inset(-20px 0 -20px 0);
   }
 }
+
+/* ── the hero's film ────────────────────────────────────────────────────────────────────────────────────────────────
+   The track is tall and the stage inside it sticks: scrolling through the track scrubs the film (HeroFilm.tsx). The
+   first frame is an <img> placed exactly where the canvas will draw it (film.ts place()), so first paint needs one
+   image and nothing jumps when the canvas takes over. Under reduced motion there is no track to scroll through. */
+.hero-track {
+  height: 440svh;
+}
+.hero-still {
+  position: absolute;
+  max-width: none;
+  aspect-ratio: 1600 / 1000;
+  height: min(100%, calc(100vw / 0.7 / 1.6));
+  left: 50%;
+  top: 50%;
+  transform: translate(calc(-50% + 24vw), -50%);
+}
+@media (max-width: 767px) {
+  .hero-track {
+    height: 400svh;
+  }
+  .hero-still {
+    aspect-ratio: 720 / 1080;
+    height: auto;
+    width: min(100vw, calc(74svh / 1.5));
+    top: auto;
+    bottom: 2svh;
+    transform: translateX(-50%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hero-track {
+    height: auto;
+  }
+  /* the last frame as a still: the whole object, a little smaller and to the right of the headline (film.ts STILL) */
+  .hero-still {
+    height: calc(min(100%, calc(100vw / 0.7 / 1.6)) * 0.8);
+    transform: translate(calc(-50% + 18vw), -50%);
+  }
+}
+@media (prefers-reduced-motion: reduce) and (max-width: 767px) {
+  .hero-still {
+    height: auto;
+    transform: translateX(-50%);
+  }
+}

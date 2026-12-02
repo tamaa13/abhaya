@@ -1,0 +1,102 @@
+// Settling without the keeper. `settle_outcome` and `claim` are permissionless: anyone may send them once a market's
+// time has passed. If the keeper is down, the app does it for the markets its users hold or look at, and the relay
+// pays the fee. The server builds the transaction itself from what is on chain (the client only names a market and,
+// to be paid out, its own margin account), so this route cannot be made to sign anything else.
+//   POST { market, user? }
+//     market past its time and still active  -> settle_outcome (+ claim for `user` if it holds a position there)
+//     market settled, `user` still holds it  -> claim
+//     otherwise                              -> nothing to do (200, done: false)
+// One attempt per market and user every 20 s (the answer of the last one is returned meanwhile), and a per-caller limit.
+
+import { NextResponse } from "next/server";
+import { PublicKey, Transaction, type TransactionInstruction } from "@solana/web3.js";
+import bs58 from "bs58";
+import { PROGRAM_ID, SIDE, STATUS, configPda } from "@/lib/chain/program";
+import { programFor } from "@/lib/chain/read";
+import { relaySend } from "@/lib/server/relay";
+import { allow, clientKey, connection, feePayer } from "@/lib/server/solana";
+
+export const runtime = "nodejs";
+
+type Answer = { status: number; body: Record<string, unknown> };
+const recent = new Map<string, { at: number; answer: Promise<Answer> }>();
+const num = (v: unknown): number => Number((v as { toString(): string }).toString());
+
+export async function POST(req: Request) {
+  const kp = feePayer();
+  if (!kp) return NextResponse.json({ error: "the relay is not configured" }, { status: 503 });
+  if (!allow(`settle:${clientKey(req)}`, 30, 60_000)) return NextResponse.json({ error: "Too many requests from here. Wait a minute." }, { status: 429 });
+  let market: PublicKey;
+  let user: PublicKey | null = null;
+  try {
+    const b = (await req.json()) as { market?: string; user?: string };
+    market = new PublicKey(String(b.market));
+    if (b.user) user = new PublicKey(String(b.user));
+  } catch {
+    return NextResponse.json({ error: "Name a market." }, { status: 400 });
+  }
+  const key = `${market.toBase58()}:${user?.toBase58() ?? ""}`;
+  const now = Date.now();
+  const hit = recent.get(key);
+  if (hit && now - hit.at < 20_000) {
+    const a = await hit.answer;
+    return NextResponse.json(a.body, { status: a.status });
+  }
+  const answer = attempt(market, user).catch((): Answer => ({ status: 502, body: { error: "The network did not answer. It will be tried again." } }));
+  recent.set(key, { at: now, answer });
+  if (recent.size > 500) for (const [k, v] of recent) if (now - v.at > 60_000) recent.delete(k);
+  const a = await answer;
+  return NextResponse.json(a.body, { status: a.status });
+}
+
+async function attempt(market: PublicKey, user: PublicKey | null): Promise<Answer> {
+  const kp = feePayer()!;
+  const c = connection();
+  const program = programFor(c);
+  const info = await c.getAccountInfo(market);
+  if (!info || !info.owner.equals(PROGRAM_ID)) return { status: 404, body: { error: "That is not a market of this program." } };
+  let m;
+  try {
+    m = program.coder.accounts.decode("market", info.data);
+  } catch {
+    return { status: 404, body: { error: "That is not a market of this program." } };
+  }
+  if (num(m.side) === SIDE.perp) return { status: 400, body: { error: "A perp market does not settle." } };
+  const expiry = num(m.expiryTs);
+  const settled = num(m.status) === STATUS.settled;
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (!settled && nowSec < expiry) return { status: 200, body: { done: false, why: "not yet" } };
+
+  // does `user` (a margin account of this program) hold a position there?
+  let holds = false;
+  if (user) {
+    const ui = await c.getAccountInfo(user);
+    if (ui && ui.owner.equals(PROGRAM_ID)) {
+      try {
+        const u = program.coder.accounts.decode("userAccount", ui.data);
+        holds = (u.legs as { market: PublicKey; qty: unknown }[]).some((l) => l.market.equals(market) && num(l.qty) !== 0);
+      } catch {
+        holds = false;
+      }
+    }
+  }
+  const ixs: TransactionInstruction[] = [];
+  if (!settled) {
+    const cfg = await program.account.config.fetch(configPda());
+    const oracle = (cfg.assets as { oracle: PublicKey }[])[num(m.asset)].oracle;
+    ixs.push(await program.methods.settleOutcome().accountsPartial({ config: configPda(), market, priceUpdate: oracle }).instruction());
+  }
+  if (user && holds) ixs.push(await program.methods.claim().accountsPartial({ market, user }).instruction());
+  if (!ixs.length) return { status: 200, body: { done: false, why: settled ? "settled, nothing to claim" : "nothing to do" } };
+
+  const { blockhash } = await c.getLatestBlockhash("confirmed");
+  const tx = new Transaction({ feePayer: kp.publicKey, recentBlockhash: blockhash });
+  tx.add(...ixs);
+  tx.sign(kp);
+  const signature = bs58.encode(tx.signature!);
+  const sent = await relaySend(tx.serialize(), signature, {
+    status: async (sig) => (await c.getSignatureStatuses([sig])).value[0],
+    send: (raw) => c.sendRawTransaction(raw, { skipPreflight: false, preflightCommitment: "confirmed", maxRetries: 2 }),
+  });
+  return { status: sent.http, body: { ...sent.body, done: sent.http === 200, settled: !settled, claimed: !!(user && holds) } };
+}
