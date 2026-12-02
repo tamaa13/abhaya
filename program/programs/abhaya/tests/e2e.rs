@@ -752,3 +752,70 @@ fn bad_debt_gap_through_bankruptcy() {
         assert!(owed_positive <= vault + 1, "shortfall {} (vault {vault})", owed_positive - vault);
     }
 }
+
+/// CU per instruction on a typical path (for SECURITY.md). Every value must stay well under the
+/// 200k per-instruction default so clients never need a compute-budget instruction.
+#[test]
+fn cu_report_per_instruction() {
+    let mut env = Env::new();
+    let mut rows: Vec<(String, u64)> = vec![];
+    env.init_protocol(); // init_config, set_asset x2, init_market x2 inside
+    let p = env.payer.insecure_clone();
+    let k = env.keeper.insecure_clone();
+    let perp = market_pda(SOL, 0, 0, 0);
+    let t = env.now + 3_600;
+    let out = env.init_market(SOL, SIDE_BELOW, 70_000_000, t, SERIES_HOURLY);
+    rows.push(("init_market (outcome)".into(), env.last_cu));
+    let (bob, ub) = env.new_user(10_000 * USDC);
+    let (mm, umm) = env.new_user(5_000 * USDC);
+    let (alice, ua) = env.new_user(500 * USDC);
+    let d = env.deposit_ix(&alice, 1 * USDC);
+    env.ok(&[d], &[&p, &alice]);
+    rows.push(("deposit".into(), env.last_cu));
+    let ctx = [perp, out, env.sol_oracle];
+    let ix = env.order_ix(&bob, perp, order(ORDER_ASK, 72_000, 50_000, ORDER_LIMIT), &[perp, env.sol_oracle], &[]);
+    env.ok(&[ix], &[&p, &bob]);
+    rows.push(("place_order (rest, perp)".into(), env.last_cu));
+    let ix = env.orders_ix(&mm, out, vec![order(ORDER_BID, 15, 300, ORDER_POST_ONLY), order(ORDER_ASK, 20, 300, ORDER_POST_ONLY)], &[out, env.sol_oracle]);
+    env.ok(&[ix], &[&p, &mm]);
+    rows.push(("place_orders (2 PostOnly, outcome)".into(), env.last_cu));
+    let ix = env.order_ix(&alice, perp, order(ORDER_BID, 72_000, 1_000, ORDER_IOC), &ctx, &[ub]);
+    env.ok(&[ix], &[&p, &alice]);
+    rows.push(("place_order (IOC, 1 fill, perp)".into(), env.last_cu));
+    let ix = env.protected_ix(&alice, perp, out, order(ORDER_BID, 72_000, 1_000, ORDER_IOC), order(ORDER_BID, 20, 20, ORDER_IOC), &ctx, &[ub, umm]);
+    env.ok(&[ix], &[&p, &alice]);
+    rows.push(("place_protected".into(), env.last_cu));
+    let ix = env.cancel_all_ix(&bob, perp);
+    env.ok(&[ix], &[&p, &bob]);
+    rows.push(("cancel_all".into(), env.last_cu));
+    let ix = env.withdraw_ix(&alice, 1 * USDC, &ctx);
+    env.ok(&[ix], &[&p, &alice]);
+    rows.push(("withdraw (perp + 1 leg)".into(), env.last_cu));
+    env.set_time(env.now + 3_600);
+    env.set_price(SOL, raw(72_000), env.now);
+    let ix = env.funding_ix(perp, env.sol_oracle);
+    env.ok(&[ix], &[&p]);
+    rows.push(("crank_funding".into(), env.last_cu));
+    let ix = env.auto_roll_ix(&alice, out, 5 * USDC);
+    env.ok(&[ix], &[&p, &alice]);
+    rows.push(("set_auto_roll".into(), env.last_cu));
+    env.set_time(t + 5);
+    env.set_price(SOL, raw(69_000), t + 1);
+    let ix = env.settle_ix(out, env.sol_oracle);
+    env.ok(&[ix], &[&p]);
+    rows.push(("settle_outcome".into(), env.last_cu));
+    let ix = env.claim_ix(out, ua);
+    env.ok(&[ix], &[&p]);
+    rows.push(("claim".into(), env.last_cu));
+    let ix = env.claim_ix(out, umm);
+    env.ok(&[ix], &[&p]);
+    rows.push(("claim (releases resting orders)".into(), env.last_cu));
+    let ix = env.close_market_ix(&k, out, k.pubkey());
+    env.ok(&[ix], &[&p, &k]);
+    rows.push(("close_market".into(), env.last_cu));
+    println!("| Instruction (typical path) | CU |\n|---|---|");
+    for (n, c) in &rows {
+        println!("| {n} | {c} |");
+        assert!(*c < 200_000, "{n} uses {c} CU");
+    }
+}
