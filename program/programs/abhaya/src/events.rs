@@ -9,6 +9,8 @@ pub struct OrderPlaced {
     pub side: u8,
     pub price_ticks: u64,
     pub qty_lots: u64,
+    /// v0.5: unix s after which the order can't fill; 0 = good till cancelled.
+    pub expires_at: i64,
 }
 
 #[event]
@@ -18,7 +20,18 @@ pub struct OrderCancelled {
     pub order_id: u64,
     pub client_order_id: u64,
     pub remaining_lots: u64,
+    /// v0.5: CANCEL_* reason (0 owner, 1 self-trade, 2 out of band, 3 expired, 4 evicted from a
+    /// full book, 5 forced: liquidation / cancel_unbacked, 6 market settled).
+    pub reason: u8,
 }
+
+pub const CANCEL_BY_OWNER: u8 = 0;
+pub const CANCEL_SELF_TRADE: u8 = 1;
+pub const CANCEL_OUT_OF_BAND: u8 = 2;
+pub const CANCEL_EXPIRED: u8 = 3;
+pub const CANCEL_EVICTED: u8 = 4;
+pub const CANCEL_FORCED: u8 = 5;
+pub const CANCEL_SETTLED: u8 = 6;
 
 #[event]
 pub struct Fill {

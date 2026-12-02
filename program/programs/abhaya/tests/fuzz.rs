@@ -3,7 +3,11 @@
 //! Run: cargo test --test fuzz -- --nocapture   (FUZZ_STEPS / FUZZ_SEEDS env vars to scale)
 mod common;
 
-use abhaya::{args::*, state::*};
+use abhaya::{args::*, events::{OrderCancelled, CANCEL_EXPIRED}, state::*};
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+
+/// Expired orders cancelled (by a taker or prune_expired) across the run, to show the path is hit.
+static EXPIRED_CANCELS: AtomicUsize = AtomicUsize::new(0);
 use anchor_lang::prelude::Pubkey;
 use common::*;
 use solana_keypair::Keypair;
@@ -197,8 +201,27 @@ fn run(seed: u64, steps: usize) -> (usize, usize) {
             let reduce_only = order_type == ORDER_IOC && rng.chance(20);
             let args = OrderArgs { side, price_ticks: price, qty_lots: qty, order_type, client_order_id: rng.below(1000), reduce_only };
             let users = w.users.clone();
-            let ix = w.env.order_ix(&owner, market, args, &ctx, &users);
-            w.env.send(&[ix], &[&p, &owner])
+            let ix = if rng.chance(40) {
+                // v0.5 time in force: expires within 0..10 min (time advances 15..255 s per step)
+                let exp = w.env.now + rng.below(600) as i64;
+                w.env.orders_exp_ix(&owner, market, vec![args], exp, &ctx, &users)
+            } else {
+                w.env.order_ix(&owner, market, args, &ctx, &users)
+            };
+            let r = w.env.send(&[ix], &[&p, &owner]);
+            let count = |w: &World| w.env.events::<OrderCancelled>().iter().filter(|c| c.reason == CANCEL_EXPIRED).count();
+            if r.is_ok() {
+                EXPIRED_CANCELS.fetch_add(count(&w), Relaxed);
+            }
+            if rng.chance(10) {
+                let users = w.users.clone();
+                let ix = w.env.prune_ix(market, &users);
+                if w.env.send(&[ix], &[&p]).is_ok() {
+                    EXPIRED_CANCELS.fetch_add(count(&w), Relaxed);
+                }
+                w.check(&format!("{tag} prune_expired"));
+            }
+            r
         } else if action < 58 {
             let mi = rng.below(5) as usize;
             let market = w.markets()[mi];
@@ -312,6 +335,6 @@ fn fuzz_invariants() {
     for s in 0..seeds {
         let seed = 0xA5A5_0000_0000_0001 ^ s.wrapping_mul(0x9E37_79B9_7F4A_7C15);
         let (ok, failed) = run(seed, steps);
-        println!("seed {s}: {steps} steps, {ok} txs ok, {failed} rejected, invariants held");
+        println!("seed {s}: {steps} steps, {ok} txs ok, {failed} rejected, invariants held (expired orders cancelled so far: {})", EXPIRED_CANCELS.load(Relaxed));
     }
 }

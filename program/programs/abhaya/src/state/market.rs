@@ -29,16 +29,28 @@ pub const CONTRACT_E6: u64 = 1_000_000;
 pub const SETTLE_LATE_SEC: i64 = 120;
 
 /// One resting order (64 bytes).
+/// v0.5: `order_id` was a u64; its high half is now `expires_at`. Order ids never exceeded
+/// u32 (enforced at insert), so every order written before v0.5 reads as expires_at = 0
+/// (good till cancelled) with the same id, price and size.
 #[zero_copy]
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Order {
     /// UserAccount PDA of the maker (not the wallet).
     pub user: Pubkey,
-    pub order_id: u64,
+    pub order_id: u32,
+    /// Unix seconds; the order can fill only while clock < expires_at. 0 = good till cancelled.
+    pub expires_at: u32,
     pub client_order_id: u64,
     pub price_ticks: u64,
     /// Remaining size.
     pub qty_lots: u64,
+}
+
+impl Order {
+    /// Expired orders never fill; they are cancelled when the matcher or `prune_expired` meets them.
+    pub fn expired(&self, now: i64) -> bool {
+        self.expires_at != 0 && now >= self.expires_at as i64
+    }
 }
 
 /// A perp or outcome market with its order book.

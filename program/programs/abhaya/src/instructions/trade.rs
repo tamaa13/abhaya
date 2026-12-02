@@ -3,7 +3,9 @@
 //! Matching is price-time priority against the opposite side of the Market's book. Makers'
 //! UserAccounts must be passed (writable) in remaining_accounts; if one is missing, an IOC
 //! order stops matching there and a Limit order fails (it cannot rest crossing).
-//! Self-trade: the resting order is cancelled. Maker margin is not re-checked at fill
+//! Self-trade: the resting order is cancelled. Expired resting orders (v0.5 `expires_at`) and
+//! perp orders outside the oracle band are cancelled when met, never filled.
+//! Maker margin is not re-checked at fill
 //! (perp orders were margined at their worst side when placed; outcome orders reserved
 //! their worst-case cash).
 use crate::{
@@ -64,11 +66,14 @@ pub fn execute_order<'info>(
     user_key: Pubkey,
     u: &mut UserAccount,
     args: OrderArgs,
+    expires_at: u32,
     remaining: &'info [AccountInfo<'info>],
     now: i64,
     oracle_e6: u64,
 ) -> Result<ExecResult> {
     require!(m.status == STATUS_ACTIVE, AbhayaError::MarketNotActive);
+    // v0.5 time in force: an order (resting or IOC) that lands at or after its expiry is refused
+    require!(expires_at == 0 || now < expires_at as i64, AbhayaError::OrderExpired);
     require!(args.side <= ORDER_ASK && args.order_type <= ORDER_POST_ONLY, AbhayaError::InvalidParams);
     require!(args.qty_lots > 0 && args.qty_lots <= u32::MAX as u64, AbhayaError::BadQty);
     require!(!args.reduce_only || args.order_type == ORDER_IOC, AbhayaError::InvalidParams);
@@ -110,41 +115,50 @@ pub fn execute_order<'info>(
         require!(worst <= MAX_LEG_QTY as u128, AbhayaError::BadQty);
     }
     if args.order_type == ORDER_POST_ONLY {
-        require!(!book::crosses(m, args.side, args.price_ticks), AbhayaError::PostOnlyWouldCross);
+        require!(!book::crosses(m, args.side, args.price_ticks, now), AbhayaError::PostOnlyWouldCross);
     }
 
     let taker_buys = args.side == ORDER_BID;
     let opp = 1 - args.side;
     let mut remaining_qty = qty;
     let mut filled = 0u64;
-    while remaining_qty > 0 && book::side_len(m, opp) > 0 {
-        let best = if opp == ORDER_BID { m.bids[0] } else { m.asks[0] };
+    // `idx` walks past expired orders whose owner isn't passed (they can't fill and can't be
+    // cleaned without the owner's account); every order before idx is such a dead order
+    let mut idx = 0usize;
+    while remaining_qty > 0 && idx < book::side_len(m, opp) {
+        let best = if opp == ORDER_BID { m.bids[idx] } else { m.asks[idx] };
         let crosses = if taker_buys { best.price_ticks <= args.price_ticks } else { best.price_ticks >= args.price_ticks };
         if !crosses {
             break;
         }
         if best.user == user_key {
             // self-trade: cancel the resting order
-            let o = book::remove(m, opp, 0);
+            let o = book::remove(m, opp, idx);
             // don't free the taker's leg slot mid-match: it is still in use below
             release_order(u, m, &market_key, opp, &o, false)?;
-            emit!(OrderCancelled { market: market_key, user: user_key, order_id: o.order_id, client_order_id: o.client_order_id, remaining_lots: o.qty_lots });
+            let reason = if o.expired(now) { CANCEL_EXPIRED } else { CANCEL_SELF_TRADE };
+            emit_cancel(&market_key, &o, reason);
             continue;
         }
-        let Some(maker_info) = remaining.iter().find(|ai| ai.key() == best.user) else {
-            if args.order_type == ORDER_IOC {
-                break;
+        let expired = best.expired(now);
+        let maker_info = match remaining.iter().find(|ai| ai.key() == best.user) {
+            Some(ai) if ai.is_writable => ai,
+            // a dead order whose owner isn't passed (writable): step past it, it can't fill
+            _ if expired => {
+                idx += 1;
+                continue;
             }
-            return err!(AbhayaError::MakerAccountMissing);
+            None if args.order_type == ORDER_IOC => break,
+            _ => return err!(AbhayaError::MakerAccountMissing),
         };
-        require!(maker_info.is_writable, AbhayaError::MakerAccountMissing);
-        if is_perp && !in_band(best.price_ticks * m.tick_e6, oracle_e6, band) {
-            // C1: a resting order the oracle has moved away from is cancelled, never filled
+        if expired || (is_perp && !in_band(best.price_ticks * m.tick_e6, oracle_e6, band)) {
+            // v0.5: an expired order, and (C1) a perp order the oracle has moved away from, is
+            // cancelled with its reservation released, never filled
             let loader = AccountLoader::<UserAccount>::try_from(maker_info)?;
             let mut mk = loader.load_mut()?;
-            let o = book::remove(m, opp, 0);
+            let o = book::remove(m, opp, idx);
             release_order(&mut mk, m, &market_key, opp, &o, true)?;
-            emit!(OrderCancelled { market: market_key, user: o.user, order_id: o.order_id, client_order_id: o.client_order_id, remaining_lots: o.qty_lots });
+            emit_cancel(&market_key, &o, if expired { CANCEL_EXPIRED } else { CANCEL_OUT_OF_BAND });
             continue;
         }
         let fill = remaining_qty.min(best.qty_lots);
@@ -196,18 +210,18 @@ pub fn execute_order<'info>(
         }
         // book: shrink or remove the maker order
         if fill == best.qty_lots {
-            book::remove(m, opp, 0);
+            book::remove(m, opp, idx);
         } else if opp == ORDER_BID {
-            m.bids[0].qty_lots -= fill;
+            m.bids[idx].qty_lots -= fill;
         } else {
-            m.asks[0].qty_lots -= fill;
+            m.asks[idx].qty_lots -= fill;
         }
         m.total_volume_lots = m.total_volume_lots.saturating_add(fill);
         emit!(Fill {
             market: market_key,
             maker: best.user,
             taker: user_key,
-            maker_order_id: best.order_id,
+            maker_order_id: best.order_id as u64,
             maker_client_order_id: best.client_order_id,
             price_ticks: best.price_ticks,
             qty_lots: fill,
@@ -224,8 +238,9 @@ pub fn execute_order<'info>(
             evict_worst(m, &market_key, args.side, args.price_ticks, user_key, u, remaining)?;
         }
         let order_id = m.next_order_id;
+        require!(order_id <= u32::MAX as u64, AbhayaError::MathOverflow);
         m.next_order_id += 1;
-        book::insert(m, args.side, Order { user: user_key, order_id, client_order_id: args.client_order_id, price_ticks: args.price_ticks, qty_lots: remaining_qty })?;
+        book::insert(m, args.side, Order { user: user_key, order_id: order_id as u32, expires_at, client_order_id: args.client_order_id, price_ticks: args.price_ticks, qty_lots: remaining_qty })?;
         if is_perp {
             if args.side == ORDER_BID {
                 u.perps[a].open_bid_lots += remaining_qty;
@@ -241,7 +256,7 @@ pub fn execute_order<'info>(
                 u.legs[leg_i].open_ask_lots += remaining_qty;
             }
         }
-        emit!(OrderPlaced { market: market_key, user: user_key, order_id, client_order_id: args.client_order_id, side: args.side, price_ticks: args.price_ticks, qty_lots: remaining_qty });
+        emit!(OrderPlaced { market: market_key, user: user_key, order_id, client_order_id: args.client_order_id, side: args.side, price_ticks: args.price_ticks, qty_lots: remaining_qty, expires_at: expires_at as i64 });
         res.rested_lots = remaining_qty;
         res.order_id = order_id;
     }
@@ -283,8 +298,12 @@ fn evict_worst<'info>(
         book::remove(m, side, idx);
         release_order(&mut owner, m, market_key, side, &worst, true)?;
     }
-    emit!(OrderCancelled { market: *market_key, user: worst.user, order_id: worst.order_id, client_order_id: worst.client_order_id, remaining_lots: worst.qty_lots });
+    emit_cancel(market_key, &worst, CANCEL_EVICTED);
     Ok(())
+}
+
+pub fn emit_cancel(market_key: &Pubkey, o: &Order, reason: u8) {
+    emit!(OrderCancelled { market: *market_key, user: o.user, order_id: o.order_id as u64, client_order_id: o.client_order_id, remaining_lots: o.qty_lots, reason });
 }
 
 /// Perp price band around the oracle (bps): twice the asset's IM buffer (SOL 5%, BTC 2.5%).
@@ -325,7 +344,7 @@ pub fn release_order(u: &mut UserAccount, m: &mut Market, market_key: &Pubkey, s
     Ok(())
 }
 
-fn place_impl<'info>(ctx: Context<'info, PlaceOrder<'info>>, orders: &[OrderArgs]) -> Result<()> {
+fn place_impl<'info>(ctx: Context<'info, PlaceOrder<'info>>, orders: &[OrderArgs], expires_at: u32) -> Result<()> {
     let clock_now = Clock::get()?.unix_timestamp;
     let cfg = ctx.accounts.config.load()?;
     let market_key = ctx.accounts.market.key();
@@ -338,17 +357,17 @@ fn place_impl<'info>(ctx: Context<'info, PlaceOrder<'info>>, orders: &[OrderArgs
     let oracle_e6 = if m.is_perp() { mctx.oracle(m.asset as usize)?.price_e6 } else { 0 };
     // R1: maintenance health before the orders, for the reduce-only path below
     let before = if m.is_perp() && u.perps.iter().any(|p| p.base_lots != 0) {
-        mctx.put_market(MarketSnap::of(market_key, &m))?;
+        mctx.put_market(MarketSnap::of(market_key, &m, now))?;
         Some(account_risk(&u, &cfg, &mctx, false, false)?)
     } else {
         None
     };
     let mut all_reduce = true;
     for o in orders {
-        let r = execute_order(&cfg, market_key, &mut m, user_key, &mut u, *o, ctx.remaining_accounts, now, oracle_e6)?;
+        let r = execute_order(&cfg, market_key, &mut m, user_key, &mut u, *o, expires_at, ctx.remaining_accounts, now, oracle_e6)?;
         all_reduce &= r.perp_reduce_only;
     }
-    mctx.put_market(MarketSnap::of(market_key, &m))?;
+    mctx.put_market(MarketSnap::of(market_key, &m, now))?;
     if all_reduce {
         // Reducing perp risk is allowed below IM, but it must not move value out of an
         // under-margined account (R1: dumping a position to a sibling at the band edge):
@@ -370,13 +389,24 @@ fn place_impl<'info>(ctx: Context<'info, PlaceOrder<'info>>, orders: &[OrderArgs
 }
 
 pub fn handle_place_order<'info>(ctx: Context<'info, PlaceOrder<'info>>, args: OrderArgs) -> Result<()> {
-    place_impl(ctx, &[args])
+    place_impl(ctx, &[args], 0)
 }
 
 /// Batch for market makers: up to MAX_BATCH_ORDERS orders on one market, one margin check.
 pub fn handle_place_orders<'info>(ctx: Context<'info, PlaceOrder<'info>>, orders: Vec<OrderArgs>) -> Result<()> {
     require!(!orders.is_empty() && orders.len() <= MAX_BATCH_ORDERS as usize, AbhayaError::TooManyOrders);
-    place_impl(ctx, &orders)
+    place_impl(ctx, &orders, 0)
+}
+
+/// v0.5 time in force: like `place_orders`, but every order of the batch expires at
+/// `expires_at` (unix s). The batch is refused if it lands at or after `expires_at`; a resting
+/// order can fill only while clock < `expires_at`, and is cancelled (reservation released,
+/// OrderCancelled reason 3) when the matcher or `prune_expired` meets it afterwards.
+/// A separate instruction so the `OrderArgs` layout of `place_order(s)` stays unchanged.
+pub fn handle_place_orders_with_expiry<'info>(ctx: Context<'info, PlaceOrder<'info>>, orders: Vec<OrderArgs>, expires_at: i64) -> Result<()> {
+    require!(!orders.is_empty() && orders.len() <= MAX_BATCH_ORDERS as usize, AbhayaError::TooManyOrders);
+    require!(expires_at > 0 && expires_at <= u32::MAX as i64, AbhayaError::InvalidParams);
+    place_impl(ctx, &orders, expires_at as u32)
 }
 
 #[derive(Accounts)]
@@ -397,7 +427,7 @@ pub fn handle_cancel_order(ctx: Context<CancelOrder>, order_id: u64, client_orde
     let (side, i) = book::find(&m, &user_key, order_id, client_order_id).ok_or(AbhayaError::OrderNotFound)?;
     let o = book::remove(&mut m, side, i);
     release_order(&mut u, &mut m, &market_key, side, &o, true)?;
-    emit!(OrderCancelled { market: market_key, user: user_key, order_id: o.order_id, client_order_id: o.client_order_id, remaining_lots: o.qty_lots });
+    emit_cancel(&market_key, &o, CANCEL_BY_OWNER);
     Ok(())
 }
 
@@ -407,10 +437,10 @@ pub fn handle_cancel_all(ctx: Context<CancelOrder>) -> Result<()> {
     let user_key = ctx.accounts.user.key();
     let mut m = ctx.accounts.market.load_mut()?;
     let mut u = ctx.accounts.user.load_mut()?;
-    cancel_all_of(&mut m, &market_key, &mut u, &user_key)
+    cancel_all_of(&mut m, &market_key, &mut u, &user_key, CANCEL_BY_OWNER)
 }
 
-pub fn cancel_all_of(m: &mut Market, market_key: &Pubkey, u: &mut UserAccount, user_key: &Pubkey) -> Result<()> {
+pub fn cancel_all_of(m: &mut Market, market_key: &Pubkey, u: &mut UserAccount, user_key: &Pubkey, reason: u8) -> Result<()> {
     for side in [ORDER_BID, ORDER_ASK] {
         let mut i = book::side_len(m, side);
         while i > 0 {
@@ -419,10 +449,48 @@ pub fn cancel_all_of(m: &mut Market, market_key: &Pubkey, u: &mut UserAccount, u
             if o.user == *user_key {
                 book::remove(m, side, i);
                 release_order(u, m, market_key, side, &o, true)?;
-                emit!(OrderCancelled { market: *market_key, user: *user_key, order_id: o.order_id, client_order_id: o.client_order_id, remaining_lots: o.qty_lots });
+                emit_cancel(market_key, &o, reason);
             }
         }
     }
+    Ok(())
+}
+
+#[derive(Accounts)]
+pub struct PruneExpired<'info> {
+    #[account(mut)]
+    pub market: AccountLoader<'info, Market>,
+    // remaining_accounts: the UserAccounts (writable) of the expired orders' owners.
+}
+
+/// v0.5, permissionless: cancel every expired order on this market whose owner's UserAccount is
+/// passed (writable), releasing its reservation. Orders whose owner is not passed are skipped.
+/// Expired orders can never fill; this only cleans the book (and lets empty markets close).
+pub fn handle_prune_expired<'info>(ctx: Context<'info, PruneExpired<'info>>) -> Result<()> {
+    let now = Clock::get()?.unix_timestamp;
+    let market_key = ctx.accounts.market.key();
+    let mut m = ctx.accounts.market.load_mut()?;
+    let mut pruned = 0u32;
+    for side in [ORDER_BID, ORDER_ASK] {
+        let mut i = book::side_len(&m, side);
+        while i > 0 {
+            i -= 1;
+            let o = if side == ORDER_BID { m.bids[i] } else { m.asks[i] };
+            if !o.expired(now) {
+                continue;
+            }
+            let Some(info) = ctx.remaining_accounts.iter().find(|ai| ai.key() == o.user && ai.is_writable) else {
+                continue;
+            };
+            let loader = AccountLoader::<UserAccount>::try_from(info)?;
+            let mut owner = loader.load_mut()?;
+            book::remove(&mut m, side, i);
+            release_order(&mut owner, &mut m, &market_key, side, &o, true)?;
+            emit_cancel(&market_key, &o, CANCEL_EXPIRED);
+            pruned += 1;
+        }
+    }
+    require!(pruned > 0, AbhayaError::OrderNotFound);
     Ok(())
 }
 
@@ -458,10 +526,10 @@ pub fn handle_place_protected<'info>(ctx: Context<'info, PlaceProtected<'info>>,
     let lots_before = u.perps[pm.asset as usize].base_lots;
     let legs_before = u.legs.iter().find(|l| l.market == ok).map(|l| l.qty).unwrap_or(0);
     let oracle_e6 = mctx.oracle(pm.asset as usize)?.price_e6;
-    execute_order(&cfg, ok, &mut om, user_key, &mut u, outcome, ctx.remaining_accounts, now, 0)?;
-    execute_order(&cfg, pk, &mut pm, user_key, &mut u, perp, ctx.remaining_accounts, clock_now, oracle_e6)?;
-    mctx.put_market(MarketSnap::of(pk, &pm))?;
-    mctx.put_market(MarketSnap::of(ok, &om))?;
+    execute_order(&cfg, ok, &mut om, user_key, &mut u, outcome, 0, ctx.remaining_accounts, now, 0)?;
+    execute_order(&cfg, pk, &mut pm, user_key, &mut u, perp, 0, ctx.remaining_accounts, clock_now, oracle_e6)?;
+    mctx.put_market(MarketSnap::of(pk, &pm, now))?;
+    mctx.put_market(MarketSnap::of(ok, &om, now))?;
     let with = require_initial(&u, &cfg, &mctx)?;
     let without = account_risk(&u, &cfg, &mctx, true, true)?;
     emit!(ProtectedOpened {

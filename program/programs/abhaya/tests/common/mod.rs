@@ -384,6 +384,22 @@ impl Env {
         Instruction::new_with_bytes(abhaya::ID, &abhaya::instruction::PlaceOrders { orders }.data(), metas)
     }
 
+    /// v0.5: place_orders_with_expiry (makers passed writable, like order_ix).
+    pub fn orders_exp_ix(&self, owner: &Keypair, market: Pubkey, orders: Vec<OrderArgs>, expires_at: i64, ctx: &[Pubkey], makers: &[Pubkey]) -> Instruction {
+        let mut metas = abhaya::accounts::PlaceOrder { owner: owner.pubkey(), config: config_pda(), user: user_pda(&owner.pubkey(), 0), market }
+            .to_account_metas(None);
+        metas.extend(ctx.iter().map(|k| AccountMeta::new_readonly(*k, false)));
+        metas.extend(makers.iter().map(|k| AccountMeta::new(*k, false)));
+        Instruction::new_with_bytes(abhaya::ID, &abhaya::instruction::PlaceOrdersWithExpiry { orders, expires_at }.data(), metas)
+    }
+
+    /// v0.5: permissionless prune of expired orders whose owners are passed.
+    pub fn prune_ix(&self, market: Pubkey, owners: &[Pubkey]) -> Instruction {
+        let mut metas = abhaya::accounts::PruneExpired { market }.to_account_metas(None);
+        metas.extend(owners.iter().map(|k| AccountMeta::new(*k, false)));
+        Instruction::new_with_bytes(abhaya::ID, &abhaya::instruction::PruneExpired {}.data(), metas)
+    }
+
     pub fn cancel_all_ix(&self, owner: &Keypair, market: Pubkey) -> Instruction {
         Instruction::new_with_bytes(
             abhaya::ID,

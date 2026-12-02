@@ -1060,6 +1060,73 @@ export type Abhaya = {
       ]
     },
     {
+      "name": "placeOrdersWithExpiry",
+      "docs": [
+        "v0.5: like place_orders, with a time in force for the whole batch (see trade.rs)."
+      ],
+      "discriminator": [
+        143,
+        42,
+        200,
+        234,
+        206,
+        31,
+        107,
+        54
+      ],
+      "accounts": [
+        {
+          "name": "owner",
+          "signer": true,
+          "relations": [
+            "user"
+          ]
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "user",
+          "writable": true
+        },
+        {
+          "name": "market",
+          "writable": true
+        }
+      ],
+      "args": [
+        {
+          "name": "orders",
+          "type": {
+            "vec": {
+              "defined": {
+                "name": "orderArgs"
+              }
+            }
+          }
+        },
+        {
+          "name": "expiresAt",
+          "type": "i64"
+        }
+      ]
+    },
+    {
       "name": "placeProtected",
       "docs": [
         "Atomic perp + protection in one instruction and one margin check."
@@ -1131,6 +1198,29 @@ export type Abhaya = {
           }
         }
       ]
+    },
+    {
+      "name": "pruneExpired",
+      "docs": [
+        "v0.5, permissionless: cancel expired orders whose owners are passed in remaining_accounts."
+      ],
+      "discriminator": [
+        71,
+        179,
+        7,
+        112,
+        97,
+        80,
+        32,
+        177
+      ],
+      "accounts": [
+        {
+          "name": "market",
+          "writable": true
+        }
+      ],
+      "args": []
     },
     {
       "name": "readOracle",
@@ -2221,6 +2311,11 @@ export type Abhaya = {
       "code": 6034,
       "name": "accountHealthy",
       "msg": "Account passes the initial margin check; its orders cannot be cancelled by others"
+    },
+    {
+      "code": 6035,
+      "name": "orderExpired",
+      "msg": "Order expiry is not in the future"
     }
   ],
   "types": [
@@ -3205,7 +3300,10 @@ export type Abhaya = {
     {
       "name": "order",
       "docs": [
-        "One resting order (64 bytes)."
+        "One resting order (64 bytes).",
+        "v0.5: `order_id` was a u64; its high half is now `expires_at`. Order ids never exceeded",
+        "u32 (enforced at insert), so every order written before v0.5 reads as expires_at = 0",
+        "(good till cancelled) with the same id, price and size."
       ],
       "serialization": "bytemuck",
       "repr": {
@@ -3223,7 +3321,14 @@ export type Abhaya = {
           },
           {
             "name": "orderId",
-            "type": "u64"
+            "type": "u32"
+          },
+          {
+            "name": "expiresAt",
+            "docs": [
+              "Unix seconds; the order can fill only while clock < expires_at. 0 = good till cancelled."
+            ],
+            "type": "u32"
           },
           {
             "name": "clientOrderId",
@@ -3305,6 +3410,14 @@ export type Abhaya = {
           {
             "name": "remainingLots",
             "type": "u64"
+          },
+          {
+            "name": "reason",
+            "docs": [
+              "v0.5: CANCEL_* reason (0 owner, 1 self-trade, 2 out of band, 3 expired, 4 evicted from a",
+              "full book, 5 forced: liquidation / cancel_unbacked, 6 market settled)."
+            ],
+            "type": "u8"
           }
         ]
       }
@@ -3341,6 +3454,13 @@ export type Abhaya = {
           {
             "name": "qtyLots",
             "type": "u64"
+          },
+          {
+            "name": "expiresAt",
+            "docs": [
+              "v0.5: unix s after which the order can't fill; 0 = good till cancelled."
+            ],
+            "type": "i64"
           }
         ]
       }
@@ -4092,10 +4212,10 @@ export type Abhaya = {
     {
       "name": "rollWindowMaxSec",
       "docs": [
-        "Auto-roll window: the keeper may roll only in the last min(1 h, life/4) before expiry."
+        "Auto-roll window: the keeper may roll only in the last min(6 h, life/4) before expiry (v0.5; was 1 h)."
       ],
       "type": "i64",
-      "value": "3600"
+      "value": "21600"
     },
     {
       "name": "solUsdFeedId",

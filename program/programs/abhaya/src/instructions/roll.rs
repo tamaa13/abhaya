@@ -43,8 +43,8 @@ pub struct RollProtection<'info> {
 }
 
 /// Read-only estimate of an IOC for `user` on `m`: (filled, cash to the user).
-/// Skips the user's own resting orders (they would be cancelled, not filled).
-pub fn estimate_ioc(m: &Market, user: &Pubkey, side: u8, limit_ticks: u64, qty: u64, leg_qty: i64) -> Result<(u64, i64)> {
+/// Skips the user's own resting orders and expired orders (they would be cancelled, not filled).
+pub fn estimate_ioc(m: &Market, user: &Pubkey, side: u8, limit_ticks: u64, qty: u64, leg_qty: i64, now: i64) -> Result<(u64, i64)> {
     let mut tmp = OutcomePosition { qty: leg_qty, ..Default::default() };
     let (mut left, mut cash) = (qty, 0i64);
     for o in book::orders(m, 1 - side) {
@@ -55,7 +55,7 @@ pub fn estimate_ioc(m: &Market, user: &Pubkey, side: u8, limit_ticks: u64, qty: 
         if !crosses {
             break;
         }
-        if o.user == *user {
+        if o.user == *user || o.expired(now) {
             continue;
         }
         let f = left.min(o.qty_lots);
@@ -118,11 +118,11 @@ pub fn handle_roll_protection<'info>(ctx: Context<'info, RollProtection<'info>>,
 
     // ---- 1. estimate ----
     let (_, close_cash) = if args.close_price_ticks > 0 {
-        estimate_ioc(&om, &uk, close_side, args.close_price_ticks, contracts, old_qty)?
+        estimate_ioc(&om, &uk, close_side, args.close_price_ticks, contracts, old_qty, now)?
     } else {
         (0, 0)
     };
-    let (open_fill, open_cash) = estimate_ioc(&nm, &uk, open_side, args.open_price_ticks, contracts, new_leg_qty)?;
+    let (open_fill, open_cash) = estimate_ioc(&nm, &uk, open_side, args.open_price_ticks, contracts, new_leg_qty, now)?;
     let est_premium = -(close_cash + open_cash);
     let free_cash = u.collateral_e6 - u.locked_e6 as i64;
     let skip = if open_fill < contracts {
@@ -152,10 +152,10 @@ pub fn handle_roll_protection<'info>(ctx: Context<'info, RollProtection<'info>>,
             client_order_id: 0,
             reduce_only: true,
         };
-        closed = execute_order(&cfg, ok, &mut om, uk, &mut u, close, ctx.remaining_accounts, now, 0)?.filled_lots;
+        closed = execute_order(&cfg, ok, &mut om, uk, &mut u, close, 0, ctx.remaining_accounts, now, 0)?.filled_lots;
     }
     let open = OrderArgs { side: open_side, price_ticks: args.open_price_ticks, qty_lots: contracts, order_type: ORDER_IOC, client_order_id: 0, reduce_only: false };
-    let opened = execute_order(&cfg, nk, &mut nm, uk, &mut u, open, ctx.remaining_accounts, now, 0)?.filled_lots;
+    let opened = execute_order(&cfg, nk, &mut nm, uk, &mut u, open, 0, ctx.remaining_accounts, now, 0)?.filled_lots;
     require!(opened == contracts, AbhayaError::RollNotAllowed);
     let premium = coll_before - u.collateral_e6;
     require!(premium <= max as i64, AbhayaError::RollNotAllowed);
@@ -168,8 +168,8 @@ pub fn handle_roll_protection<'info>(ctx: Context<'info, RollProtection<'info>>,
         l.roll_max_premium_e6 = 0;
     }
     require!(u.collateral_e6 >= u.locked_e6 as i64, AbhayaError::InsufficientCollateral);
-    mctx.put_market(MarketSnap::of(ok, &om))?;
-    mctx.put_market(MarketSnap::of(nk, &nm))?;
+    mctx.put_market(MarketSnap::of(ok, &om, now))?;
+    mctx.put_market(MarketSnap::of(nk, &nm, now))?;
     let has_perp = u.perps.iter().any(|p| p.base_lots != 0);
     if has_perp {
         let r = account_risk(&u, &cfg, &mctx, false, false)?;

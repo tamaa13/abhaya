@@ -232,8 +232,8 @@ fn protection_opens_and_saves_the_position() {
         use abhaya::engine::{ctx::{MarginCtx, MarketSnap}, oracle::OraclePx, risk::account_risk};
         let cfg = env.config();
         let mut mctx = MarginCtx::default();
-        mctx.put_market(MarketSnap::of(perp, &env.market(&perp))).unwrap();
-        mctx.put_market(MarketSnap::of(out, &env.market(&out))).unwrap();
+        mctx.put_market(MarketSnap::of(perp, &env.market(&perp), env.now)).unwrap();
+        mctx.put_market(MarketSnap::of(out, &env.market(&out), env.now)).unwrap();
         mctx.oracles[0] = Some(OraclePx { price_e6: 69_000_000, publish_time: env.now, now: env.now });
         let u = env.user(&ua);
         let with = account_risk(&u, &cfg, &mctx, false, false).unwrap();

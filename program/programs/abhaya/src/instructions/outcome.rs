@@ -99,7 +99,7 @@ pub fn handle_claim(ctx: Context<Claim>) -> Result<()> {
     let mut m = ctx.accounts.market.load_mut()?;
     let mut u = ctx.accounts.user.load_mut()?;
     require!(!m.is_perp() && m.status == STATUS_SETTLED, AbhayaError::NotSettled);
-    cancel_all_of(&mut m, &mk, &mut u, &uk)?;
+    cancel_all_of(&mut m, &mk, &mut u, &uk, CANCEL_SETTLED)?;
     let Some(i) = u.legs.iter().position(|l| l.market == mk) else {
         return Ok(());
     };

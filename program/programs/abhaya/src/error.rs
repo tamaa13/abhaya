@@ -72,4 +72,6 @@ pub enum AbhayaError {
     NotBankrupt,
     #[msg("Account passes the initial margin check; its orders cannot be cancelled by others")]
     AccountHealthy,
+    #[msg("Order expiry is not in the future")]
+    OrderExpired,
 }

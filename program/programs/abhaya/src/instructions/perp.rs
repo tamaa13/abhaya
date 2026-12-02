@@ -1,7 +1,9 @@
 //! Perp-only cranks: funding (hourly, permissionless) and liquidation (permissionless).
 use crate::{
+    args::*,
     constants::*,
     engine::{
+        book,
         ctx::{MarginCtx, MarketSnap},
         fills::{apply_perp_fill, long_lots, refresh_has_perp},
         oracle::read_asset_oracle,
@@ -44,11 +46,9 @@ pub fn handle_crank_funding<'info>(ctx: Context<'info, CrankFunding<'info>>) -> 
     require!(now >= m.last_funding_ts + FUNDING_INTERVAL_SEC, AbhayaError::FundingTooEarly);
     let elapsed = (now - m.last_funding_ts).min(FUNDING_MAX_ELAPSED_SEC);
     let oracle = px.price_e6 as i128;
-    let mid = if m.bid_count > 0 && m.ask_count > 0 {
-        ((m.bids[0].price_ticks + m.asks[0].price_ticks) as i128 * m.tick_e6 as i128) / 2
-    } else {
-        oracle
-    };
+    // mid of the LIVE book (expired orders can't fill, so they don't set funding)
+    let (bb, ba) = (book::best_live_ticks(&m, ORDER_BID, clock_now), book::best_live_ticks(&m, ORDER_ASK, clock_now));
+    let mid = if bb > 0 && ba > 0 { ((bb + ba) as i128 * m.tick_e6 as i128) / 2 } else { oracle };
     let premium_ppm = (mid - oracle) * 1_000_000 / oracle;
     let cap = cfg.assets[a].funding_cap_ppm as i128;
     let rate_ppm = (premium_ppm / 8).clamp(-cap, cap);
@@ -110,7 +110,7 @@ pub fn handle_liquidate<'info>(ctx: Context<'info, Liquidate<'info>>, max_lots: 
     let mut l = ctx.accounts.liquidator.load_mut()?;
 
     // 1. cancel the target's orders on this and every other perp market
-    cancel_all_of(&mut pm, &pk, &mut t, &tk)?;
+    cancel_all_of(&mut pm, &pk, &mut t, &tk, CANCEL_FORCED)?;
     for b in 0..MAX_ASSETS {
         if b == a || (t.perps[b].open_bid_lots == 0 && t.perps[b].open_ask_lots == 0) {
             continue;
@@ -120,12 +120,12 @@ pub fn handle_liquidate<'info>(ctx: Context<'info, Liquidate<'info>>, max_lots: 
         require!(info.is_writable, AbhayaError::MissingMarginAccount);
         let loader = AccountLoader::<Market>::try_from(info)?;
         let mut om = loader.load_mut()?;
-        cancel_all_of(&mut om, &other_key, &mut t, &tk)?;
-        mctx.put_market(MarketSnap::of(other_key, &om))?;
+        cancel_all_of(&mut om, &other_key, &mut t, &tk, CANCEL_FORCED)?;
+        mctx.put_market(MarketSnap::of(other_key, &om, clock_now))?;
     }
     settle_funding(&mut t, a, pm.cum_funding, pm.cum_loss_long, pm.cum_loss_short);
     settle_funding(&mut l, a, pm.cum_funding, pm.cum_loss_long, pm.cum_loss_short);
-    mctx.put_market(MarketSnap::of(pk, &pm))?;
+    mctx.put_market(MarketSnap::of(pk, &pm, clock_now))?;
 
     let before = account_risk(&t, &cfg, &mctx, false, false)?;
     require!(before.equity_e6 < before.mm_e6 as i64, AbhayaError::NotLiquidatable);
@@ -155,7 +155,7 @@ pub fn handle_liquidate<'info>(ctx: Context<'info, Liquidate<'info>>, max_lots: 
     // 3. fee only out of the target's remaining equity
     let fee = (notional as u128 * cfg.liq_fee_bps as u128).div_ceil(10_000) as u64;
     let half = fee / 2;
-    mctx.put_market(MarketSnap::of(pk, &pm))?;
+    mctx.put_market(MarketSnap::of(pk, &pm, clock_now))?;
     let pre_fee = account_risk(&t, &cfg, &mctx, false, false)?;
     let (to_liq, to_pool) = if pre_fee.equity_e6 >= fee as i64 { (half, fee - half) } else { ((pre_fee.equity_e6.max(0) as u64).min(half), 0) };
     t.collateral_e6 -= (to_liq + to_pool) as i64;
@@ -168,7 +168,7 @@ pub fn handle_liquidate<'info>(ctx: Context<'info, Liquidate<'info>>, max_lots: 
     t.liq_side[a] = if base > 0 { 1 } else { 2 };
 
     // the liquidator must stay above initial margin with the new position
-    mctx.put_market(MarketSnap::of(pk, &pm))?;
+    mctx.put_market(MarketSnap::of(pk, &pm, clock_now))?;
     require_initial(&l, &cfg, &mctx)?;
     emit!(Liquidated {
         user: tk,
@@ -310,7 +310,7 @@ pub fn handle_cancel_unbacked<'info>(ctx: Context<'info, CancelUnbacked<'info>>)
     mctx.load_remaining(ctx.remaining_accounts, &cfg, clock_now, &[mk])?;
     let mut m = ctx.accounts.market.load_mut()?;
     let mut t = ctx.accounts.target.load_mut()?;
-    mctx.put_market(MarketSnap::of(mk, &m))?;
+    mctx.put_market(MarketSnap::of(mk, &m, clock_now))?;
     require!(!initial_ok(&t, &cfg, &mctx)?, AbhayaError::AccountHealthy);
-    cancel_all_of(&mut m, &mk, &mut t, &tk)
+    cancel_all_of(&mut m, &mk, &mut t, &tk, CANCEL_FORCED)
 }
