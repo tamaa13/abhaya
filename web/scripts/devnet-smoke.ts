@@ -11,7 +11,7 @@ import { USDC, usdcAccountOf, userPda } from "../src/lib/chain/program";
 import { assetRisk, chainAccount, chainMarket, programFor, readOracle, type ChainMarket } from "../src/lib/chain/read";
 import { assemble, deposit, faucet, initUser, marginAccounts, withdraw, type Ctx } from "../src/lib/chain/tx";
 import { configPda } from "../src/lib/chain/program";
-import { relaySend, waitFor, type RelayError } from "../src/lib/chain/send";
+import { RefusedError, relayDeps, relayPost, sendThroughRelay } from "../src/lib/chain/send";
 
 const base = process.argv[2] ?? "http://localhost:3200";
 const connection = new Connection(`${base}/api/rpc`, "confirmed");
@@ -29,15 +29,18 @@ async function send(label: string, ixs: Awaited<ReturnType<typeof initUser>>[]):
   const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash();
   const tx = assemble(ixs, relay, blockhash);
   tx.partialSign(owner);
+  const signed = tx.serialize({ requireAllSignatures: false });
   let signature: string;
   try {
-    signature = await relaySend(tx.serialize({ requireAllSignatures: false }), base);
+    signature = await sendThroughRelay(signed, lastValidBlockHeight, relayDeps(connection, base));
   } catch (e) {
-    const err = e as RelayError;
-    throw new Error(`${label}: ${err.status} ${err.message}\n${(err.logs ?? []).join("\n")}`);
+    if (e instanceof RefusedError) throw new Error(`${label}: ${e.status} ${e.message}\n${(e.logs ?? []).join("\n")}`);
+    throw e;
   }
-  await waitFor(connection, signature, lastValidBlockHeight);
-  console.log(`${label}: ${explorer(signature)}`);
+  // posting the same bytes again after it landed must come back as the same signature, not as a second transaction
+  const again = await relayPost(signed, base);
+  if (again.status !== 200 || again.signature !== signature) throw new Error(`${label}: a re-post answered ${again.status} ${again.signature} ${again.error ?? ""}`);
+  console.log(`${label}: ${explorer(signature)} (a re-post of the same bytes returned the same signature)`);
   return signature;
 }
 

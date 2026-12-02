@@ -1,5 +1,5 @@
 "use client";
-import { useMemo, useState } from "react";
+import { useMemo, useState, useRef } from "react";
 import { Button, Label, Rule, Segmented, Status } from "@/components/ui";
 import { client, summarize, useAccount, useVenue } from "@/lib/client";
 import { cx } from "@/lib/cx";
@@ -35,6 +35,8 @@ export function PredictView() {
   const [sel, setSel] = useState<Pick | null>(null);
   const [amount, setAmount] = useState("20");
   const [busy, setBusy] = useState(false);
+  // set at the click itself, before React re-renders the disabled button: a double click cannot send twice
+  const sending = useRef(false);
   const [note, setNote] = useState<{ tone: "ok" | "bad"; text: string } | null>(null);
 
   const px = venue.price[asset] ?? 0;
@@ -64,7 +66,8 @@ export function PredictView() {
   const mine = account.legs.filter((l) => l.market.series === "predict-hourly");
 
   const submit = async (m: OutcomeMarket) => {
-    if (!sel || buy.contracts < 1 || buy.limit === null) return;
+    if (!sel || buy.contracts < 1 || buy.limit === null || sending.current) return;
+    sending.current = true;
     setBusy(true);
     setNote(null);
     try {
@@ -73,14 +76,18 @@ export function PredictView() {
     } catch (e) {
       setNote({ tone: "bad", text: e instanceof Error ? e.message : "The order did not go through." });
     } finally {
+      sending.current = false;
       setBusy(false);
     }
   };
   const drip = async () => {
+    if (sending.current) return;
+    sending.current = true;
     setBusy(true);
     try {
       await client.faucet();
     } finally {
+      sending.current = false;
       setBusy(false);
     }
   };

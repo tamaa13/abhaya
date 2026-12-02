@@ -10,7 +10,7 @@ import { Connection, PublicKey, type TransactionInstruction } from "@solana/web3
 import type { Program } from "@anchor-lang/core";
 import { MARKET_SIZE, PROGRAM_ID, USDC, configPda, usdcAccountOf, userPda, type Abhaya } from "@/lib/chain/program";
 import { assetRisk, bookOf, chainAccount, chainMarket, fees as readFees, programFor, readOracle, type AssetRisk, type ChainAccount, type ChainMarket, type OracleRead } from "@/lib/chain/read";
-import { relaySend, waitFor, type RelayError } from "@/lib/chain/send";
+import { ExpiredError, RefusedError, relayDeps, sendThroughRelay } from "@/lib/chain/send";
 import { assemble, deposit, faucet, initUser, marginAccounts, outcomeOrder, perpOrder, placeOrder, placeProtected, setAutoRoll, withdraw, type Ctx } from "@/lib/chain/tx";
 import { DEFAULT_MARGIN_PARAMS } from "@/lib/engine/margin";
 import { ASSETS, FALLBACK_SIGMA, LIQ_FEE, TAKER_FEE, rollCeiling, type Asset } from "@/lib/engine/params";
@@ -224,6 +224,7 @@ const EXPLAIN: Record<string, string> = {
   FaucetLimit: "The faucet gives at most 10,000 test USDC at a time.",
 };
 
+/** Build once, sign once, then post those same bytes until the network has an answer (lib/chain/send.ts). */
 async function send(label: string, build: (c: Ctx) => Promise<TransactionInstruction[]>): Promise<string> {
   const { c } = ctx();
   const signer = getSigner()!;
@@ -232,12 +233,15 @@ async function send(label: string, build: (c: Ctx) => Promise<TransactionInstruc
   const signed = await signer.sign(tx.serialize({ requireAllSignatures: false, verifySignatures: false }));
   let signature: string;
   try {
-    signature = await relaySend(signed);
+    signature = await sendThroughRelay(signed, lastValidBlockHeight, relayDeps(conn()));
   } catch (e) {
-    const err = e as RelayError;
-    throw new Error(err.program ? (EXPLAIN[err.program.name] ?? `${label} was refused: ${err.program.message}.`) : err.message);
+    if (e instanceof RefusedError) throw new Error(e.program ? (EXPLAIN[e.program.name] ?? `${label} was refused: ${e.program.message}.`) : e.message);
+    if (e instanceof ExpiredError) throw new Error(`${label} was not taken by the network in time. Nothing changed; try again.`);
+    throw e;
+  } finally {
+    // whatever happened, show the account as it is now
+    void fast();
   }
-  await waitFor(conn(), signature, lastValidBlockHeight);
   await fast();
   return signature;
 }

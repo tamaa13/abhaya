@@ -72,6 +72,18 @@ node --import tsx scripts/devnet-smoke.ts http://localhost:3201   # a 0-SOL owne
   - browser, after the program's v0.2 upgrade (auto-renew is per protection leg, so `set_auto_roll` names the leg's
     market): deposit + `place_protected` + `set_auto_roll` in one signature, 1.386 SOL long with 16 contracts of
     "SOL below 64.80" at $0.01 each, 41,311 compute units [`4By4QzWE…`](https://explorer.solana.com/tx/4By4QzWEDnuYLwStKQoZpN8xGbVRtNmh9xBrZUGptXR8JkgDugKufSXsA62LyBN2SkQ8JxsQLoRii1pe26ENrdEh?cluster=devnet)
+- **Sending.** The owner signs once; the same bytes are posted to the relay again on a 429, a timeout or a lost
+  answer, and the relay's signature over them is deterministic, so it is always the same transaction
+  (`src/lib/chain/send.ts`, `relaySend` in `src/lib/server/relay.ts`; the bots' rule, `bots/src/lib/send.ts`). A refusal
+  is believed only after the signature's status has been looked up; "expired" only after the blockhash is gone. A
+  new order is never rebuilt and sent by itself. The order buttons lock at the click, and the client refuses a second
+  write while one is on its way. Tests cover "landed but 429 on confirm", a lost answer, a refusal on a re-post, expiry.
+  Run on devnet after this change: script [`bap82Zbi…`](https://explorer.solana.com/tx/bap82ZbiUjgqpxT4xtWTWmyMoWobiGHiLrpHGitEvQsvMqinigM9mP8WRyBYEM3FfQH46yxNbmm261huTy2YKYD?cluster=devnet)
+  and [`GFBR2VNq…`](https://explorer.solana.com/tx/GFBR2VNqfuvGwoAhYmG2zHNWKweLj6dqc3uiwJ7y29KWgB5k6AxjwaeWoX6AZwHmRqJxDgecs3q8533HcqihZXp?cluster=devnet)
+  (each posted a second time: same signature back, balances unchanged); browser: protected open
+  [`ecs1GkJg…`](https://explorer.solana.com/tx/ecs1GkJgbwPHrs39RgWCvBdHK7WUyBkQE87fcDBBcQCDHNwLjXPUYrbv43ux9PkihpvVmsiyeWRKjkDxCXaQq8C?cluster=devnet),
+  close [`4kvSX1zL…`](https://explorer.solana.com/tx/4kvSX1zLY58TNVdn1pQ7PTr3dJLJyxphRDkgakgRqQGdDW3Y1weKU8zXDCfDwuEcEeC2xUdw8xu5tTyrDaj2Razg?cluster=devnet),
+  withdraw [`5BiX35dE…`](https://explorer.solana.com/tx/5BiX35dEhWXgnCzDYG3RGyBReQpRh3NaoB9i7uAYicQTdgmYRo7dA3GLUegc2oaa4gdWGy8eYVZqgudGH77PT8QX?cluster=devnet).
 - **Still a stand-in in devnet mode:**
   - Sign-in. With `NEXT_PUBLIC_PRIVY_APP_ID` set, the devnet build signs in through **Privy**
     (`src/components/shell/PrivySession.tsx`, `@privy-io/react-auth` 3.52.2): email login creates an embedded Solana

@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { useState } from "react";
+import { useState, useRef } from "react";
 import { Arrow, Button, Label, Rule, Status, Switch } from "@/components/ui";
 import { Odometer } from "@/components/ui/Odometer";
 import { client, protectionOf, summarize, useAccount, useVenue, type AccountEvent, type Leg } from "@/lib/client";
@@ -21,7 +21,11 @@ export function PortfolioView() {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  // (set at the click itself, before React re-renders the disabled button: a double click cannot send twice)
+  const sending = useRef(false);
   const run = async (key: string, f: () => Promise<unknown>) => {
+    if (sending.current) return;
+    sending.current = true;
     setBusy(key);
     setError(null);
     try {
@@ -29,6 +33,7 @@ export function PortfolioView() {
     } catch (e) {
       setError(e instanceof Error ? e.message : "That did not go through.");
     } finally {
+      sending.current = false;
       setBusy(null);
     }
   };

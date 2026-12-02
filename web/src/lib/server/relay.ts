@@ -82,3 +82,48 @@ export function programError(logs: readonly string[] | null | undefined): { name
   }
   return null;
 }
+
+// ── sending, idempotently ───────────────────────────────────────────────────────────────────────────────────────────
+// The client posts the same owner-signed bytes again on a 429, a timeout or a lost answer (lib/chain/send.ts). The
+// relay's signature over them is deterministic, so every post is the same transaction with the same signature. One
+// post is handled like this, and the answer always carries that signature so the client can ask the network itself:
+//   - already on chain             -> success (or the program's failure), without sending again
+//   - sent, or "already processed" -> success
+//   - the RPC is busy / unreachable -> 503, retryable: post the same bytes again
+//   - the blockhash is gone         -> 410, expired (after a look: it may have landed in the last slots)
+//   - refused in preflight          -> the program's reason, but only after a look: an earlier copy may have landed
+
+export type RelaySendDeps = {
+  /** the signature's status, or null if the network has not seen it. May reject. */
+  status(signature: string): Promise<{ err: unknown } | null>;
+  /** sendRawTransaction with preflight. Rejects with the RPC's error; `logs` are the simulation logs when it has them. */
+  send(raw: Uint8Array): Promise<unknown>;
+};
+export type RelayAnswer = { http: number; body: { signature: string; error?: string; program?: { name: string; message: string }; logs?: string[]; retryable?: boolean; expired?: boolean } };
+
+const TRANSIENT = /429|Too Many|rate limit|fetch failed|ECONN|ETIMEDOUT|EAI_AGAIN|socket|network|timed? ?out|502|503|504/i;
+const ALREADY = /already been processed|AlreadyProcessed/i;
+const EXPIRED = /Blockhash not found|BlockhashNotFound|block height exceeded/i;
+
+export async function relaySend(raw: Uint8Array, signature: string, d: RelaySendDeps): Promise<RelayAnswer> {
+  const look = () => d.status(signature).catch(() => null);
+  const landed = (st: { err: unknown }): RelayAnswer =>
+    st.err ? { http: 400, body: { signature, error: `The transaction failed on-chain: ${JSON.stringify(st.err)}` } } : { http: 200, body: { signature } };
+  const before = await look();
+  if (before) return landed(before);
+  try {
+    await d.send(raw);
+    return { http: 200, body: { signature } };
+  } catch (e) {
+    const message = e instanceof Error ? e.message.split("\n")[0].slice(0, 300) : "send failed";
+    if (ALREADY.test(message)) return { http: 200, body: { signature } };
+    const logs = (e as { logs?: string[] } | null)?.logs;
+    const said = programError(logs);
+    if (!said && TRANSIENT.test(message)) return { http: 503, body: { signature, error: "The network is busy. Still trying.", retryable: true } };
+    // not sent this time. Before saying so, look once more: an earlier copy of the same bytes may have landed.
+    const after = await look();
+    if (after) return landed(after);
+    if (!said && EXPIRED.test(message)) return { http: 410, body: { signature, error: "The network did not take the transaction in time.", expired: true } };
+    return { http: 400, body: { signature, error: said ? said.message : message, program: said ?? undefined, logs: logs?.slice(-12) } };
+  }
+}

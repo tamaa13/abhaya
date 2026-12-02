@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useRef } from "react";
 import { Arrow, Button, Choices, Label, Rule, Segmented, Status, Switch } from "@/components/ui";
 import { Odometer } from "@/components/ui/Odometer";
 import { client, summarize, useAccount, useVenue } from "@/lib/client";
@@ -31,6 +31,8 @@ export function TradeView({ asset }: { asset: Asset }) {
   const [expiry, setExpiry] = useState<number | null>(null);
   const [auto, setAuto] = useState(false);
   const [busy, setBusy] = useState(false);
+  // set at the click itself, before React re-renders the disabled button: a double click cannot send twice
+  const sending = useRef(false);
   const [note, setNote] = useState<{ tone: "ok" | "bad"; text: string; link?: boolean } | null>(null);
 
   const notional = Math.max(0, Number(amount) || 0);
@@ -65,7 +67,8 @@ export function TradeView({ asset }: { asset: Asset }) {
   const band: [number, number] | null = q?.without.liquidation != null && w?.liquidation != null && w.contracts > 0 ? [q.without.liquidation, w.liquidation] : null;
 
   const submit = async () => {
-    if (!q || !col) return;
+    if (!q || !col || sending.current) return;
+    sending.current = true;
     setBusy(true);
     setNote(null);
     try {
@@ -81,14 +84,18 @@ export function TradeView({ asset }: { asset: Asset }) {
     } catch (e) {
       setNote({ tone: "bad", text: e instanceof Error ? e.message : "The order did not go through." });
     } finally {
+      sending.current = false;
       setBusy(false);
     }
   };
   const drip = async () => {
+    if (sending.current) return;
+    sending.current = true;
     setBusy(true);
     try {
       await client.faucet();
     } finally {
+      sending.current = false;
       setBusy(false);
     }
   };
