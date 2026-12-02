@@ -2,7 +2,8 @@
 
 /* ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
    Abhaya design tokens (the Canary Court system, same owner: tokens, type scale, rules and motion reused).
-   Two grounds (paper, night) and one saffron-gold accent. A section declares its ground with data-ground; every
+   Two grounds (paper, night) and no hue: ink, graphite, silver and paper only (Tama, 2 Dec 2026). Direction and
+   state are carried by tone and shape, never by colour. A section declares its ground with data-ground; every
    component reads the semantic tokens below (--bg, --fg, --rule, …), never a raw colour, so it works on either.
    Tailwind's default palette is switched off: only these colours exist.
    Two themes: light (the default) and dark (html[data-theme="dark"], set before paint by the script in layout.tsx from
@@ -11,7 +12,7 @@
    ─────────────────────────────────────────────────────────────────────────────────────────────────────────────── */
 
 :root {
-  /* raw palette (the saffron gold appears only in the 3D renders and the mark: never in text or UI) */
+  /* raw palette: neutrals only */
   --paper: #f6f5f1;
   --paper-raised: #eeece6;
   --night: #121214;
@@ -21,19 +22,6 @@
   --dusk: #1a1a1d;
   --dusk-raised: #232327;
   --ink-dusk: #ece9e1;
-  --saffron: #c8862a;
-  --moss: #4d6a45;
-  --moss-night: #9fb78f;
-  --brick: #9c3d2f;
-  --brick-night: #d98e7f;
-  /* price direction on charts: up and down. Chart marks only, never text. Each pair was run through the dataviz
-     palette validator on every surface it sits on (OKLCH lightness band, chroma floor, contrast >= 3:1, and
-     separation under simulated deuteranopia / protanopia): light pair delta E 9.1, dark pair 11.7 (target 8).
-     Candles also differ without colour: up is hollow, down is filled. */
-  --up-paper: #2b885b;
-  --down-paper: #9b3225;
-  --up-night: #5bb384;
-  --down-night: #c05445;
 
   --gut: clamp(16px, 4.2vw, 64px);
   --wrap: 1440px;
@@ -57,10 +45,6 @@
   --fg-3: rgb(23 23 26 / 0.62);
   --rule: rgb(23 23 26 / 0.14);
   --rule-strong: rgb(23 23 26 / 0.36);
-  --ok: var(--moss);
-  --bad: var(--brick);
-  --up: var(--up-paper);
-  --down: var(--down-paper);
   --selection: rgb(23 23 26 / 0.12);
   --scrim: rgb(23 23 26 / 0.18);
   /* a clickable row or card under the pointer, and pressed: one step of ink over the ground */
@@ -79,10 +63,6 @@
   --fg-3: rgb(242 240 234 / 0.54);
   --rule: rgb(242 240 234 / 0.14);
   --rule-strong: rgb(242 240 234 / 0.34);
-  --ok: var(--moss-night);
-  --bad: var(--brick-night);
-  --up: var(--up-night);
-  --down: var(--down-night);
   --selection: rgb(242 240 234 / 0.2);
   --scrim: rgb(0 0 0 / 0.5);
   --hover: rgb(242 240 234 / 0.06);
@@ -103,10 +83,6 @@ html[data-theme="dark"] [data-ground="paper"] {
   --fg-3: rgb(236 233 225 / 0.52);
   --rule: rgb(236 233 225 / 0.14);
   --rule-strong: rgb(236 233 225 / 0.34);
-  --ok: var(--moss-night);
-  --bad: var(--brick-night);
-  --up: var(--up-night);
-  --down: var(--down-night);
   --selection: rgb(236 233 225 / 0.2);
   --scrim: rgb(0 0 0 / 0.5);
   --hover: rgb(236 233 225 / 0.06);
@@ -175,8 +151,6 @@ html[data-theme="dark"] [data-ground="paper"] {
   --color-fg-3: var(--fg-3);
   --color-rule: var(--rule);
   --color-rule-strong: var(--rule-strong);
-  --color-ok: var(--ok);
-  --color-bad: var(--bad);
   --color-hover: var(--hover);
   --color-press: var(--press);
   --color-transparent: transparent;

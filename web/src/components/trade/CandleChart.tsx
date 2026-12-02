@@ -29,9 +29,8 @@ function group(candles: readonly Candle[], n: number): Candle[] {
  * The price in candles, and the two lines the product is about: where this order is liquidated without protection,
  * and with it. The hatched band between them is the room protection buys.
  *
- * Direction is the only thing colour says here: up is green, down is red (tokens --up / --down, checked for contrast
- * and for separation under red-green colour blindness). It is never colour alone: an up candle is hollow, a down
- * candle is filled. Levels, labels and every number stay in ink.
+ * No colour (Tama, 2 Dec 2026: strictly monochrome). Direction is shape: an up candle is hollow, a down candle is
+ * filled, both in ink. Levels, labels and every number stay in ink too.
  * Hover or focus the chart (arrow keys move) for a candle's open, high, low and close; the same figures are in the
  * table under it.
  */
@@ -142,7 +141,7 @@ export function CandleChart({ asset, candles, levels = [], band, height = 380, u
               {band && <rect x="0" width={g.plotW} y={Math.min(g.yc(band[0]), g.yc(band[1]))} height={Math.abs(g.yc(band[0]) - g.yc(band[1]))} fill="url(#hatch)" style={{ transition: "y 600ms var(--ease-out), height 600ms var(--ease-out)" }} />}
               {g.cs.map((c, i) => {
                 const up = c[4] >= c[1];
-                const color = up ? "var(--up)" : "var(--down)";
+                const color = "var(--fg)";
                 const top = g.y(Math.max(c[1], c[4]));
                 const h = Math.max(1, g.y(Math.min(c[1], c[4])) - top);
                 return (
@@ -190,13 +189,13 @@ export function CandleChart({ asset, candles, levels = [], band, height = 380, u
       <div className="mt-3 flex flex-wrap items-center gap-x-6 gap-y-1.5 text-[13px] text-fg-2">
         <span className="inline-flex items-center gap-2">
           <svg width="9" height="12" aria-hidden>
-            <rect x="0.75" y="0.75" width="7.5" height="10.5" fill="none" stroke="var(--up)" strokeWidth="1.5" />
+            <rect x="0.75" y="0.75" width="7.5" height="10.5" fill="none" stroke="var(--fg)" strokeWidth="1.5" />
           </svg>
           Up (hollow)
         </span>
         <span className="inline-flex items-center gap-2">
           <svg width="9" height="12" aria-hidden>
-            <rect width="9" height="12" fill="var(--down)" />
+            <rect width="9" height="12" fill="var(--fg)" />
           </svg>
           Down (filled)
         </span>
@@ -243,7 +242,7 @@ function Readout({ asset, c, minutes, clock, left, flip }: { asset: Asset; c: Ca
     <div className="pointer-events-none absolute top-1 z-10 border border-rule-strong bg-raised px-3 py-2" style={flip ? { right: `calc(100% - ${left - 10}px)` } : { left: left + 10 }}>
       <div className="flex items-center gap-2">
         <svg width="7" height="10" aria-hidden>
-          <rect x="0.75" y="0.75" width="5.5" height="8.5" fill={up ? "none" : "var(--down)"} stroke={up ? "var(--up)" : "var(--down)"} strokeWidth="1.5" />
+          <rect x="0.75" y="0.75" width="5.5" height="8.5" fill={up ? "none" : "var(--fg)"} stroke="var(--fg)" strokeWidth="1.5" />
         </svg>
         <span className="font-mono text-[11px] text-fg-2">
           {clock(c[0])}
