@@ -4,7 +4,7 @@ import { Button, Label, Status } from "@/components/ui";
 import { CLIENT_MODE, client, useAccount, useChainStale } from "@/lib/client";
 import { shortAddr, usd } from "@/lib/format";
 import { usePrices } from "@/lib/prices/store";
-import { SIGN_IN_EVENT, signIn, signOut, useSession } from "@/lib/session";
+import { PRIVY, SIGN_IN_EVENT, signIn, signInTestWallet, signOut, useSession } from "@/lib/session";
 
 /** The header's right side: the network, the USDC in your wallet, the faucet, and who you are. */
 export function AccountCluster() {
@@ -81,7 +81,9 @@ export function AccountCluster() {
               <p className="text-[13px] leading-snug text-fg-2">
                 {session.kind === "demo"
                   ? "Demo session: this address is a placeholder kept in your browser, and nothing is sent to Solana."
-                  : "A devnet wallet made in this browser and kept in it. It holds test funds only; fees are paid for it."}
+                  : session.kind === "privy"
+                    ? "Your Solana wallet on devnet. It holds test funds only, and fees are paid for it."
+                    : "A devnet wallet made in this browser and kept in it. It holds test funds only; fees are paid for it."}
               </p>
               <Button
                 variant="line"
@@ -106,25 +108,43 @@ export function AccountCluster() {
 function SignIn({ onDone }: { onDone: () => void }) {
   const [email, setEmail] = useState("");
   const [busy, setBusy] = useState(false);
-  // devnet, until Privy is wired in: a test wallet made in this browser (lib/session)
-  if (CLIENT_MODE === "devnet")
+  // devnet: Privy when it is configured (email, or Phantom / Solflare), and a test wallet made in this browser
+  if (CLIENT_MODE === "devnet") {
+    const testWallet = async () => {
+      setBusy(true);
+      await signInTestWallet();
+      onDone();
+    };
     return (
       <div className="flex flex-col gap-4">
-        <Button
-          full
-          arrow
-          disabled={busy}
-          onClick={async () => {
-            setBusy(true);
-            await signIn();
-            onDone();
-          }}
-        >
-          {busy ? "Making your wallet…" : "Continue with a test wallet"}
-        </Button>
-        <p className="text-[13px] leading-snug text-fg-2">A Solana devnet wallet is made in this browser and kept in it. No extension, no seed phrase, no SOL: fees are paid for you. It only ever holds test funds.</p>
+        {PRIVY ? (
+          <>
+            <Button
+              full
+              arrow
+              onClick={() => {
+                onDone();
+                void signIn();
+              }}
+            >
+              Continue with email or a wallet
+            </Button>
+            <p className="text-[13px] leading-snug text-fg-2">With an email you get a Solana wallet on devnet, made for you: no extension, no seed phrase, no SOL needed for fees. Phantom and Solflare connect here too.</p>
+            <button type="button" onClick={testWallet} disabled={busy} className="ulink self-start text-[13px] text-fg-2 hover:text-fg disabled:opacity-50">
+              {busy ? "Making a test wallet…" : "Or use a test wallet kept in this browser"}
+            </button>
+          </>
+        ) : (
+          <>
+            <Button full arrow disabled={busy} onClick={testWallet}>
+              {busy ? "Making your wallet…" : "Continue with a test wallet"}
+            </Button>
+            <p className="text-[13px] leading-snug text-fg-2">A Solana devnet wallet is made in this browser and kept in it. No extension, no seed phrase, no SOL: fees are paid for you. It only ever holds test funds.</p>
+          </>
+        )}
       </div>
     );
+  }
   return (
     <form
       className="flex flex-col gap-4"

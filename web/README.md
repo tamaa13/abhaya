@@ -70,8 +70,13 @@ node --import tsx scripts/devnet-smoke.ts http://localhost:3201   # a 0-SOL owne
     16 contracts of "SOL below 68"), 41,730 compute units [`4UVMLPMd…`](https://explorer.solana.com/tx/4UVMLPMdHK2V5oR5VkH9i3fhXzTTVbi4icZJ8QBiMBkRmqCUPVbhuU1jVBiVVMd7iek537ydPCkbbyt6eqSZujSr?cluster=devnet);
     reduce-only close [`3DD39XLe…`](https://explorer.solana.com/tx/3DD39XLe9UTcFWaNwShXzgLzAnLBdzGSHHanukQvTxQwZKTVuJHiYwSbiUdJDLfvvEuYNHaeD4PJBfEM2LqgRovS?cluster=devnet); withdraw [`j87pFWFi…`](https://explorer.solana.com/tx/j87pFWFiTVSmVK6nFQPHsYYhCgTcZBvkcUWCdGkL3rMZqhjvHuyE3tjArghoEbzQ8B8BaiH2tNHQSv8JhzNqy1z?cluster=devnet)
 - **Still a stand-in in devnet mode:**
-  - Sign-in is a **test wallet**: a devnet keypair made in the browser and kept in its localStorage
-    (`src/lib/session.ts`). Privy (email, embedded wallet, Solflare / Phantom) is not wired in yet.
+  - Sign-in. With `NEXT_PUBLIC_PRIVY_APP_ID` set, the devnet build signs in through **Privy**
+    (`src/components/shell/PrivySession.tsx`, `@privy-io/react-auth` 3.52.2): email login creates an embedded Solana
+    wallet configured to sign without a popup; Phantom and Solflare connect as external wallets on devnet. Its dialog
+    opens and the app builds and loads with it; **a real email login and a transaction signed by the embedded wallet
+    have not been run yet** (it needs a person with an inbox). What has been run end to end is the fallback offered
+    beside it: a **test wallet**, a devnet keypair made in the browser and kept in its localStorage
+    (`src/lib/session.ts`). The relay does not verify a Privy token yet.
   - The chart's history and the 24h figures still come from Coinbase; the price the ticket trades on is the oracle's.
   - History is this browser's own log of what it sent, plus what it sees change (a settlement, a liquidation). The
     program keeps events in transaction logs, not in an account.
@@ -91,7 +96,7 @@ In the default (mock) client nothing talks to Solana. Every item below is a stan
 | order books | the market maker's quote function at zero inventory and zero oracle confidence | `src/lib/venue/sim.ts` | the books inside the Market accounts |
 | σ per asset | 30-day realized vol of Coinbase hourly closes, computed like the bots' vol service (`/api/sigma`); 0.737 / 0.582 if that route is down | `src/app/api/sigma/route.ts`, `src/lib/engine/params.ts` | the program's Config (`sigma_bps`) |
 | live prices | Coinbase public market data through `/api/prices` | `src/app/api/prices/*` | the program's oracle (Pyth) |
-| sign-in and wallet | a demo session with a placeholder address; no Privy, no wallet, no signing | `src/lib/session.ts` | Privy (email, embedded Solana wallet, Solflare/Phantom) |
+| sign-in and wallet | a demo session with a placeholder address; no wallet, no signing (Privy is only loaded in the devnet build) | `src/lib/session.ts` | the devnet build |
 | faucet | adds $1,000 to the mock wallet | `src/lib/client/mock.ts` | the program's `faucet` instruction through a server relay |
 
 Known differences between the mock and the program, beyond the above: auto-renew rolls into the next expiry of the same
