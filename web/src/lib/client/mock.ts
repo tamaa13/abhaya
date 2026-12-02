@@ -255,11 +255,10 @@ function tick() {
       for (const l of protectionOf(a, asset)) {
         const cap = l.roll ?? 0;
         if (!(cap > 0) || l.market.expiry - v.now > rollWindow(l.market.series)) continue;
-        // the next expiry of the same series, at the listed strike nearest the one held
-        const period = seriesPeriodSeconds(l.market.series);
-        const next = v.markets[asset]
-          .filter((m) => m.series === l.market.series && m.side === l.market.side && m.expiry > l.market.expiry && m.expiry <= l.market.expiry + period + 1)
-          .sort((x, y) => Math.abs(x.strike - l.market.strike) - Math.abs(y.strike - l.market.strike))[0];
+        // the same strike at the next expiry of the same series: the keeper lists exactly that market for the renewal
+        // (program v0.3: a renewal keeps the strike), whether or not the current ladder still has that rung
+        const expiry = l.market.expiry + seriesPeriodSeconds(l.market.series);
+        const next: OutcomeMarket = { ...l.market, expiry, id: `${l.market.asset}:${l.market.side}:${l.market.strike}:${expiry}` };
         if (!next || a.legs.some((x) => x.market.id === next.id)) continue;
         const buy = take(v.book(next).asks, l.qty);
         const sell = take(v.book(l.market).bids, l.qty);

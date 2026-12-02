@@ -218,6 +218,7 @@ const EXPLAIN: Record<string, string> = {
   SigmaStale: "The volatility the engine prices protection with has not been refreshed for six hours, so new protected risk is paused. Try again shortly.",
   MakerAccountMissing: "The book changed while the order was on its way. Try again.",
   BadOracle: "The oracle price is too old right now. Try again in a minute.",
+  BadPrice: "The order's price was too far from the oracle price (the program allows 5% on SOL and 2.5% on BTC). The book moved; try again.",
   MarketExpired: "That market has just closed. Pick the next one.",
   MarketNotActive: "That market is not open for trading right now.",
   LegSlotsFull: "An account holds at most 8 outcome positions. Wait for one to settle.",

@@ -96,6 +96,10 @@ node --import tsx scripts/devnet-smoke.ts http://localhost:3201   # a 0-SOL owne
   - History is this browser's own log of what it sent, plus what it sees change (a settlement, a liquidation). The
     program keeps events in transaction logs, not in an account.
   - Closing is two transactions: the close, then a withdraw of what is free (the amount is only known after the close).
+  - The ticket offers only protection rungs on the keeper's current ladder (`isActiveRung` from `@abhaya/shared`: the
+    ones the market maker quotes); a rung left behind by a re-laid ladder shows in Portfolio if held, never on the ticket.
+  - The account's equity subtracts what its perps owe and the program has not yet taken: funding since the position's
+    snapshot and, since program v0.3, its side's share of any socialized loss (`owed` in `src/lib/chain/read.ts`).
   - What the ticket shows before signing is the shared engine's preview with the program's own parameters and books;
     the program's margin check decides. Every order deposits a 0.5% buffer so a price move before the block does not
     fail it; the buffer stays free in the account.
@@ -115,7 +119,8 @@ In the default (mock) client nothing talks to Solana. Every item below is a stan
 | faucet | adds $1,000 to the mock wallet | `src/lib/client/mock.ts` | the program's `faucet` instruction through a server relay |
 
 Known differences between the mock and the program, beyond the above: auto-renew (switched on per protection leg in
-both) rolls into the next expiry of the same series (the keeper rolls into the nearest next Protect expiry); a close always completes (beyond the book's depth the
+both) rolls into the same strike at the next expiry of the same series, as the keeper does (the keeper's next Protect
+expiry is the next daily one; the mock adds one period of the leg's own series); a close always completes (beyond the book's depth the
 mock fills the rest at the last level); perp taker fee 5 bps and liquidation fee 1% are the proposed values.
 
 ## The 10 Oct 2025 evidence
