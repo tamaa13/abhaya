@@ -130,7 +130,6 @@ export type ChainAccount = {
   legs: Leg[];
   /** markets of the legs, by address (to pass as margin accounts) */
   legMarkets: PublicKey[];
-  rollMaxPremium: number;
 };
 
 export function chainAccount(u: UserData, risk: Record<Asset, AssetRisk>, markets: Map<string, ChainMarket>): ChainAccount {
@@ -154,7 +153,7 @@ export function chainAccount(u: UserData, risk: Record<Asset, AssetRisk>, market
     const known = markets.get(key)?.outcome;
     const side = num(l.side) === SIDE.above ? "above" : "below";
     const market: OutcomeMarket = known ?? { id: key, asset: ASSET_OF[num(l.asset)], side, strike: num(l.strikeE6) / USDC, expiry: num(l.expiryTs), series: "protect-daily" };
-    legs.push({ market, qty, cost: num(l.costE6) / USDC, openedAt: 0 });
+    legs.push({ market, qty, cost: num(l.costE6) / USDC, openedAt: 0, roll: num(l.rollMaxPremiumE6) / USDC });
   }
-  return { collateral: num(u.collateralE6) / USDC, locked: num(u.lockedE6) / USDC, perps, legs, legMarkets, rollMaxPremium: num(u.rollMaxPremiumE6) / USDC };
+  return { collateral: num(u.collateralE6) / USDC, locked: num(u.lockedE6) / USDC, perps, legs, legMarkets };
 }

@@ -135,7 +135,13 @@ async function fast() {
 function diff(before: ChainAccount, after: ChainAccount) {
   const now = Math.floor(Date.now() / 1000);
   for (const l of before.legs) {
-    if (after.legs.some((x) => x.market.id === l.market.id) || l.market.expiry > now) continue;
+    if (after.legs.some((x) => x.market.id === l.market.id)) continue;
+    if (l.market.expiry > now) {
+      // gone before it ended, and a later one of the same kind has appeared: the keeper renewed it (ProtectionRolled)
+      const next = after.legs.find((x) => x.market.asset === l.market.asset && x.market.side === l.market.side && x.market.expiry > l.market.expiry && !before.legs.some((y) => y.market.id === x.market.id));
+      if (next) note("rolled", `Protection renewed until ${when(next.market.expiry * 1000)} at ${fmtPrice(next.market.asset, next.market.strike)}.`);
+      continue;
+    }
     const gained = after.collateral - before.collateral;
     const what = `${l.market.asset} ${l.market.side} ${fmtPrice(l.market.asset, l.market.strike)} at ${when(l.market.expiry * 1000)}`;
     note(gained > 0.5 ? "paid" : "expired", gained > 0.5 ? `Settled: ${what}. Paid ${usd(gained, true)}.` : `Settled: ${what}. Nothing paid.`);
@@ -184,7 +190,7 @@ function account(): AccountState {
   let a: AccountState = EMPTY_ACCOUNT;
   if (state.owner) {
     const u = state.user;
-    a = { wallet: state.wallet, collateral: u?.collateral ?? 0, perps: u?.perps ?? {}, legs: u?.legs ?? [], rollMaxPremium: u?.rollMaxPremium ?? 0, events: state.events };
+    a = { wallet: state.wallet, collateral: u?.collateral ?? 0, perps: u?.perps ?? {}, legs: u?.legs ?? [], events: state.events };
     // where each perp would be liquidated with none of its legs: what "protection saved it" is judged against
     if (u && Object.keys(u.perps).length) {
       const v = chainVenue(Math.floor(Date.now() / 1000));
@@ -269,15 +275,16 @@ async function open(o: OpenOrder): Promise<Receipt> {
   const om = protect ? state.markets.get(protect.market.id) : undefined;
   if (protect && !om) throw new Error("That protection market is not listed any more. Pick another.");
   const oo = protect && om ? outcomeOrder(om, "yes", protect.contracts, protect.limit) : null;
-  const firstProtection = !!protect && (state.user?.rollMaxPremium ?? 0) === 0 && !state.events.some((e) => e.kind === "protect");
+  // a protection leg that is new to the account is opted into auto-renew; one already held keeps whatever it is set to
+  const newLeg = !!protect && !state.user?.legs.some((l) => l.market.id === protect.market.id);
   const sig = await send("The order", async (c) => {
     const ixs: TransactionInstruction[] = [];
     if (!state.user) ixs.push(await initUser(c));
     if (o.deposit > 0) ixs.push(await deposit(c, cents(o.deposit)));
     const margin = marginFor(risk, om ? [perp.address, om.address] : [perp.address], [o.asset], [...po.makers, ...(oo?.makers ?? [])]);
     ixs.push(oo && om ? await placeProtected(c, perp.address, om.address, po.args, oo.args, margin) : await placeOrder(c, perp.address, po.args, margin));
-    // protection renews by itself from the start, within a ceiling on what one renewal may spend
-    if (firstProtection && protect) ixs.push(await setAutoRoll(c, rollCeiling(protect.contracts * protect.limit)));
+    // protection renews by itself from the start, within a ceiling on what one renewal may cost
+    if (newLeg && protect && om) ixs.push(await setAutoRoll(c, om.address, rollCeiling(protect.contracts * protect.limit)));
     return ixs;
   });
   const what = `${o.side === "long" ? "Long" : "Short"} ${fmtSize(o.asset, o.size)} ${o.asset}`;
@@ -354,8 +361,9 @@ async function doWithdraw(amount: number): Promise<Receipt> {
   return { sig, text: `${usd(amount, true)} back in your wallet` };
 }
 
-async function doSetAutoRoll(maxPremium: number): Promise<Receipt> {
-  const sig = await send("The change", async (c) => [await setAutoRoll(c, Math.max(0, maxPremium))]);
+async function doSetAutoRoll(marketId: string, maxPremium: number): Promise<Receipt> {
+  const market = state.markets.get(marketId)?.address ?? new PublicKey(marketId);
+  const sig = await send("The change", async (c) => [await setAutoRoll(c, market, Math.max(0, maxPremium))]);
   return { sig, text: maxPremium > 0 ? "Protection will renew by itself" : "Protection will not renew" };
 }
 

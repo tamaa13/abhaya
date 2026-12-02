@@ -18,7 +18,7 @@ import { take, type OutcomeMarket } from "@/lib/venue/sim";
 import { EMPTY_ACCOUNT, type AbhayaClient, type AccountEvent, type AccountState, type EventKind, type Leg, type OpenOrder, type OutcomeOrder, type Receipt, type Venue } from "./types";
 import { protectionOf, summarize } from "./view";
 
-const KEY = "abhaya-mock-v2";
+const KEY = "abhaya-mock-v3";
 export const FAUCET_AMOUNT = 1000;
 
 let state: AccountState = EMPTY_ACCOUNT;
@@ -66,7 +66,7 @@ function addLeg(legs: Leg[], m: OutcomeMarket, dq: number, cash: number): { legs
   const pairs = Math.sign(oldQty) === -Math.sign(dq) ? Math.min(Math.abs(oldQty), Math.abs(dq)) : 0;
   const qty = oldQty + dq;
   const next = legs.filter((_, k) => k !== i);
-  if (qty !== 0) next.push({ market: m, qty, cost: (old?.cost ?? 0) + cash - pairs, openedAt: old?.openedAt ?? Date.now() });
+  if (qty !== 0) next.push({ market: m, qty, cost: (old?.cost ?? 0) + cash - pairs, openedAt: old?.openedAt ?? Date.now(), roll: old?.roll ?? 0 });
   return { legs: next, cash: cash - pairs };
 }
 
@@ -117,16 +117,18 @@ async function open(o: OpenOrder): Promise<Receipt> {
     const pf = take(asks, o.protect.contracts);
     if (pf.filled < o.protect.contracts - 1e-9) throw new Error(`The book has ${pf.filled} of the ${o.protect.contracts} protection contracts at your limit. Lower the size or pick another strike.`);
     if (!legs.some((l) => l.market.id === o.protect!.market.id) && legs.length >= MAX_LEGS) throw new Error(`An account holds at most ${MAX_LEGS} outcome positions. Wait for one to settle.`);
+    const id = o.protect.market.id;
+    const isNew = !legs.some((l) => l.market.id === id);
     const r = addLeg(legs, o.protect.market, o.protect.contracts, pf.cost);
-    legs = r.legs;
+    // protection renews by itself from the start: a leg that is new to the account is opted in by the same transaction,
+    // with a ceiling on what one renewal may cost. A leg already held keeps whatever it is set to.
+    legs = isNew ? r.legs.map((l) => (l.market.id === id ? { ...l, roll: rollCeiling(r.cash) } : l)) : r.legs;
     cost = r.cash;
     collateral -= cost;
   }
 
   // one margin check at the end, as the program does
-  // (protection renews by itself from the start: the same transaction switches auto-renew on if it was never set)
-  const rollMaxPremium = o.protect && o.protect.contracts > 0 && state.rollMaxPremium === 0 && !state.events.some((e) => e.kind === "protect") ? rollCeiling(cost) : state.rollMaxPremium;
-  let next: AccountState = { ...state, wallet: state.wallet - o.deposit, collateral, perps: { ...state.perps, [o.asset]: perp }, legs, rollMaxPremium };
+  let next: AccountState = { ...state, wallet: state.wallet - o.deposit, collateral, perps: { ...state.perps, [o.asset]: perp }, legs };
   const s = summarize(next, v);
   if (s.free < -1e-6) throw new Error(`Not enough margin: this order is ${usd(-s.free + 0.01, true)} short. Lower the size or the leverage.`);
   perp.bareLiquidation = bareLiquidation(next, o.asset, v);
@@ -211,9 +213,10 @@ async function withdraw(amount: number): Promise<Receipt> {
   return { sig, text: `${usd(w, true)} back in your wallet` };
 }
 
-async function setAutoRoll(maxPremium: number): Promise<Receipt> {
+async function setAutoRoll(marketId: string, maxPremium: number): Promise<Receipt> {
   await wait(300);
-  set({ ...state, rollMaxPremium: Math.max(0, maxPremium) });
+  if (!state.legs.some((l) => l.market.id === marketId)) throw new Error("That position is not held any more.");
+  set({ ...state, legs: state.legs.map((l) => (l.market.id === marketId ? { ...l, roll: Math.max(0, maxPremium) } : l)) });
   return { sig: mockSig(), text: maxPremium > 0 ? "Protection will renew by itself" : "Protection will not renew" };
 }
 
@@ -246,11 +249,12 @@ function tick() {
     }
   }
 
-  // 2. renew protection that is about to end, for accounts that asked for it, while the perp it covers is open
-  if (a.rollMaxPremium > 0) {
+  // 2. renew protection that is about to end, leg by leg where the owner asked for it, while the perp it covers is open
+  {
     for (const asset of ASSETS) {
       for (const l of protectionOf(a, asset)) {
-        if (l.market.expiry - v.now > rollWindow(l.market.series)) continue;
+        const cap = l.roll ?? 0;
+        if (!(cap > 0) || l.market.expiry - v.now > rollWindow(l.market.series)) continue;
         // the next expiry of the same series, at the listed strike nearest the one held
         const period = seriesPeriodSeconds(l.market.series);
         const next = v.markets[asset]
@@ -258,11 +262,13 @@ function tick() {
           .sort((x, y) => Math.abs(x.strike - l.market.strike) - Math.abs(y.strike - l.market.strike))[0];
         if (!next || a.legs.some((x) => x.market.id === next.id)) continue;
         const buy = take(v.book(next).asks, l.qty);
-        if (buy.filled < l.qty || buy.cost > a.rollMaxPremium + 1e-9) continue;
         const sell = take(v.book(l.market).bids, l.qty);
+        // the ceiling is on the net cost of the renewal: what the new one costs less what the old one sells for
+        if (buy.filled < l.qty || buy.cost - sell.cost > cap + 1e-9) continue;
         let legs = a.legs;
         if (sell.filled > 0) legs = addLeg(legs, l.market, -sell.filled, -sell.cost).legs;
-        legs = addLeg(legs, next, l.qty, buy.cost).legs;
+        // (the opt-in moves to the new leg, as on chain)
+        legs = addLeg(legs, next, l.qty, buy.cost).legs.map((x) => (x.market.id === next.id ? { ...x, roll: cap } : x));
         const rolled = { ...a, collateral: a.collateral + sell.cost - buy.cost, legs };
         if (rolled.legs.length > MAX_LEGS || summarize(rolled, v).free < -1e-6) continue;
         a = rolled;

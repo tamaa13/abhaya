@@ -7,7 +7,7 @@
   },
   "leverage": 10,
   "bare": 193.54610526315787,
-  "covered": 162.3959462651697,
+  "covered": 162.39594626529725,
   "low": {
     "t": 1760131500,
     "price": 176.85
@@ -15,8 +15,8 @@
   "bareLiquidatedAt": 1760129940,
   "coveredHeld": true,
   "protection": {
-    "strike": 195,
+    "strike": 190,
     "contracts": 80,
-    "cost": 3.8
+    "cost": 0.8
   }
 }
