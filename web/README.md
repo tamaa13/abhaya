@@ -116,10 +116,12 @@ node --import tsx scripts/devnet-smoke.ts http://localhost:3201   # a 0-SOL owne
     after a resolved bankruptcy is shown on Portfolio.
   - Settling without the keeper: `/api/settle` builds `settle_outcome` (and `claim` for the caller's position) from
     what is on chain and the relay pays; the client asks for it 20 s after the time of a market it holds, and for one
-    market it is looking at after 45 s. It has been run on its refusals only (no market has been left unsettled).
+    market it is looking at after 45 s. It has been run up to the program's answer only: at the 18:00 UTC settlement of
+    2 Dec 2026 it reached the program twice (`BadOracle`: the feed had no price past the time yet) and the keeper
+    settled first, about 28 s after the time. It has not itself landed a settlement.
   - Upkeep banners come from accounts only (`health` in `src/lib/client/view.ts`): "Liquidity paused" when a perp book
-    has no live quote on a side, "Keeper delayed since HH:MM" when funding or a settlement is overdue. They never
-    block closing or withdrawing.
+    has had no live quote on a side for twenty seconds (a quote refresh is not a pause), "Keeper delayed since HH:MM"
+    when funding or a settlement is overdue. They never block closing or withdrawing.
   - A renewal the keeper skipped is shown on the protection's row and once in the history ("Protection did not renew:
     it would cost $6.10, above your cap of $5.00. Trying again until 07:55."), read from the program's `RollSkipped`
     event in the keeper's transactions (`src/lib/chain/events.ts`, tested on two real devnet transactions); a renewal
