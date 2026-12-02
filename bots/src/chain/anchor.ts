@@ -222,6 +222,9 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
       holders,
       closable: settled && holders === 0,
       ...(m.created_ts !== undefined ? { createdTs: Number(m.created_ts) } : {}),
+      bookOrders: (m.bid_count as number) + (m.ask_count as number),
+      openPairs: Number(m.open_pairs as bigint),
+      escrow: fromE6(m.escrow_e6 as bigint),
     };
   }
 
@@ -615,6 +618,10 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
       const u = await fetchUser(user);
       if (!u) throw new Error(`sub-account ${user.toBase58()} missing`);
       return toSnapshot(user, u);
+    },
+
+    async keeperBalance() {
+      return o.keeper ? (await conn.getBalance(o.keeper.publicKey, 'confirmed')) / 1e9 : Number.NaN;
     },
 
     async listAccounts() {

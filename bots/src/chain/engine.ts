@@ -39,6 +39,10 @@ export interface OutcomeMarket {
   settledLate?: boolean;
   /** Market creation time (unix s): the program's roll window depends on it. */
   createdTs?: number;
+  /** Resting orders on both books, open YES/NO pairs and escrow (USDC): close_market needs all 0. */
+  bookOrders?: number;
+  openPairs?: number;
+  escrow?: number;
 }
 
 export type Market = PerpMarket | OutcomeMarket;
@@ -151,6 +155,8 @@ export interface Engine {
   ownAccount(marketId: string): Promise<AccountSnapshot>;
 
   listAccounts(): Promise<AccountSnapshot[]>;
+  /** The keeper key's SOL balance (rent float + fees), if this engine has one. */
+  keeperBalance?(): Promise<number>;
   liquidate(accountAddress: string): Promise<string>;
   /** Close perp inventory the keeper's liquidator sub-accounts took over (IOC, reduce-only). */
   unwindLiquidatorInventory(): Promise<string[]>;

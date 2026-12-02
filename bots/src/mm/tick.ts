@@ -4,6 +4,7 @@
  * quotes before expiry; pulls everything for an asset whose price is stale.
  */
 import type { Asset } from '@abhaya/shared';
+import { superseded } from '@abhaya/shared';
 import type { Engine, Market, OutcomeMarket, QuoteOrder } from '../chain/engine.ts';
 import type { PriceSource, Quote } from '../price/sources.ts';
 import type { Logger } from '../lib/log.ts';
@@ -113,6 +114,21 @@ export async function mmTick(d: MmDeps, s: MmState, wallNow: number, markets: re
       }
       const om = m as OutcomeMarket;
       if (om.settled) return;
+      // Re-centred ladder: stop quoting rungs with no open position that left the active set, so the keeper can close them.
+      if (q && superseded(om, q.price)) {
+        if (!s.placed.has(om.id)) {
+          // Unknown after an MM restart: look at the book, so quotes from a previous run still get pulled.
+          const b = await d.engine.getBook(om.id);
+          if (b.bids.length + b.asks.length > 0) {
+            await d.engine.cancelAll(om.id);
+            r.pulled++;
+          }
+          s.placed.set(om.id, { orders: [], at: wallNow });
+          return;
+        }
+        await apply(om.id, [], 0);
+        return;
+      }
       const sg = om.sigma ?? sigma.get(om.asset);
       if (!q || sg === undefined) {
         await apply(om.id, [], 0);

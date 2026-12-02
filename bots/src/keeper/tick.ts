@@ -3,7 +3,7 @@
  * so one failing RPC call never stops the others.
  */
 import type { Asset } from '@abhaya/shared';
-import { MAX_SIGMA_AGE_SEC } from '@abhaya/shared';
+import { MAX_SIGMA_AGE_SEC, superseded } from '@abhaya/shared';
 import type { Engine, Market } from '../chain/engine.ts';
 import type { PriceSource } from '../price/sources.ts';
 import type { Logger } from '../lib/log.ts';
@@ -27,6 +27,8 @@ export interface KeeperDeps {
   maxLiquidationsPerTick?: number;
   /** Send roll_protection for opted-in legs (program v0.2). Default on. */
   autoRoll?: boolean;
+  /** Close superseded protect rungs (re-centring). Default true; PROTECT_RECENTER=0 turns it off. */
+  closeSuperseded?: boolean;
   /** Remembers (account, market) rolls already attempted, so a RollSkipped is retried at most every 5 min. */
   rollMemo?: Map<string, number>;
 }
@@ -147,6 +149,20 @@ export async function keeperTick(d: KeeperDeps, now: number): Promise<TickReport
     await step(`close ${m.id}`, async () => {
       await d.engine.closeMarket(m.id);
       r.closed++;
+    });
+  }
+  // Superseded protect rungs (re-centred ladder): close once nobody has a position and both books
+  // are empty (the MM pulls its quotes first). The program refuses inside T − 5 min.
+  for (const m of d.closeSuperseded === false ? [] : markets) {
+    if (m.kind !== 'outcome' || m.settled) continue;
+    const s = spot[m.asset];
+    if (s === undefined || !superseded(m, s)) continue;
+    // holders drops to 0 once the MM's cancel_all frees its (flat) leg slot.
+    if ((m.bookOrders ?? 1) > 0 || (m.openPairs ?? 1) > 0 || (m.escrow ?? 1) > 0 || (m.holders ?? 1) > 0 || m.expiry - now <= 360) continue;
+    await step(`close superseded ${m.id}`, async () => {
+      await d.engine.closeMarket(m.id);
+      r.closed++;
+      d.log.info('superseded rung closed', { market: m.id, asset: m.asset, side: m.side, strike: m.strike, expiry: m.expiry, spot: s });
     });
   }
   return r;

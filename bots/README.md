@@ -4,7 +4,7 @@ Off-chain services for Abhaya, written in TypeScript and run on Node 24 with pnp
 
 | Service | What it does | Entry |
 |---|---|---|
-| **keeper** | Lists outcome markets on schedule (Predict hourly; Protect daily + weekly; 10-minute demo series with `DEMO_MODE=1`). Settles them at expiry with the Pyth price, cranks hourly funding, scans for liquidations, auto-rolls opted-in protection, and closes settled markets to reclaim rent. | `src/keeper/main.ts` |
+| **keeper** | Lists outcome markets on schedule (Predict hourly; Protect daily + weekly; 10-minute demo series with `DEMO_MODE=1`). Settles them at expiry with the Pyth price, cranks hourly funding, scans for liquidations, auto-rolls opted-in protection, re-centres the protect ladder (closing superseded empty rungs), and closes settled markets to reclaim rent. | `src/keeper/main.ts` |
 | **mm** | Market maker. Quotes SOL-PERP and BTC-PERP around Pyth with inventory limits, and quotes every outcome book around the lognormal fair value ± a spread. | `src/mm/main.ts` |
 | **vol** | Posts σ per asset: 30-day realized vol of hourly closes. | `src/vol/main.ts` |
 | **@abhaya/shared** | Pure math that `web/` imports too: outcome fair value, margin credit, the reference scenario margin, realized vol, strike ladders, expiry schedule and Pyth feed IDs. | `shared/src/index.ts` |
@@ -92,18 +92,22 @@ node scripts/localnet/crash.ts SOL                     # admin repoints SOL to t
 **Command:** `pnpm keeper [--dry-run]`. The tick runs every `KEEPER_TICK_MS` (default 5000). The logic is in `src/keeper/tick.ts`.
 
 **1. Listing** (`src/keeper/plan.ts`, `planNewMarkets`)
-- **Predict (hourly):** 5 near-the-money "above K" strikes per asset, spaced 0.5σ√τ apart.
+- **Predict (hourly):** 5 near-the-money "above K" strikes per asset, spaced 0.5σ√τ apart, for the next hourly expiry only (lookahead 1, to keep the rent float down).
 - **Protect (daily + weekly):** 8 strikes per asset at fixed distances from spot, on both sides (PM, 2 Dec 2026).
   - SOL ±5 / 7.5 / 10 / 15%; BTC ±2.5 / 3.75 / 5 / 7.5%.
   - Strikes are rounded to ~0.25% of spot (SOL $0.2, BTC $200).
   - "Below K" rungs protect longs; "above K" rungs protect shorts.
   - Why: the earlier near-the-money protect ladder offered "below 70" with spot at 71.87. That cost ~10% of the position per day. Now the cheapest strike that moves a $100 10x SOL long's liquidation ≥15% away costs **0.12%/day** (weekly below 61) or **0.16%/day** (daily below 64.6); BTC 20x costs **0.20%/day**.
   - Run `scripts/protection-audit.ts` (add `--live` for on-chain asks).
-- **Strikes never move once listed.** Re-centring is **off by default**.
-  - The program only closes *settled* markets, so a re-laid ladder holds ~0.18 SOL of rent until expiry.
-  - A simulated week (20 random paths) puts the peak rent float at 1.53 SOL without re-centring, against 2.9 SOL (1–2 steps) or 5.6 SOL (half a step).
-  - Each new daily expiry is listed fresh at the current spot anyway.
-  - `PROTECT_RECENTER=1` enables re-centring (daily: 1 step, weekly: 2 steps). It becomes cheap once the program can close unsettled markets that are empty.
+- **Re-centring is on** (PM GO, 2 Dec 2026, once program v0.2.1 could close empty unsettled markets). The rule lives in `@abhaya/shared` (`shared/src/rungs.ts`), so the keeper, MM and web ticket agree:
+  - `isActiveRung(m, spot)`: an unsettled rung is active if it is inside the band (SOL 2.5–20% from spot, BTC 1.25–10%) **and** within half a step (SOL 1.25%, BTC 0.625%) of a current ladder target. Predict markets are always active until settled. The web ticket only offers active rungs.
+  - **Re-lay:** when a target has no same-side rung within half a step, the keeper lists it. Strikes never move; a new market is listed instead.
+  - `superseded(m, spot)`: a protect rung with **no open position** (`open_pairs == 0`) that is not active. The MM cancels its quotes there (also after an MM restart, by looking at the book). The keeper then closes it once both books, escrow and `holders` are empty and T is more than 6 minutes away (the program refuses inside T − 5 min). Rent goes back to the keeper.
+  - Rungs with open positions are never closed early. They stay quoted, so holders can exit, and settle normally.
+  - `holders` is not the test for "nobody holds it": the program also counts accounts with only resting orders (the MM's own quotes), and `cancel_all` frees them.
+  - **Rent float:** a simulated week (20 random paths, 5-min steps, σ SOL 0.737 / BTC 0.58) peaks at **1.37 SOL median, 1.48 SOL p90** (about 61–66 live markets × 0.0225 SOL), with ~60 re-lay events a day across both assets and both expiries. Two looser variants were rejected for exceeding the PM's ~1.5 SOL: 1.25× hysteresis on "active" (1.64–1.93 SOL) and Predict lookahead 2 (1.60–1.93 SOL).
+  - `PROTECT_RECENTER=0` turns re-laying and the early closes off. The MM still pulls quotes from inactive rungs that have no open position.
+- **Keeper SOL alert:** every 5 minutes the keeper checks its own balance. Below 0.3 SOL (`KEEPER_LOW_SOL`) it logs an error and appends one alert line to the PM inbox (`PM_INBOX`, at most hourly) before listings start failing.
 - There is one market per strike: in the merged YES/NO book, "above K" YES is "below K" NO, so listing both would split liquidity.
 - The listing unit is (asset, expiry). Friday 08:00 UTC is both a daily and a weekly expiry; their ladders are merged and labelled `protect-weekly`. Without this, identical market PDAs would collide. The keeper dry run found exactly that collision.
 - Expiries (`shared/src/schedule.ts`):

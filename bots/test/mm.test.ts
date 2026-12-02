@@ -148,3 +148,47 @@ test('mm tick on SimEngine: quotes perps + outcomes, skips unchanged, pulls on s
   assert.equal((await engine.getBook('SOL-above-72-' + T)).bids.length, 0);
   assert.equal(r4.requoted, 1);
 });
+
+test('mm pulls quotes on a superseded protect rung (re-centred ladder) so the keeper can close it', async () => {
+  const { simEngine } = await import('../src/chain/sim.ts');
+  const { mmTick, newMmState } = await import('../src/mm/tick.ts');
+  const quiet = { debug() {}, info() {}, warn() {}, error() {} };
+  const now = Date.UTC(2026, 11, 2, 16) / 1000;
+  const engine = simEngine({ now: () => now });
+  await engine.createOutcomeMarkets([{ asset: 'SOL', side: 'below', strike: 68.4, expiry: now + 2 * 86400, series: 'protect-weekly' }]);
+  let px = 72;
+  const prices = { get: async (a: 'SOL' | 'BTC') => ({ price: a === 'SOL' ? px : 59750, conf: 0.02, publishTime: now, source: 'sponsored' as const }) };
+  const deps = { engine, prices, log: quiet, assets: ['SOL'] as const, clock: () => now };
+  const state = newMmState();
+  const markets = (await engine.listMarkets()).filter((m) => m.kind === 'outcome');
+  const id = markets[0]!.id;
+  await mmTick(deps, state, now, markets);
+  assert.ok((await engine.getBook(id)).asks.length > 0, 'active −5% rung is quoted');
+  px = 72 * 0.97; // rung is now ~2% below spot: out of band, nobody holds it → superseded
+  const r = await mmTick(deps, state, now + 60, markets);
+  assert.equal(r.pulled, 1);
+  const b = await engine.getBook(id);
+  assert.equal(b.bids.length + b.asks.length, 0);
+});
+
+test('after an MM restart, quotes left on a superseded rung by the previous run are still pulled', async () => {
+  const { simEngine } = await import('../src/chain/sim.ts');
+  const { mmTick, newMmState } = await import('../src/mm/tick.ts');
+  const quiet = { debug() {}, info() {}, warn() {}, error() {} };
+  const now = Date.UTC(2026, 11, 2, 16) / 1000;
+  const engine = simEngine({ now: () => now });
+  await engine.createOutcomeMarkets([{ asset: 'SOL', side: 'below', strike: 68.4, expiry: now + 2 * 86400, series: 'protect-weekly' }]);
+  let px = 72;
+  const prices = { get: async (a: 'SOL' | 'BTC') => ({ price: a === 'SOL' ? px : 59750, conf: 0.02, publishTime: now, source: 'sponsored' as const }) };
+  const deps = { engine, prices, log: quiet, assets: ['SOL'] as const, clock: () => now };
+  const markets = (await engine.listMarkets()).filter((m) => m.kind === 'outcome');
+  const id = markets[0]!.id;
+  await mmTick(deps, newMmState(), now, markets); // previous run quotes it
+  px = 72 * 0.97;
+  const fresh = newMmState(); // restart: no memory of placed quotes
+  const r = await mmTick(deps, fresh, now + 60, markets);
+  assert.equal(r.pulled, 1);
+  const b = await engine.getBook(id);
+  assert.equal(b.bids.length + b.asks.length, 0);
+  assert.equal((await mmTick(deps, fresh, now + 120, markets)).pulled, 0, 'no repeat cancel');
+});

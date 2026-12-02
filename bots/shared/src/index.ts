@@ -23,3 +23,5 @@ export type { Asset } from './feeds.ts';
 export { DEFAULT_MARGIN_PARAMS, margin, equity, legsCredit, scenarioMoves, scenarioPrices, liquidationPrice } from './margin.ts';
 export type { MarginParams, MarginResult, OutcomeHolding, Portfolio } from './margin.ts';
 export { MAX_SIGMA_AGE_SEC, sigmaStale } from './sigma.ts';
+export { PROTECT_OFFSETS, RECENTER_TOL, RUNG_BANDS, ACTIVE_TOL_MULT, pctStrikeUnit, pctLadder, isProtectSeries, rungDistance, isActiveRung, superseded } from './rungs.ts';
+export type { RungMarket } from './rungs.ts';
