@@ -22,6 +22,7 @@
   },
   "dependencies": {
     "@abhaya/shared": "workspace:*",
+    "@anchor-lang/core": "1.2.2",
     "@pythnetwork/hermes-client": "^3",
     "@solana/web3.js": "^1"
   },
