@@ -36,7 +36,7 @@ export type HeroCopy = {
   cost: string;
 };
 
-type MarkKey = "glass" | "wick" | "low" | "steel";
+type MarkKey = "glass" | "glassEnd" | "wick" | "low" | "base";
 
 export function HeroFilm({ c }: { c: HeroCopy }) {
   const track = useRef<HTMLDivElement>(null);
@@ -95,9 +95,11 @@ export function HeroFilm({ c }: { c: HeroCopy }) {
       });
       if (fade.current) fade.current.style.opacity = on[0].toFixed(3);
       if (hint.current) hint.current.style.opacity = (reduce ? 0 : windowed(s, REST - 0.02, 0.4, 0.02)).toFixed(3);
+      // the blade's figure sits beside the first crash candle while the camera is close, and at the blade's far end once
+      // it has pulled back (so it is never on a candle); the low and the steel are labelled once the low is in place
       const show: Record<MarkKey, number> = reduce
-        ? { glass: 1, wick: 0, low: 1, steel: 1 }
-        : { glass: windowed(s, 0.31, 2), wick: windowed(s, 0.345, 0.46, 0.02), low: windowed(s, 0.665, 2, 0.02), steel: windowed(s, 0.6, 2) };
+        ? { glass: 0, glassEnd: 1, wick: 0, low: 1, base: 1 }
+        : { glass: windowed(s, 0.31, 0.42, 0.02), glassEnd: windowed(s, 0.46, 2, 0.03), wick: windowed(s, 0.345, 0.44, 0.02), low: windowed(s, 0.665, 2, 0.02), base: windowed(s, 0.665, 2, 0.02) };
       const at: Partial<Record<MarkKey, { x: number; y: number }>> = {};
       (Object.keys(show) as MarkKey[]).forEach((k) => {
         const m = marks.current[k];
@@ -110,16 +112,16 @@ export function HeroFilm({ c }: { c: HeroCopy }) {
         if (q && inside) {
           at[k] = q;
           m.style.transform = `translate3d(${q.x.toFixed(1)}px, ${q.y.toFixed(1)}px, 0)`;
-          // the label reads away from the nearer edge
-          m.dataset.flip = q.x > W * 0.6 ? "1" : "0";
+          // the label reads away from the nearer edge (the far end of the blade always reads inward)
+          m.dataset.flip = k === "glassEnd" || q.x > W * 0.62 ? "1" : "0";
         }
       });
       // the clearance between the low and the steel, drawn as a dimension
       const g = gap.current;
       if (g) {
         const a = at.low;
-        const b = at.steel;
-        const o = a && b && b.y - a.y > 26 ? Math.min(show.low, show.steel) : 0;
+        const b = pointAt(set, "steel", i, p);
+        const o = a && b && b.y - a.y > 26 && b.y < H - 8 ? show.low : 0;
         g.style.opacity = o.toFixed(3);
         g.style.visibility = o < 0.01 ? "hidden" : "visible";
         if (a && b && o > 0) {
@@ -248,7 +250,7 @@ export function HeroFilm({ c }: { c: HeroCopy }) {
           </picture>
           <canvas ref={canvas} aria-hidden className="absolute inset-0 size-full" />
           {/* the ground under the headline, so the opening frames never sit behind its words */}
-          <div ref={fade} aria-hidden className="pointer-events-none absolute inset-0 max-md:bg-[linear-gradient(180deg,var(--bg)_0%,var(--bg)_30%,rgb(15_15_15/0)_46%)] md:bg-[linear-gradient(90deg,var(--bg)_0%,var(--bg)_24%,rgb(15_15_15/0.72)_36%,rgb(15_15_15/0)_50%)]" />
+          <div ref={fade} aria-hidden className="pointer-events-none absolute inset-0 max-md:bg-[linear-gradient(180deg,var(--bg)_0%,var(--bg)_30%,rgb(15_15_15/0)_46%)] md:bg-[linear-gradient(90deg,var(--bg)_0%,var(--bg)_30%,rgb(15_15_15/0.8)_41%,rgb(15_15_15/0)_57%)]" />
           <div aria-hidden className="pointer-events-none absolute inset-x-0 top-0 h-24 bg-[linear-gradient(180deg,var(--bg)_0%,rgb(15_15_15/0.8)_50%,rgb(15_15_15/0)_100%)]" />
 
           <header className="wrap relative z-10 flex h-[var(--header-h)] items-center justify-between gap-6">
@@ -274,13 +276,14 @@ export function HeroFilm({ c }: { c: HeroCopy }) {
           {/* the numbers, on the object. The film itself carries no text. */}
           <div className="pointer-events-none absolute inset-0 z-[5]" aria-hidden>
             <Mark put={(n) => (marks.current.glass = n)} value={c.bare} label="Liquidation without protection" />
-            <Mark put={(n) => (marks.current.wick = n)} value={c.wickLow} label={`The wick, ${c.liquidatedAt} UTC`} below />
-            <Mark put={(n) => (marks.current.low = n)} value={c.low} label={`The low, ${c.lowAt} UTC`} />
-            <Mark put={(n) => (marks.current.steel = n)} value={c.covered} label="Liquidation with protection" below />
+            <Mark put={(n) => (marks.current.glassEnd = n)} value={c.bare} label="Liquidation without protection" below />
+            <Mark put={(n) => (marks.current.wick = n)} value={c.wickLow} label={`The wick, ${c.liquidatedAt} UTC`} below far />
+            <Mark put={(n) => (marks.current.low = n)} value={c.low} label={`The low, ${c.lowAt} UTC`} level />
+            <Mark put={(n) => (marks.current.base = n)} value={c.covered} label="Liquidation with protection" below />
             <div ref={gap} className="absolute left-0 top-0 w-px bg-fg/70" style={{ opacity: 0, visibility: "hidden" }}>
               <span className="absolute -left-[5px] top-0 h-px w-[11px] bg-fg/70" />
               <span className="absolute -left-[5px] bottom-0 h-px w-[11px] bg-fg/70" />
-              <span className="tabular absolute left-3 top-1/2 -translate-y-1/2 whitespace-nowrap font-mono text-[12px] text-fg">{c.gap} clear</span>
+              <span className="tabular absolute right-3 top-1/2 -translate-y-1/2 whitespace-nowrap font-mono text-[12px] text-fg">{c.gap} clear</span>
             </div>
           </div>
 
@@ -337,12 +340,14 @@ function Beat({ put, label, children }: { put: (n: HTMLDivElement | null) => voi
   );
 }
 
-/** a number on the object: a short hairline from the point, the figure, and what it is in the mono voice */
-function Mark({ put, value, label, below = false }: { put: (n: HTMLDivElement | null) => void; value: string; label: string; below?: boolean }) {
+/** a number on the object: a small square on the point, the figure, and what it is in the mono voice. The words sit
+ *  above the point, below it (far: clear of the blade it is under), or level with it. */
+function Mark({ put, value, label, below = false, far = false, level = false }: { put: (n: HTMLDivElement | null) => void; value: string; label: string; below?: boolean; far?: boolean; level?: boolean }) {
+  const where = level ? "top-0 -translate-y-1/2" : below ? (far ? "top-12" : "top-3") : "bottom-3";
   return (
     <div ref={put} className="mark group absolute left-0 top-0" style={{ opacity: 0, visibility: "hidden" }}>
       <span className="absolute left-0 top-0 size-[5px] -translate-x-1/2 -translate-y-1/2 bg-fg" />
-      <div className={`absolute whitespace-nowrap ${below ? "top-3" : "bottom-3"} left-3 group-data-[flip=1]:left-auto group-data-[flip=1]:right-3 group-data-[flip=1]:text-right`}>
+      <div className={`absolute whitespace-nowrap ${where} left-3 group-data-[flip=1]:left-auto group-data-[flip=1]:right-3 group-data-[flip=1]:text-right`}>
         <span className="tabular block text-[15px] font-medium leading-none tracking-[-0.01em] text-fg max-md:text-[13px]">{value}</span>
         <span className="label mt-1.5 block text-fg-2 max-md:text-[9.5px]">{label}</span>
       </div>

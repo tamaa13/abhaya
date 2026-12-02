@@ -203,6 +203,15 @@ async function buyOutcome(o: OutcomeOrder): Promise<Receipt> {
   return { sig, text: "Order filled" };
 }
 
+async function deposit(amount: number): Promise<Receipt> {
+  await wait(600);
+  const d = Math.floor(Math.min(amount, state.wallet) * 100) / 100;
+  if (!(d > 0)) throw new Error("Your wallet holds no test USDC. Use the faucet first.");
+  const sig = mockSig();
+  set(withEvents({ ...state, wallet: state.wallet - d, collateral: state.collateral + d }, [ev("deposit", `${usd(d, true)} moved into your margin account.`, sig)]));
+  return { sig, text: `${usd(d, true)} in your margin account` };
+}
+
 async function withdraw(amount: number): Promise<Receipt> {
   await wait(600);
   const max = summarize(state, venueNow()).withdrawable;
@@ -355,6 +364,7 @@ export const mockClient: AbhayaClient = {
   open,
   close,
   buyOutcome,
+  deposit,
   withdraw,
   setAutoRoll,
 };

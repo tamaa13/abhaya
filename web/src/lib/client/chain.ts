@@ -409,6 +409,14 @@ async function buyOutcome(o: OutcomeOrder): Promise<Receipt> {
   return { sig, text: "Order filled" };
 }
 
+async function doDeposit(amount: number): Promise<Receipt> {
+  const d = Math.floor(Math.min(amount, state.wallet) * 100) / 100;
+  if (!(d > 0)) throw new Error("Your wallet holds no test USDC. Use the faucet first.");
+  const sig = await send("The deposit", async (c) => (state.user ? [await deposit(c, d)] : [await initUser(c), await deposit(c, d)]));
+  note("deposit", `${usd(d, true)} moved into your margin account.`, sig);
+  return { sig, text: `${usd(d, true)} in your margin account` };
+}
+
 async function doWithdraw(amount: number): Promise<Receipt> {
   const { risk } = ctx();
   const sig = await send("The withdrawal", async (c) => [await withdraw(c, amount, marginFor(risk, [], [], []))]);
@@ -457,6 +465,7 @@ export const chainClient: AbhayaClient = {
   open,
   close,
   buyOutcome,
+  deposit: doDeposit,
   withdraw: doWithdraw,
   setAutoRoll: doSetAutoRoll,
 };

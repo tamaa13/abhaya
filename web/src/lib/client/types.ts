@@ -35,7 +35,7 @@ export type Leg = {
   skipped?: { reason: 1 | 2 | 3; est: number; cap: number; at: number };
 };
 
-export type EventKind = "faucet" | "open" | "close" | "protect" | "paid" | "expired" | "rolled" | "skipped" | "saved" | "liquidated" | "predict" | "won" | "lost" | "withdraw";
+export type EventKind = "faucet" | "open" | "close" | "protect" | "paid" | "expired" | "rolled" | "skipped" | "saved" | "liquidated" | "predict" | "won" | "lost" | "deposit" | "withdraw";
 
 export type AccountEvent = {
   id: string;
@@ -112,6 +112,8 @@ export interface AbhayaClient {
   close(asset: Asset): Promise<Receipt>;
   /** buy YES or NO on an outcome market */
   buyOutcome(order: OutcomeOrder): Promise<Receipt>;
+  /** move USDC from the wallet into the margin account (opening a position does this by itself for what the order needs) */
+  deposit(amount: number): Promise<Receipt>;
   /** move free collateral back to the wallet */
   withdraw(amount: number): Promise<Receipt>;
   /** auto-renew for one outcome position: the most one renewal may cost; 0 switches it off */

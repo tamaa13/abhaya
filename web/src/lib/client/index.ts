@@ -21,7 +21,7 @@ export { CLIENT_MODE };
 const chain: typeof import("./chain") | null = process.env.NEXT_PUBLIC_ABHAYA_CLIENT === "devnet" ? (require("./chain") as typeof import("./chain")) : null;
 
 // (one write at a time: a second click while a transaction is on its way is refused, see ./exclusive.ts)
-export const client: AbhayaClient = exclusive<AbhayaClient>(chain ? chain.chainClient : mockClient, ["faucet", "open", "close", "buyOutcome", "withdraw", "setAutoRoll"]);
+export const client: AbhayaClient = exclusive<AbhayaClient>(chain ? chain.chainClient : mockClient, ["faucet", "open", "close", "buyOutcome", "deposit", "withdraw", "setAutoRoll"]);
 
 const emptyAccount = () => EMPTY_ACCOUNT;
 export const useAccount = (): AccountState => useSyncExternalStore(client.subscribe, client.account, emptyAccount);

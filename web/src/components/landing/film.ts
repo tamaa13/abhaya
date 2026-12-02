@@ -15,7 +15,7 @@
 import track from "@/content/hero-film.json";
 
 export type Point = [number, number] | null;
-export type PointKey = "glass" | "wick" | "low" | "steel";
+export type PointKey = "glass" | "glassEnd" | "wick" | "low" | "steel" | "base";
 export type FilmSet = { key: "d" | "m"; frames: number; w: number; h: number; points: Record<PointKey, Point[]> };
 
 export const DESKTOP: FilmSet = { key: "d", ...(track.desktop as Omit<FilmSet, "key">) };
@@ -50,7 +50,7 @@ export function along(keys: readonly (readonly [number, number])[], s: number): 
 /** how far right of centre the picture sits, as a share of the stage's width: it makes room for the headline at the
  *  start and comes back to the middle as the camera pulls out to the whole object */
 const SHIFT = [
-  [REST, 0.2],
+  [REST, 0.24],
   [0.56, 0.09],
   [0.74, 0.05],
   [1, 0],

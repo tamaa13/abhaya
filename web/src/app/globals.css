@@ -580,7 +580,7 @@ input[type="number"]::-webkit-outer-spin-button {
   height: min(100%, calc(100vw / 0.7 / 1.6));
   left: 50%;
   top: 50%;
-  transform: translate(calc(-50% + 20vw), -50%);
+  transform: translate(calc(-50% + 24vw), -50%);
 }
 @media (max-width: 767px) {
   .hero-track {

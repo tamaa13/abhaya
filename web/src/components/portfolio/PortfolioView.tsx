@@ -19,6 +19,7 @@ export function PortfolioView() {
   const protecting = ASSETS.flatMap((a) => protectionOf(account, a));
   const others = account.legs.filter((l) => !protecting.includes(l));
   const [busy, setBusy] = useState<string | null>(null);
+  const [amount, setAmount] = useState("100");
   const [error, setError] = useState<string | null>(null);
 
   // (set at the click itself, before React re-renders the disabled button: a double click cannot send twice)
@@ -71,6 +72,29 @@ export function PortfolioView() {
         <Fig k="In your wallet">{usd(account.wallet, true)}</Fig>
         <Fig k="Nearest liquidation">{nearest !== null ? `${pct(nearest)} away` : "—"}</Fig>
       </dl>
+      {account.wallet > 0.005 && (
+        <form
+          className="mt-5 flex flex-wrap items-baseline justify-between gap-x-8 gap-y-2 border-t border-rule pt-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const x = Math.min(account.wallet, Number(amount));
+            if (x > 0) void run("deposit", () => client.deposit(x));
+          }}
+        >
+          <label htmlFor="deposit" className="text-[14px] text-fg-2">
+            Move test USDC from your wallet into the margin account. An order does this by itself for what it needs.
+          </label>
+          <span className="flex items-baseline gap-4">
+            <span className="flex items-baseline gap-1 border-b border-rule-strong focus-within:border-fg">
+              <span className="text-[14px] text-fg-3">$</span>
+              <input id="deposit" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value.replace(/[^0-9.]/g, ""))} className="tabular w-20 bg-transparent py-0.5 text-right text-[15px] text-fg outline-none" />
+            </span>
+            <button type="submit" className="ulink text-[14px] text-fg disabled:opacity-50" disabled={busy === "deposit" || !(Number(amount) > 0)}>
+              {busy === "deposit" ? "Depositing…" : "Deposit"}
+            </button>
+          </span>
+        </form>
+      )}
       {s.withdrawable > 0.005 && (
         <div className="mt-5 flex flex-wrap items-baseline justify-between gap-x-8 gap-y-2 border-t border-rule pt-4">
           <span className="text-[14px] text-fg-2">

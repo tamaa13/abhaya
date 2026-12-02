@@ -43,7 +43,7 @@ test("film: on a desktop stage the frame fills the height, starts right of centr
   const a = place(DESKTOP, 1440, 900, REST);
   assert.equal(a.scale, 0.9);
   assert.equal(a.y, 0);
-  assert.equal(a.x, 0.2 * 1440);
+  assert.equal(a.x, 0.24 * 1440);
   const z = place(DESKTOP, 1440, 900, 1);
   assert.equal(z.x, 0);
   // a narrow, tall window: the whole object still fits across at the end
