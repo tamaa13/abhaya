@@ -40,5 +40,6 @@ export async function makeEngine(role: 'keeper' | 'mm' | 'vol', conn: Connection
     mmPerpUsdc: Number(process.env.MM_PERP_USDC ?? 100_000),
     liquidatorUsdc: Number(process.env.LIQUIDATOR_USDC ?? 20_000),
     onTx: svcTx,
+    ...(role === 'mm' && process.env.MM_ROLE === 'standby' ? { mmRole: 'standby' as const } : {}),
   });
 }

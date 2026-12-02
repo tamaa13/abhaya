@@ -29,6 +29,8 @@ export interface MmDeps {
    */
   maxPriceAge?: Partial<Record<Asset, number>>;
   minRequoteSec?: { perp: number; outcome: number };
+  /** Re-place perp quotes at least this often even when unchanged (failover heartbeat; primary only). */
+  heartbeatSec?: number;
   /** Markets requoted in parallel (default 4). */
   concurrency?: number;
 }
@@ -83,9 +85,12 @@ export async function mmTick(d: MmDeps, s: MmState, wallNow: number, markets: re
   const pinned = () => (pinnedP ??= accounts().then((a) => (a ? pinnedRollTargets(a, markets) : null)));
   let rollLegsP: Promise<ReturnType<typeof openRollLegs>> | undefined;
   const rollLegs = () => (rollLegsP ??= accounts().then((a) => (a ? openRollLegs(a, markets) : [])));
-  const apply = async (id: string, want: QuoteOrder[], minGap: number) => {
+  const apply = async (id: string, want: QuoteOrder[], minGap: number, heartbeatSec?: number) => {
     const prev = s.placed.get(id);
-    if (prev && sameQuotes(prev.orders, want)) {
+    // Heartbeat (MM failover): perps are re-placed at least every heartbeatSec even when unchanged,
+    // so a standby MM can see the primary is alive from its changing order ids.
+    const beat = heartbeatSec !== undefined && prev !== undefined && want.length > 0 && wallNow - prev.at >= heartbeatSec;
+    if (prev && sameQuotes(prev.orders, want) && !beat) {
       r.skipped++;
       return;
     }
@@ -118,7 +123,7 @@ export async function mmTick(d: MmDeps, s: MmState, wallNow: number, markets: re
         const own = await d.engine.ownAccount(m.id);
         const inv = own.perp?.marketId === m.id ? own.perp.size : 0;
         const cfg = d.perpCfg?.[m.asset] ?? DEFAULT_PERP_QUOTES[m.asset];
-        await apply(m.id, q ? perpQuotes(q.price, q.conf, inv, cfg) : [], minReq.perp);
+        await apply(m.id, q ? perpQuotes(q.price, q.conf, inv, cfg) : [], minReq.perp, d.heartbeatSec);
         return;
       }
       const om = m as OutcomeMarket;

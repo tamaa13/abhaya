@@ -259,3 +259,23 @@ test('decision A: on an expiring market with opted-in legs the MM rests roll-clo
   // the live case: roll bid 0.50 → premium 10 × (0.61 − 0.50) = 1.10, under the 5.00 cap
   assert.equal(best.price, 0.5);
 });
+
+test('failover heartbeat: with heartbeatSec the primary re-places unchanged perp quotes every 60 s; without it, it skips', async () => {
+  const { simEngine } = await import('../src/chain/sim.ts');
+  const { mmTick, newMmState } = await import('../src/mm/tick.ts');
+  const quiet = { debug() {}, info() {}, warn() {}, error() {} };
+  const t0 = Date.UTC(2026, 11, 2, 18) / 1000;
+  const engine = simEngine({ now: () => t0 });
+  const prices = { get: async (a: 'SOL' | 'BTC') => ({ price: a === 'SOL' ? 72 : 59750, conf: 0.02, publishTime: t0, source: 'sponsored' as const }) };
+  const perps = (await engine.listMarkets()).filter((m) => m.kind === 'perp');
+  const run = async (hb: number | undefined) => {
+    const st = newMmState();
+    const deps = { engine, prices, log: quiet, assets: ['SOL', 'BTC'] as const, clock: () => t0, minRequoteSec: { perp: 10, outcome: 30 }, ...(hb ? { heartbeatSec: hb } : {}) };
+    await mmTick(deps, st, t0, perps);
+    const a = await mmTick(deps, st, t0 + 30, perps);
+    const b = await mmTick(deps, st, t0 + 61, perps);
+    return [a.requoted, b.requoted];
+  };
+  assert.deepEqual(await run(60), [0, 2], 'unchanged at +30 s; heartbeat at +61 s for both perps');
+  assert.deepEqual(await run(undefined), [0, 0]);
+});

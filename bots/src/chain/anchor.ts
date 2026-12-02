@@ -70,6 +70,8 @@ export interface AnchorEngineOpts {
   keeper?: Keypair;
   mm?: Keypair;
   log?: Logger;
+  /** MM failover: a standby uses its own sub-accounts (perp 11/12, outcomes from 5000). */
+  mmRole?: 'primary' | 'standby';
   /** Called with each signature that was sent successfully (confirmed sends, and fire-and-forget quote sends). */
   onTx?: (sig: string) => void;
   /** USDC to fund each new MM sub-account (devnet faucet ≤ 10_000 per call). */
@@ -288,9 +290,11 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
     user: PublicKey;
     priceTicks: bigint;
     qtyLots: bigint;
+    orderId: bigint;
   }
   function bookOf(raw: Rec): { bids: BookOrder[]; asks: BookOrder[] } {
-    const take = (arr: Rec[], n: number) => arr.slice(0, n).map((x) => ({ user: x.user as PublicKey, priceTicks: x.price_ticks as bigint, qtyLots: x.qty_lots as bigint }));
+    const take = (arr: Rec[], n: number) =>
+      arr.slice(0, n).map((x) => ({ user: x.user as PublicKey, priceTicks: x.price_ticks as bigint, qtyLots: x.qty_lots as bigint, orderId: BigInt((x.order_id as bigint | undefined) ?? 0n) }));
     return { bids: take(raw.bids as Rec[], raw.bid_count as number), asks: take(raw.asks as Rec[], raw.ask_count as number) };
   }
 
@@ -514,8 +518,12 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
     }
   }
 
-  // MM sub-account allocation
-  const mmSubs = { loaded: false, byMarket: new Map<string, number>(), free: [] as number[], next: 100 };
+  // MM sub-account allocation. A standby MM (PM, failover) never touches the primary's accounts:
+  // perp subs 11/12 instead of 1/2, outcome subs from 5000 instead of 100..4999.
+  const standbyMm = o.mmRole === 'standby';
+  const PERP_SUB = (asset: Asset) => 1 + assetId(asset) + (standbyMm ? 10 : 0);
+  const OUTCOME_SUBS = standbyMm ? { from: 5000, to: 65535 } : { from: 100, to: 5000 };
+  const mmSubs = { loaded: false, byMarket: new Map<string, number>(), free: [] as number[], next: OUTCOME_SUBS.from };
   async function loadMmSubs(): Promise<void> {
     const mm = need(o.mm, 'mm');
     const mine = mm.publicKey.toBuffer();
@@ -524,7 +532,7 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
     mmSubs.free = [];
     for (const a of accs) {
       const u = decodeUserAccount(a.data);
-      if (u.subId < 100) continue;
+      if (u.subId < OUTCOME_SUBS.from || u.subId >= OUTCOME_SUBS.to) continue;
       mmSubs.next = Math.max(mmSubs.next, u.subId + 1);
       if (u.legs.length === 0) mmSubs.free.push(u.subId);
       for (const l of u.legs) mmSubs.byMarket.set(l.market.toBase58(), u.subId);
@@ -534,7 +542,7 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
   async function mmSubFor(m: Market): Promise<{ subId: number; user: PublicKey }> {
     const mm = need(o.mm, 'mm');
     if (m.kind === 'perp') {
-      const subId = 1 + assetId(m.asset);
+      const subId = PERP_SUB(m.asset);
       return { subId, user: await ensureSub(mm, subId, o.mmPerpUsdc ?? 100_000) };
     }
     if (!mmSubs.loaded) await loadMmSubs();
@@ -765,7 +773,7 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
         if (!mmSubs.loaded) await loadMmSubs();
         for (const id of marketIds) {
           const m = markets.get(id)?.bot;
-          const sub = m?.kind === 'perp' ? 1 + assetId(m.asset) : mmSubs.byMarket.get(id);
+          const sub = m?.kind === 'perp' ? PERP_SUB(m.asset) : mmSubs.byMarket.get(id);
           if (sub !== undefined) pks.push(userPda(o.mm.publicKey, sub));
         }
       }
@@ -836,6 +844,21 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
       if (sigs.length > 1) o.log?.info('liquidation: several perps closed', { target: address, sigs });
       if (IFACE === '0.4') await resolveBankruptcyIfShort(target);
       return sigs[0]!;
+    },
+
+    async primaryHeartbeat() {
+      // The PRIMARY MM's resting perp orders (subs 1/2 of the MM owner), read fresh. Their order
+      // ids change on every requote (the primary requotes perps at least every 60 s).
+      const mm = need(o.mm, 'mm');
+      const mine = new Set(['SOL', 'BTC'].map((a, i) => userPda(mm.publicKey, 1 + i).toBase58()));
+      const infos = await conn.getMultipleAccountsInfo([perpMarketPda('SOL'), perpMarketPda('BTC')], 'confirmed');
+      const ids: string[] = [];
+      for (const inf of infos) {
+        if (!inf) continue;
+        const b = bookOf(decodeAccount<Rec>('Market', inf.data));
+        for (const x of [...b.bids, ...b.asks]) if (mine.has(x.user.toBase58())) ids.push(x.orderId.toString());
+      }
+      return { orderIds: ids.sort() };
     },
 
     async resolveBankruptcy(address: string) {
