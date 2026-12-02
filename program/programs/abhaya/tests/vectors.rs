@@ -1,5 +1,5 @@
 //! Cross-check against @abhaya/shared reference vectors (ab-bots, f64, exact CDF).
-//! Source: bots/shared/vectors/abhaya-math.json on branch `bots`, copied to
+//! Source: bots/shared/vectors/abhaya-math.json on branch `bots` (commit c7fa08a), copied to
 //! tests/fixtures/abhaya-math.json (see the commit message for the source commit + sha256).
 //! The program must match within its documented error and always be the more conservative side.
 use abhaya::math::{
@@ -133,7 +133,16 @@ fn margin_vectors() {
         assert!((im - want_im).abs() <= tol + 1e-6, "{name}: IM");
         assert!(im >= want_im - 1e-6, "{name}: program IM must be >= reference (conservative)");
         assert!((mm - want_mm).abs() <= tol + 1e-6, "{name}: MM");
-        let liq = equity < mm;
-        assert_eq!(liq, ex["liquidatable"].as_bool().unwrap(), "{name}: liquidatable");
+        // maintenance: model-only credit (no book cap)
+        let uncapped: Vec<Leg> = legs.iter().map(|l| Leg { book_cap_e9: E9, ..*l }).collect();
+        let rm = asset_risk(s0, ln_q32(s0), lots, &uncapped, &params);
+        let m_equity = pf["collateral"].as_f64().unwrap() + size * (spot - entry) - funding + rm.legs_credit_e6 as f64 / 1e6;
+        let want_me = ex["maintenanceEquity"].as_f64().unwrap();
+        println!("    maintenance E {m_equity:.6} vs {want_me:.6}");
+        assert!((m_equity - want_me).abs() <= tol + 1e-9, "{name}: maintenance equity");
+        assert!(m_equity <= want_me + contracts * 1e-5 * (1.0 - haircut) + 1e-6, "{name}: maintenance equity above exact model");
+        assert_eq!(rm.mm_e6, r.mm_e6, "{name}: MM does not depend on the credit rule");
+        let liq = m_equity < mm;
+        assert_eq!(liq, ex["liquidatable"].as_bool().unwrap(), "{name}: liquidatable (maintenance equity < MM)");
     }
 }
