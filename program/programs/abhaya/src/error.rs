@@ -64,4 +64,6 @@ pub enum AbhayaError {
     RollNotAllowed,
     #[msg("Volatility (sigma) is stale: new risk relying on the outcome model is paused")]
     SigmaStale,
+    #[msg("Outside the auto-roll window before expiry")]
+    RollWindow,
 }

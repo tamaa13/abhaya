@@ -148,7 +148,7 @@ pub mod abhaya {
         instructions::outcome::handle_claim(ctx)
     }
 
-    /// Keeper: roll expiring protection for opted-in users (stretch goal).
+    /// Keeper: roll expiring protection for opted-in legs (within the user's max premium).
     pub fn roll_protection<'info>(ctx: Context<'info, RollProtection<'info>>, args: RollArgs) -> Result<()> {
         instructions::roll::handle_roll_protection(ctx, args)
     }

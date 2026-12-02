@@ -60,11 +60,15 @@ pub struct InitMarketArgs {
     pub sigma_override_bps: u32,
 }
 
+/// All prices in YES ticks (1..=99). The side of each order follows the old leg:
+/// YES holder: close = sell YES (min price close_price_ticks), open = buy YES (max open_price_ticks).
+/// NO holder:  close = buy YES (max close_price_ticks),  open = sell YES (min open_price_ticks).
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug, Default)]
 pub struct RollArgs {
-    /// Sell the expiring leg at >= this price (ticks, YES terms) via IOC; 0 = let it settle.
+    /// Limit for closing the expiring leg via IOC; 0 = don't close (let it settle).
     pub close_price_ticks: u64,
-    /// Buy the new protection at <= this price (ticks, held-side terms) via IOC.
+    /// Limit for opening the new protection via IOC (must fill completely).
     pub open_price_ticks: u64,
+    /// Contracts to open on the new market; 0 = same size as the old leg.
     pub contracts: u64,
 }

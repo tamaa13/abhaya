@@ -1,4 +1,12 @@
-# Abhaya program interface (v0.1, 2 Dec 2026)
+# Abhaya program interface (v0.2, 2 Dec 2026)
+
+**v0.2.1 (additive):** `close_market` can also close an EMPTY unsettled outcome market before T − 300 s (`CLOSE_UNSETTLED_BEFORE_EXPIRY_SEC`), so the keeper can re-centre ladders without rent float. Rent now must go to the keeper. New event `MarketClosed`. No layout change.
+
+**What changed in v0.2 (vs v0.1): auto-roll.**
+- `OutcomePosition.locked_qty` is renamed `roll_max_premium_e6`, at the same offset. It is the per-leg opt-in: max net premium per roll in micro-USDC, 0 = off.
+- `UserAccount.roll_max_premium_e6` (offset 80) is now `_reserved1`.
+- `set_auto_roll(max_premium_e6)` now takes a `market` account. It is per leg, and the leg must hold a position.
+- `roll_protection(RollArgs)` is implemented (keeper only). There are new events `ProtectionRolled` and `RollSkipped`, a new error `RollWindow` (appended), and a new constant `ROLL_WINDOW_MAX_SEC`.
 
 **What changed in v0.1 (vs v0):**
 - **Replay removed** (Tama's decision, 2 Dec).
@@ -15,7 +23,7 @@
 - `LAYOUT_VERSION` = 2.
 
 **Status:**
-- Every instruction except `roll_protection` (stretch goal) is implemented. LiteSVM end-to-end tests are in progress.
+- Every instruction is implemented and covered by LiteSVM tests (see the program README).
 - **Import:** `program/client` (`@abhaya/program`): IDL, Anchor-generated types, PDA helpers, unit constants. Use with `@anchor-lang/core` 1.2.2. The IDL there is the source of truth.
 - **The Book is inside the Market account.** One account per leg in a margin check; one `close_market` reclaims the rent.
 
@@ -92,7 +100,7 @@ Program ID (devnet): `VfmiYzf4agsZeQeSLtCNpjyubV7Qbe6fxaiiMkdLxRK`
 | 56 | locked_e6 | u64 (cash reserved by resting outcome orders) |
 | 64 | total_deposited_e6 | u64 |
 | 72 | total_withdrawn_e6 | u64 |
-| 80 | roll_max_premium_e6 | u64 (0 = auto-roll off) |
+| 80 | _reserved1 | [u8; 8] |
 | 88 | _reserved0 | [u8; 8] |
 | 96 | perps | [PerpPosition; 2], by asset id, 48 bytes each |
 | 192 | legs | [OutcomePosition; 8], 96 bytes each, empty slot = market all zeros |
@@ -109,7 +117,7 @@ Program ID (devnet): `VfmiYzf4agsZeQeSLtCNpjyubV7Qbe6fxaiiMkdLxRK`
 `OutcomePosition` (96 bytes):
 - `market: Pubkey`
 - `qty: i64`
-- `locked_qty: u64` (unused, 0)
+- `roll_max_premium_e6: u64`: auto-roll opt-in for this leg, max net premium per roll (0 = off)
 - `cost_e6: i64`: net cash paid, for display
 - `strike_e6: u64`
 - `expiry_ts: i64`
@@ -212,7 +220,7 @@ Per asset, for one sub-account:
 | `set_keeper` | keeper | admin | rotate the keeper (market lifecycle + vol authority) |
 | `set_sigma` | asset_id, sigma_bps | keeper | the vol authority; stamps `sigma_updated_ts` |
 | `init_market` | `{asset, side, strike_e6, expiry_ts, series, sigma_override_bps}` | keeper, payer | perp: side 0 / strike 0 / expiry 0 / series 0 (one per asset); outcome: expiry > now |
-| `close_market` | | keeper | settled outcome market, `holders == 0`, escrow 0, empty book; rent → `rent_receiver` |
+| `close_market` | | keeper | outcome market with `holders == 0`, escrow 0, `open_pairs == 0` and an empty book. Settled markets can close any time; unsettled markets (ladder re-centring) only before T − 300 s. `rent_receiver` must be the keeper. Emits `MarketClosed{settled}` |
 | `pause_market` / `resume_market` | | admin | pause only if the oracle is > 30 min stale; resume once it is fresh. Never sets a price |
 | `sweep_fees` | | anyone | market `fees_e6` → insurance |
 | `fund_insurance` | amount_e6 | funder | |
@@ -229,9 +237,44 @@ Per asset, for one sub-account:
 | `liquidate` | max_lots | liquidator owner | target E < MM; cancels the target's orders on that perp; liquidator takes ≤ max_lots at the oracle price (rounded against the target); liq fee: ½ to liquidator, ½ to the fee pool; insurance covers negative equity |
 | `settle_outcome` | | anyone | PriceUpdateV2: Full verification, the market's feed, publish_time ≥ T; first valid call settles; `settled_late` if publish_time > T + 120 s; exact strike comparison |
 | `claim` | | anyone | releases the user's orders on the settled market, pays 1 USDC per winning contract from escrow, frees the slot |
-| `set_auto_roll` | max_premium_e6 (per roll total) | owner | 0 = off |
-| `roll_protection` | RollArgs | keeper | **stub** (stretch goal) |
+| `set_auto_roll` | max_premium_e6 (per roll total) | owner | accounts: owner, user, `market` (the leg to roll); 0 = off |
+| `roll_protection` | RollArgs | keeper | see §5.1 |
 | `read_oracle` | max_age_sec | — | health check |
+
+### 5.1 Auto-roll (`roll_protection`)
+
+Accounts:
+- `keeper` (signer), `config`
+- `user` (mut; the user does NOT sign, their per-leg opt-in authorizes it)
+- `old_market`, `new_market` (mut)
+- remaining: oracles + every Market of the account + maker UserAccounts on both books
+
+Rules:
+1. The new market has the same asset and side, a later expiry, and both markets are active.
+2. The roll happens only inside the window `[T_old − min(1 h, life/4), T_old)`, where life = T_old − created_ts. Otherwise it fails with `RollWindow`.
+3. The leg on the old market must hold a position with `roll_max_premium_e6 > 0`. Otherwise it fails with `RollNotAllowed`; this includes a position the user already closed.
+4. `RollArgs` prices are in YES ticks. The order sides follow the held side:
+
+   | Held side | Close (IOC, reduce-only, the full old size) | Open (IOC) |
+   |---|---|---|
+   | YES | sell at ≥ `close_price_ticks` | buy at ≤ `open_price_ticks` |
+   | NO | buy YES at ≤ `close_price_ticks` | sell YES at ≥ `open_price_ticks` |
+
+   - `close_price_ticks = 0` skips the close: the old leg settles normally.
+   - `contracts = 0` opens the old size.
+5. The premium is estimated read-only from both books: premium = opening cost − closing proceeds. The transaction then **succeeds without trading** and emits `RollSkipped{reason, est_premium_e6, max_premium_e6}` when:
+   - the premium exceeds the cap (reason 1);
+   - the open cannot fill completely at the limit (reason 2);
+   - free cash would go negative (reason 3).
+
+   The UI should warn on this event.
+6. Otherwise the roll executes:
+   - Both orders go through the normal matching engine.
+   - The open must fill completely, and the actual premium must be ≤ the cap.
+   - The opt-in moves to the new leg.
+   - Free cash must be ≥ 0, and a perp account must still have E ≥ MM (a roll never makes an account liquidatable).
+   - Emits `ProtectionRolled{closed_contracts, opened_contracts, premium_e6}`.
+   - About 23k CU.
 
 `OrderArgs`:
 - `side: u8`: 0 bid, 1 ask
@@ -262,6 +305,8 @@ Matching:
   - `Settled`: market, price_e6, publish_time, outcome, late
   - `Claimed`
 - Protection: `ProtectedOpened`: user, perp_market, outcome_market, perp_lots, contracts, im_without_e6, im_with_e6
+- Markets: `MarketClosed`: market, keeper, settled, rent_lamports
+- Auto-roll: `ProtectionRolled`: user, old_market, new_market, closed_contracts, opened_contracts, premium_e6; `RollSkipped`: user, old_market, new_market, reason (1 cap / 2 liquidity / 3 cash), est_premium_e6, max_premium_e6
 - Health check: `OracleRead`
 
 ## 7. Rent (devnet, measured 2 Dec 2026)
