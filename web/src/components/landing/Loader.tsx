@@ -49,9 +49,9 @@ export function Loader({ tape }: { tape: LandingTape }) {
           <>
             <span className="ld-line absolute inset-x-0 h-px bg-fg/55" style={{ top: `${y(tape.bare)}%` }} />
             <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="ld-path absolute inset-0 size-full overflow-visible">
-              {/* one colour per swing, as the block in the photograph is cut: green rose, red fell */}
+              {/* one ink line, drawn swing by swing */}
               {tape.swings.map((s, i) => (
-                <path key={i} d={path(s.points)} fill="none" stroke={s.up ? "var(--up)" : "var(--down)"} strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+                <path key={i} d={path(s.points)} fill="none" stroke="var(--fg)" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
               ))}
             </svg>
             <span className="ld-floor absolute inset-x-0 h-px bg-fg" style={{ top: `${y(tape.covered)}%` }} />

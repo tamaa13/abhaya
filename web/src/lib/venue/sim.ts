@@ -1,13 +1,14 @@
 // MOCK VENUE (disclosed in the README): what the app shows for "which outcome markets exist" and "what is on the
 // book" until it reads the program's Market accounts. Nothing here invents rules. It runs the bots' own pure
 // functions, so the mock offers the strikes the keeper would list and the prices the market maker would quote:
-//   listing  bots/src/keeper/plan.ts   DEFAULT_SERIES (ladder width, lookahead, side policy), @abhaya/shared ladders
+//   listing  bots/src/keeper/plan.ts   DEFAULT_SERIES (which ladder, lookahead, side policy): Predict strikes near the
+//                                       money (@abhaya/shared ladders), Protect strikes at fixed distances on both sides
 //   books    bots/src/mm/quotes.ts     outcomeQuotes / perpQuotes at zero inventory
 // Two simplifications, because the mock has no listing history: a ladder is centred on the CURRENT price (on-chain it
 // is fixed when the keeper lists it), and the Pyth confidence the maker widens by is taken as 0.
 
 import { nextExpiries, seriesPeriodSeconds, strikeLadder, type Asset, type ExpirySeries, type OutcomeSide } from "@abhaya/shared";
-import { DEFAULT_SERIES, marketKey } from "@abhaya/bots/keeper/plan";
+import { DEFAULT_SERIES, marketKey, pctLadder } from "@abhaya/bots/keeper/plan";
 import { DEFAULT_OUTCOME_QUOTES, DEFAULT_PERP_QUOTES, outcomeQuotes, perpQuotes } from "@abhaya/bots/mm/quotes";
 
 export type OutcomeMarket = {
@@ -37,10 +38,16 @@ export function listedMarkets(asset: Asset, spot: number, sigma: number, nowSec:
     for (const expiry of nextExpiries(cfg.series, nowSec, cfg.lookahead)) {
       const slot = byExpiry.get(expiry) ?? { series: cfg.series, seen: new Map<string, OutcomeMarket>() };
       byExpiry.set(expiry, slot);
-      const ladder = strikeLadder(spot, sigma, cfg.lookahead * seriesPeriodSeconds(cfg.series), cfg.ladder);
-      for (const strike of ladder.strikes) {
-        const side: OutcomeSide = cfg.sides === "above" ? "above" : strike <= ladder.center ? "below" : "above";
-        const m = { asset, side, strike, expiry };
+      let targets: { side: OutcomeSide; strike: number }[];
+      if (cfg.ladder.kind === "pct") {
+        // Protect: fixed distances from the price, "below" strikes for longs and "above" strikes for shorts
+        targets = pctLadder(spot, cfg.ladder.offsets[asset]);
+      } else {
+        const ladder = strikeLadder(spot, sigma, cfg.lookahead * seriesPeriodSeconds(cfg.series), cfg.ladder.opts);
+        targets = ladder.strikes.map((strike) => ({ strike, side: cfg.sides === "above" ? "above" : strike <= ladder.center ? "below" : "above" }));
+      }
+      for (const t of targets) {
+        const m = { asset, side: t.side, strike: t.strike, expiry };
         const id = marketKey(m);
         if (!slot.seen.has(id)) slot.seen.set(id, { ...m, id, series: slot.series });
       }

@@ -14,6 +14,7 @@ export function AccountCluster() {
   const chainStale = useChainStale();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const sending = useRef(false);
   const box = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -37,10 +38,15 @@ export function AccountCluster() {
   }, [open]);
 
   const drip = async () => {
+    if (sending.current) return;
+    sending.current = true;
     setBusy(true);
     try {
       await client.faucet();
+    } catch {
+      // (the ticket explains a refused faucet; here the balance simply does not change)
     } finally {
+      sending.current = false;
       setBusy(false);
     }
   };

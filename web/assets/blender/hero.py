@@ -1,21 +1,24 @@
 """
 Abhaya hero (variant B, picked by Tama): the wick, shot as a product photograph.
 
-The object is the REAL SOL/USD tape of 10 Oct 2025 (Coinbase 1-minute candles, ab-bots' fixture), milled as a block
-of anodised aluminium: its top edge is the price. The block is assembled from slabs, one per swing of the price,
-anodised green where the price was rising and red where it was falling (trading convention; muted oxide tones). Two
-neutral levels cross it, read from levels.json (written by web/scripts/hero-levels.ts from the same evidence the
-landing quotes, so the picture and the page cannot disagree):
+The object is the REAL SOL/USD tape of 10 Oct 2025 (Coinbase 1-minute candles, ab-bots' fixture), milled as a block:
+its top edge is the price. The block is assembled from slabs, one per swing of the price. It is strictly monochrome
+(Tama, 2 Dec: no hue anywhere): direction is carried by tone, brushed aluminium where the price was rising, graphite
+anodised where it was falling. Two neutral levels cross it, read from levels.json (written by
+web/scripts/hero-levels.ts from the same evidence the landing quotes, so the picture and the page cannot disagree):
   - a smoked-glass plate at the price where the bare 10x long is liquidated: the crash cuts down through it;
-  - a brushed brass rail at the price where the protected long would be: the block stands on it, and the notch of
+  - a brushed steel rail at the price where the protected long would be: the block stands on it, and the notch of
     the crash stops well above it.
-A standing aluminium rule carries the price scale; the rail carries the time scale.
+A standing rule carries the price scale; the rail carries the time scale.
 
-Studio light only (key / fill / rim and one strip). No emissive material, no glow, no bloom, no compositing.
+Two grounds, the same object:  --ground night  on a near-black table;  --ground paper  with a transparent film and a
+shadow catcher, so the page's own paper shows through.
+Studio light only (key / fill / rim and one strip), cool-neutral. No emissive material, no glow, no bloom, no
+compositing.
 Materials, world, light rig and render settings are the Canary Court vault film's (imported from that repo, same
 owner; to be vendored before the final sequence).
 
-  blender -b --factory-startup -P web/assets/blender/hero.py -- --shot hero [--pct 50] [--samples 64]
+  blender -b --factory-startup -P web/assets/blender/hero.py -- --ground night|paper [--pct 50] [--samples 64]
 """
 import argparse
 import json
@@ -40,17 +43,17 @@ SWING = 0.025                             # a swing ends when the price turns by
 MIN_SWING = 5                             # ...and lasts at least this many minutes, so the crash reads as one descent
 GAP = 0.0016                              # the hairline between two slabs
 
+# linear RGB, all neutral: aluminium (the price rising), graphite (falling), steel (the rail)
 ALU = (0.60, 0.605, 0.61)
-BRASS = (0.80, 0.60, 0.30)
-# anodised dyes, linear RGB: an oxide red and a deep green, both well short of saturated
-RED = (0.150, 0.030, 0.022)
-GREEN = (0.030, 0.118, 0.064)
+GRAPHITE = (0.050, 0.051, 0.054)
+STEEL = (0.50, 0.505, 0.515)
 
 
 def parse_args():
     argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
     ap = argparse.ArgumentParser()
     ap.add_argument("--shot", default="hero")
+    ap.add_argument("--ground", default="night", choices=["night", "paper"])
     ap.add_argument("--pct", type=int, default=100)
     ap.add_argument("--samples", type=int, default=384)
     ap.add_argument("--noise", type=float, default=0.01)
@@ -151,6 +154,18 @@ def mat_frost(name):
     return V.mat_plain(name, (0.62, 0.62, 0.60), 0.9)
 
 
+def lift_world(level):
+    """Raise the studio world to an even light grey (the paper ground): add `level` to its background colour."""
+    nt = bpy.context.scene.world.node_tree
+    bg = next(n for n in nt.nodes if n.bl_idname == "ShaderNodeBackground")
+    src = bg.inputs["Color"].links[0].from_socket
+    add = nt.nodes.new("ShaderNodeVectorMath")
+    add.operation = "ADD"
+    add.inputs[1].default_value = (level, level, level * 1.01)
+    nt.links.new(src, add.inputs[0])
+    nt.links.new(add.outputs["Vector"], bg.inputs["Color"])
+
+
 def mat_smoke(name):
     """Smoked glass: clear enough to see the block through, dark enough to read as a plate."""
     m, nt, out = V.new_mat(name)
@@ -160,7 +175,7 @@ def mat_smoke(name):
 
 
 # ----------------------------------------------------------------------------- the instrument
-def build(bars, M):
+def build(bars, M, paper):
     entry = LEVELS["entry"]["price"]
     p_bare, p_prot = LEVELS["bare"], LEVELS["covered"]
     low = min(bars, key=lambda b: b["l"])
@@ -183,17 +198,19 @@ def build(bars, M):
             pts[0][0] += GAP / 2
         if k < len(piv) - 2:
             pts[-1][0] -= GAP / 2
-        slab(f"swing{k}", pts, -DEPTH / 2, DEPTH / 2, 0.0, M["green"] if up else M["red"])
+        slab(f"swing{k}", pts, -DEPTH / 2, DEPTH / 2, 0.0, M["up"] if up else M["down"])
     print("[hero] swings:", [(f"{bars[piv[k]]['t'] % 86400 // 3600:02d}:{bars[piv[k]]['t'] % 3600 // 60:02d}", "up" if price[piv[k + 1]] >= price[piv[k]] else "down") for k in range(len(piv) - 1)], flush=True)
 
-    # ground: a dark matte table that runs out of frame
-    box("table", (-12, -8, -0.09), (12, 12, -0.05), M["table"], bevel=0)
+    # ground: on night a dark matte table that runs out of frame; on paper only its shadows are kept
+    table = box("table", (-12, -8, -0.09), (12, 12, -0.05), M["table"], bevel=0)
+    if paper:
+        table.is_shadow_catcher = True
 
-    # the rail (liquidation with protection): brushed brass, thin, with the time scale on its front land
+    # the rail (liquidation with protection): brushed steel, thin, light and cool, with the time scale on its front land
     yr = DEPTH / 2 + 0.10
-    rail = box("rail", (x0 - 0.3, -yr, -0.05), (x1 + 0.3, yr, 0.0), M["brass"], bevel=0.004)
-    # (brass throws a warm reflection and bounce onto whatever stands on it; that read as a glow, so the rail is left
-    #  out of other objects' reflections and bounce light. It is lit and seen directly like everything else.)
+    rail = box("rail", (x0 - 0.3, -yr, -0.05), (x1 + 0.3, yr, 0.0), M["rail"], bevel=0.004)
+    # (a bright bar mirrors and bounces onto whatever stands on it; that read as a glow, so the rail is left out of
+    #  other objects' reflections and bounce light. It is lit and seen directly like everything else.)
     rail.visible_glossy = False
     rail.visible_diffuse = False
     t = (int(bars[0]["t"]) // 300 + 1) * 300
@@ -252,13 +269,13 @@ def build(bars, M):
     xr = 0.15
     yrule = -DEPTH / 2 - 0.05
     top = Z(entry + 4)
-    box("rule", (xr, yrule - 0.006, 0.0), (xr + 0.032, yrule, top), M["alu_v"], bevel=0.0015)
+    box("rule", (xr, yrule - 0.006, 0.0), (xr + 0.032, yrule, top), M["anod"], bevel=0.0015)
     p = math.ceil(p_prot / 5) * 5
     while Z(p) < top - 0.012:
         major = p % 10 == 0
-        box(f"pt{p}", (xr, yrule - 0.0064, Z(p) - 0.0005), (xr + (0.022 if major else 0.013), yrule - 0.0058, Z(p) + 0.0005), M["ink"], bevel=0)
+        box(f"pt{p}", (xr, yrule - 0.0064, Z(p) - 0.0005), (xr + (0.014 if major else 0.008), yrule - 0.0058, Z(p) + 0.0005), M["frost"], bevel=0)
         if major:
-            text(f"pn{p}", str(p), (xr + 0.0245, yrule - 0.0062, Z(p) - 0.006), 0.0125, M["ink"], rot=(math.radians(90), 0, 0))
+            text(f"pn{p}", str(p), (xr + 0.0155, yrule - 0.0062, Z(p) - 0.0045), 0.0095, M["frost"], rot=(math.radians(90), 0, 0))
         p += 5
     return dict(zb=zb, x0=x0, x1=x1, top=Z(entry), low_z=Z(low["l"]))
 
@@ -292,34 +309,46 @@ def main():
     args.set, args.floor = [], "stone"
     bpy.ops.wm.read_factory_settings(use_empty=True)
     V.W, V.H = (int(v) for v in args.res.split("x"))
+    paper = args.ground == "paper"
     M = {
-        "alu_v": V.mat_brushed("alu_z", (0.42, 0.425, 0.43), 0.40, 0.8, "Z", streak=1400.0, bump=0.006),
-        "alu_turned": V.mat_brushed("alu_turned", ALU, 0.24, 0.7, "RZ", streak=1500.0),
-        # anodised, satin: brushed along the tape, rough enough that nothing mirrors in it
-        "red": V.mat_brushed("anodised_red", RED, 0.56, 0.6, "X", streak=1100.0, rvar=0.05, bump=0.010),
-        "green": V.mat_brushed("anodised_green", GREEN, 0.56, 0.6, "X", streak=1100.0, rvar=0.05, bump=0.010),
-        "brass": V.mat_brushed("brass_x", BRASS, 0.42, 0.6, "X", streak=2600.0, rvar=0.03, bump=0.006),
+        "alu_turned": V.mat_brushed("alu_turned", ALU, 0.28, 0.7, "RZ", streak=1500.0),
+        # satin, brushed along the tape, rough enough that nothing mirrors in them
+        "up": V.mat_brushed("aluminium", ALU, 0.44, 0.65, "X", streak=1100.0, rvar=0.05, bump=0.010),
+        "down": V.mat_brushed("graphite", GRAPHITE, 0.50, 0.6, "X", streak=1100.0, rvar=0.05, bump=0.010),
+        "rail": V.mat_brushed("steel_x", STEEL, 0.42, 0.6, "X", streak=2600.0, rvar=0.03, bump=0.006),
         "glass": mat_smoke("smoked_glass"),
         "anod": V.mat_brushed("anodised_dark", (0.028, 0.029, 0.032), 0.40, 0.6, "X", streak=900.0, rvar=0.03, bump=0.004),
         "frost": mat_frost("etched"),
         "ink": V.mat_plain("ink", (0.012, 0.012, 0.013), 0.55),
         "table": V.mat_plain("table", (0.010, 0.010, 0.011), 0.85),
     }
-    V.WORLD_BLOB = 0.30
-    V.LIGHT_KEY, V.LIGHT_FILL, V.LIGHT_RIM = 380.0, 45.0, 130.0
+    if paper:
+        # a bright, even room: the metal has something light to answer to, and the shadows on the paper stay soft
+        V.WORLD_BLOB = 0.9
+        V.LIGHT_KEY, V.LIGHT_FILL, V.LIGHT_RIM = 330.0, 150.0, 120.0
+    else:
+        V.WORLD_BLOB = 0.30
+        V.LIGHT_KEY, V.LIGHT_FILL, V.LIGHT_RIM = 380.0, 45.0, 130.0
     V.build_world()
+    if paper:
+        lift_world(0.55)
     V.build_lights()
+    # every light cool-neutral: no warm cast anywhere
+    for ob in bpy.data.objects:
+        if ob.type == "LIGHT":
+            ob.data.color = (0.97, 0.985, 1.0)
     # one long strip light, low in front, for the block's faces to answer to. (A second strip high behind mirrored
     # in the glass plate as a white patch, so the top edges are left to the rim light.)
-    V.area_light("strip_front", (-1.6, -3.6, 1.1), (-0.3, 0, 0.5), 4.5, 0.6, 46.0, (1.0, 0.985, 0.96), shadow=False)
+    V.area_light("strip_front", (-1.6, -3.6, 1.1), (-0.3, 0, 0.5), 4.5, 0.6, 60.0 if paper else 46.0, (0.97, 0.985, 1.0), shadow=False)
     bars = load()
-    g = build(bars, M)
+    g = build(bars, M, paper)
     camera(args.shot, (0.0, -DEPTH / 2, g["low_z"]))
     V.setup_render(args)
     sc = bpy.context.scene
-    sc.render.film_transparent = False
+    # night: an opaque frame on its dark table. paper: a transparent film, so the page's own paper is the ground
+    sc.render.film_transparent = paper
     os.makedirs(args.out, exist_ok=True)
-    sc.render.filepath = os.path.join(args.out, f"block-{args.shot}.png")
+    sc.render.filepath = os.path.join(args.out, f"block-{args.ground}.png")
     bpy.ops.render.render(write_still=True)
     print("[hero] wrote", sc.render.filepath, flush=True)
 

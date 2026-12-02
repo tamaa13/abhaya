@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ComputeBudgetProgram, Keypair, PublicKey, SystemProgram, Transaction, TransactionInstruction } from "@solana/web3.js";
 import { INSTRUCTIONS, PROGRAM_ID } from "@/lib/chain/program";
-import { checkTransaction, programError } from "./relay";
+import { checkTransaction, programError, relaySend } from "./relay";
 
 const relay = Keypair.generate();
 const user = Keypair.generate();
@@ -88,4 +88,57 @@ test("program errors are read from simulation logs by name", () => {
   const logs = ["Program log: Instruction: PlaceProtected", "Program log: AnchorError occurred. Error Code: InsufficientMargin. Error Number: 6016. Error Message: Not enough margin.", "Program failed"];
   assert.deepEqual(programError(logs), { name: "InsufficientMargin", message: "Not enough margin" });
   assert.equal(programError(["Program log: ok"]), null);
+});
+
+// ── sending the same bytes any number of times ──────────────────────────────────────────────────────────────────────
+const RAW = new Uint8Array([9, 9, 9]);
+const rpcError = (message: string, logs?: string[]) => Object.assign(new Error(message), logs ? { logs } : {});
+const MARGIN_LOGS = ["Program log: AnchorError occurred. Error Code: InsufficientMargin. Error Number: 6016. Error Message: Not enough margin for this order."];
+
+test("relay send: a transaction already on chain is answered without sending it again", async () => {
+  let sent = 0;
+  const a = await relaySend(RAW, "SIG", { status: async () => ({ err: null }), send: async () => void (sent += 1) });
+  assert.deepEqual(a, { http: 200, body: { signature: "SIG" } });
+  assert.equal(sent, 0);
+});
+
+test("relay send: sent, or already processed, is success with the signature", async () => {
+  assert.equal((await relaySend(RAW, "SIG", { status: async () => null, send: async () => "SIG" })).http, 200);
+  const dup = await relaySend(RAW, "SIG", { status: async () => null, send: async () => Promise.reject(rpcError("Transaction simulation failed: This transaction has already been processed")) });
+  assert.deepEqual(dup, { http: 200, body: { signature: "SIG" } });
+});
+
+test("relay send: landed but the RPC 429s: retryable, with the signature, never a failure", async () => {
+  const a = await relaySend(RAW, "SIG", { status: async () => Promise.reject(rpcError("429 Too Many Requests")), send: async () => Promise.reject(rpcError("429 Too Many Requests")) });
+  assert.equal(a.http, 503);
+  assert.equal(a.body.retryable, true);
+  assert.equal(a.body.signature, "SIG");
+});
+
+test("relay send: refused in preflight and not on chain: the program's reason", async () => {
+  const a = await relaySend(RAW, "SIG", { status: async () => null, send: async () => Promise.reject(rpcError("Transaction simulation failed: custom program error: 0x1780", MARGIN_LOGS)) });
+  assert.equal(a.http, 400);
+  assert.equal(a.body.program?.name, "InsufficientMargin");
+  assert.equal(a.body.retryable, undefined);
+});
+
+test("relay send: a preflight refusal on a re-post does not undo a copy that landed", async () => {
+  let looks = 0;
+  const a = await relaySend(RAW, "SIG", {
+    status: async () => ((looks += 1) === 1 ? null : { err: null }), // not seen before the send, on chain after it
+    send: async () => Promise.reject(rpcError("Transaction simulation failed: custom program error: 0x1780", MARGIN_LOGS)),
+  });
+  assert.deepEqual(a, { http: 200, body: { signature: "SIG" } });
+});
+
+test("relay send: the blockhash is gone and it is not on chain: expired", async () => {
+  const a = await relaySend(RAW, "SIG", { status: async () => null, send: async () => Promise.reject(rpcError("Transaction simulation failed: Blockhash not found")) });
+  assert.equal(a.http, 410);
+  assert.equal(a.body.expired, true);
+});
+
+test("relay send: it landed and the program failed it", async () => {
+  const a = await relaySend(RAW, "SIG", { status: async () => ({ err: { InstructionError: [1, { Custom: 6016 }] } }), send: async () => assert.fail("not sent again") });
+  assert.equal(a.http, 400);
+  assert.match(a.body.error ?? "", /failed on-chain/);
 });

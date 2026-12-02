@@ -29,6 +29,8 @@ export type Leg = {
   /** net USDC paid for it */
   cost: number;
   openedAt: number;
+  /** auto-renew for this leg: the most one renewal may cost in total (what the new one costs less what the old one sells for). 0 or absent = off. */
+  roll?: number;
 };
 
 export type EventKind = "faucet" | "open" | "close" | "protect" | "paid" | "expired" | "rolled" | "saved" | "liquidated" | "predict" | "won" | "lost" | "withdraw";
@@ -51,8 +53,6 @@ export type AccountState = {
   collateral: number;
   perps: Partial<Record<Asset, PerpPosition>>;
   legs: Leg[];
-  /** auto-renew: the most one renewal of protection may spend in total. 0 = off. */
-  rollMaxPremium: number;
   events: AccountEvent[];
 };
 
@@ -112,7 +112,8 @@ export interface AbhayaClient {
   buyOutcome(order: OutcomeOrder): Promise<Receipt>;
   /** move free collateral back to the wallet */
   withdraw(amount: number): Promise<Receipt>;
-  setAutoRoll(maxPremium: number): Promise<Receipt>;
+  /** auto-renew for one outcome position: the most one renewal may cost; 0 switches it off */
+  setAutoRoll(marketId: string, maxPremium: number): Promise<Receipt>;
 }
 
-export const EMPTY_ACCOUNT: AccountState = { wallet: 0, collateral: 0, perps: {}, legs: [], rollMaxPremium: 0, events: [] };
+export const EMPTY_ACCOUNT: AccountState = { wallet: 0, collateral: 0, perps: {}, legs: [], events: [] };

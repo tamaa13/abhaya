@@ -113,7 +113,8 @@ export const placeProtected = (c: Ctx, perpMarket: PublicKey, outcomeMarket: Pub
     .remainingAccounts(margin)
     .instruction();
 
-export const setAutoRoll = (c: Ctx, maxPremiumUsdc: number) => c.program.methods.setAutoRoll(e6(maxPremiumUsdc)).accountsPartial({ owner: c.owner, user: userPda(c.owner) }).instruction();
+/** auto-renew is per leg (INTERFACE v0.2): `market` is the outcome market of the position to renew, which must be held */
+export const setAutoRoll = (c: Ctx, market: PublicKey, maxPremiumUsdc: number) => c.program.methods.setAutoRoll(e6(maxPremiumUsdc)).accountsPartial({ owner: c.owner, user: userPda(c.owner), market }).instruction();
 
 /** one transaction, the relay as fee payer, with room for a margin check and matching */
 export function assemble(instructions: TransactionInstruction[], relay: PublicKey, blockhash: string, computeUnits = 600_000): Transaction {

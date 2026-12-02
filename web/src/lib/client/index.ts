@@ -8,6 +8,7 @@ import { useNow } from "@/lib/now";
 import { usePrices } from "@/lib/prices/store";
 import { mockVenue } from "@/lib/venue/mock";
 import { useSigma } from "@/lib/venue/sigma";
+import { exclusive } from "./exclusive";
 import { mockClient } from "./mock";
 import { CLIENT_MODE } from "./mode";
 import { EMPTY_ACCOUNT, type AbhayaClient, type AccountState, type Venue } from "./types";
@@ -19,7 +20,8 @@ export { CLIENT_MODE };
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const chain: typeof import("./chain") | null = process.env.NEXT_PUBLIC_ABHAYA_CLIENT === "devnet" ? (require("./chain") as typeof import("./chain")) : null;
 
-export const client: AbhayaClient = chain ? chain.chainClient : mockClient;
+// (one write at a time: a second click while a transaction is on its way is refused, see ./exclusive.ts)
+export const client: AbhayaClient = exclusive<AbhayaClient>(chain ? chain.chainClient : mockClient, ["faucet", "open", "close", "buyOutcome", "withdraw", "setAutoRoll"]);
 
 const emptyAccount = () => EMPTY_ACCOUNT;
 export const useAccount = (): AccountState => useSyncExternalStore(client.subscribe, client.account, emptyAccount);

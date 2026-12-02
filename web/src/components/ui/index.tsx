@@ -25,11 +25,11 @@ export function Label({ muted = true, className, children, style }: { muted?: bo
 }
 
 export type Tone = "ok" | "bad" | "idle";
-/** Status: a small square dot and one ink word in mono. Only the dot carries colour. */
+/** Status: a small square mark and one ink word in mono. No colour: fine is a solid mark, attention a hollow one, idle a dim one. The word says which. */
 export function Status({ tone = "idle", children, className }: { tone?: Tone; children: ReactNode; className?: string }) {
   return (
     <span className={cx("label inline-flex items-center gap-2 text-fg", className)}>
-      <span aria-hidden className={cx("size-[7px] shrink-0", tone === "ok" ? "bg-ok" : tone === "bad" ? "bg-bad" : "bg-fg-3")} />
+      <span aria-hidden className={cx("size-[7px] shrink-0", tone === "ok" ? "bg-fg" : tone === "bad" ? "border-[1.5px] border-fg" : "bg-fg-3")} />
       {children}
     </span>
   );

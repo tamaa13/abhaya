@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { useState } from "react";
+import { useState, useRef } from "react";
 import { Arrow, Button, Label, Rule, Status, Switch } from "@/components/ui";
 import { Odometer } from "@/components/ui/Odometer";
 import { client, protectionOf, summarize, useAccount, useVenue, type AccountEvent, type Leg } from "@/lib/client";
@@ -21,7 +21,11 @@ export function PortfolioView() {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  // (set at the click itself, before React re-renders the disabled button: a double click cannot send twice)
+  const sending = useRef(false);
   const run = async (key: string, f: () => Promise<unknown>) => {
+    if (sending.current) return;
+    sending.current = true;
     setBusy(key);
     setError(null);
     try {
@@ -29,6 +33,7 @@ export function PortfolioView() {
     } catch (e) {
       setError(e instanceof Error ? e.message : "That did not go through.");
     } finally {
+      sending.current = false;
       setBusy(null);
     }
   };
@@ -135,15 +140,7 @@ export function PortfolioView() {
       {error && <p className="mt-3 text-[14px] text-fg">{error}</p>}
 
       {/* protection */}
-      <div className="mt-16 flex flex-wrap items-end justify-between gap-x-8 gap-y-3">
-        <h2 className="text-title font-medium text-fg">Protection</h2>
-        <label className="flex items-center gap-3">
-          <span className={cx("text-[14px]", account.rollMaxPremium > 0 ? "text-fg" : "text-fg-2")}>
-            {account.rollMaxPremium > 0 ? `Renews by itself, up to ${usd(account.rollMaxPremium, true)} a renewal` : "Does not renew"}
-          </span>
-          <Switch label="Renew protection automatically" checked={account.rollMaxPremium > 0} onChange={(v) => run("roll", () => client.setAutoRoll(v ? rollCeiling(protecting.reduce((sum, l) => sum + l.cost, 0)) : 0))} />
-        </label>
-      </div>
+      <h2 className="mt-16 text-title font-medium text-fg">Protection</h2>
       <Rule strong className="mt-4" />
       {protecting.length === 0 ? (
         <Hint text={positions.length ? "Your position has no protection. Add it from the Trade ticket: switch Protect on and open more of the same position." : "Nothing protected yet. Protection is added on the Trade ticket, in the same signature as the position."} />
@@ -163,8 +160,13 @@ export function PortfolioView() {
                   </span>
                 </div>
                 <div className="flex flex-col gap-1 sm:items-end">
-                  <Status tone={soon ? "bad" : "ok"}>{soon ? (account.rollMaxPremium > 0 ? "Renewing" : "Ending soon") : "Active"}</Status>
+                  <Status tone={soon ? "bad" : "ok"}>{soon ? (l.roll ? "Renewing" : "Ending soon") : "Active"}</Status>
                   <span className="tabular text-[15px] text-fg">{venue.now ? left(ms) : "—"} left</span>
+                  {/* auto-renew is set per protection, as on chain */}
+                  <label className="mt-1 flex items-center gap-3">
+                    <span className={cx("text-[13px]", l.roll ? "text-fg" : "text-fg-2")}>{l.roll ? `Renews by itself, up to ${usd(l.roll, true)} a renewal` : "Does not renew"}</span>
+                    <Switch label="Renew this protection automatically" checked={!!l.roll} onChange={(v) => run("roll", () => client.setAutoRoll(l.market.id, v ? rollCeiling(l.cost) : 0))} />
+                  </label>
                 </div>
               </li>
             );

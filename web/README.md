@@ -69,6 +69,21 @@ node --import tsx scripts/devnet-smoke.ts http://localhost:3201   # a 0-SOL owne
   - browser: deposit + `place_protected` + `set_auto_roll` in one transaction, one owner signature (1.391 SOL long with
     16 contracts of "SOL below 68"), 41,730 compute units [`4UVMLPMd…`](https://explorer.solana.com/tx/4UVMLPMdHK2V5oR5VkH9i3fhXzTTVbi4icZJ8QBiMBkRmqCUPVbhuU1jVBiVVMd7iek537ydPCkbbyt6eqSZujSr?cluster=devnet);
     reduce-only close [`3DD39XLe…`](https://explorer.solana.com/tx/3DD39XLe9UTcFWaNwShXzgLzAnLBdzGSHHanukQvTxQwZKTVuJHiYwSbiUdJDLfvvEuYNHaeD4PJBfEM2LqgRovS?cluster=devnet); withdraw [`j87pFWFi…`](https://explorer.solana.com/tx/j87pFWFiTVSmVK6nFQPHsYYhCgTcZBvkcUWCdGkL3rMZqhjvHuyE3tjArghoEbzQ8B8BaiH2tNHQSv8JhzNqy1z?cluster=devnet)
+  - browser, after the program's v0.2 upgrade (auto-renew is per protection leg, so `set_auto_roll` names the leg's
+    market): deposit + `place_protected` + `set_auto_roll` in one signature, 1.386 SOL long with 16 contracts of
+    "SOL below 64.80" at $0.01 each, 41,311 compute units [`4By4QzWE…`](https://explorer.solana.com/tx/4By4QzWEDnuYLwStKQoZpN8xGbVRtNmh9xBrZUGptXR8JkgDugKufSXsA62LyBN2SkQ8JxsQLoRii1pe26ENrdEh?cluster=devnet)
+- **Sending.** The owner signs once; the same bytes are posted to the relay again on a 429, a timeout or a lost
+  answer, and the relay's signature over them is deterministic, so it is always the same transaction
+  (`src/lib/chain/send.ts`, `relaySend` in `src/lib/server/relay.ts`; the bots' rule, `bots/src/lib/send.ts`). A refusal
+  is believed only after the signature's status has been looked up; "expired" only after the blockhash is gone. A
+  new order is never rebuilt and sent by itself. The order buttons lock at the click, and the client refuses a second
+  write while one is on its way. Tests cover "landed but 429 on confirm", a lost answer, a refusal on a re-post, expiry.
+  Run on devnet after this change: script [`bap82Zbi…`](https://explorer.solana.com/tx/bap82ZbiUjgqpxT4xtWTWmyMoWobiGHiLrpHGitEvQsvMqinigM9mP8WRyBYEM3FfQH46yxNbmm261huTy2YKYD?cluster=devnet)
+  and [`GFBR2VNq…`](https://explorer.solana.com/tx/GFBR2VNqfuvGwoAhYmG2zHNWKweLj6dqc3uiwJ7y29KWgB5k6AxjwaeWoX6AZwHmRqJxDgecs3q8533HcqihZXp?cluster=devnet)
+  (each posted a second time: same signature back, balances unchanged); browser: protected open
+  [`ecs1GkJg…`](https://explorer.solana.com/tx/ecs1GkJgbwPHrs39RgWCvBdHK7WUyBkQE87fcDBBcQCDHNwLjXPUYrbv43ux9PkihpvVmsiyeWRKjkDxCXaQq8C?cluster=devnet),
+  close [`4kvSX1zL…`](https://explorer.solana.com/tx/4kvSX1zLY58TNVdn1pQ7PTr3dJLJyxphRDkgakgRqQGdDW3Y1weKU8zXDCfDwuEcEeC2xUdw8xu5tTyrDaj2Razg?cluster=devnet),
+  withdraw [`5BiX35dE…`](https://explorer.solana.com/tx/5BiX35dEhWXgnCzDYG3RGyBReQpRh3NaoB9i7uAYicQTdgmYRo7dA3GLUegc2oaa4gdWGy8eYVZqgudGH77PT8QX?cluster=devnet).
 - **Still a stand-in in devnet mode:**
   - Sign-in. With `NEXT_PUBLIC_PRIVY_APP_ID` set, the devnet build signs in through **Privy**
     (`src/components/shell/PrivySession.tsx`, `@privy-io/react-auth` 3.52.2): email login creates an embedded Solana
@@ -92,15 +107,15 @@ In the default (mock) client nothing talks to Solana. Every item below is a stan
 | what | stand-in | file | replaced by |
 |---|---|---|---|
 | wallet and margin account, orders, settlement, liquidation, auto-renew | kept in the browser's localStorage behind the `AbhayaClient` interface; orders fill level by level against the mock books and fail whole if the book or the margin check cannot take them; "signatures" start with `mock:`; funding is not simulated | `src/lib/client/mock.ts` | `src/lib/client/chain.ts` against the program (`NEXT_PUBLIC_ABHAYA_CLIENT=devnet`) |
-| which outcome markets exist | the keeper's listing rules run in the browser; ladders are centred on the current price (on-chain they are fixed when listed) | `src/lib/venue/sim.ts` | the program's Market accounts |
+| which outcome markets exist | the keeper's listing rules run in the browser (Predict strikes near the money; Protect strikes at fixed distances on both sides of the price); ladders are centred on the current price (on-chain a strike never moves once listed) | `src/lib/venue/sim.ts` | the program's Market accounts |
 | order books | the market maker's quote function at zero inventory and zero oracle confidence | `src/lib/venue/sim.ts` | the books inside the Market accounts |
 | σ per asset | 30-day realized vol of Coinbase hourly closes, computed like the bots' vol service (`/api/sigma`); 0.737 / 0.582 if that route is down | `src/app/api/sigma/route.ts`, `src/lib/engine/params.ts` | the program's Config (`sigma_bps`) |
 | live prices | Coinbase public market data through `/api/prices` | `src/app/api/prices/*` | the program's oracle (Pyth) |
 | sign-in and wallet | a demo session with a placeholder address; no wallet, no signing (Privy is only loaded in the devnet build) | `src/lib/session.ts` | the devnet build |
 | faucet | adds $1,000 to the mock wallet | `src/lib/client/mock.ts` | the program's `faucet` instruction through a server relay |
 
-Known differences between the mock and the program, beyond the above: auto-renew rolls into the next expiry of the same
-series (the keeper rolls into the nearest next Protect expiry); a close always completes (beyond the book's depth the
+Known differences between the mock and the program, beyond the above: auto-renew (switched on per protection leg in
+both) rolls into the next expiry of the same series (the keeper rolls into the nearest next Protect expiry); a close always completes (beyond the book's depth the
 mock fills the rest at the last level); perp taker fee 5 bps and liquidation fee 1% are the proposed values.
 
 ## The 10 Oct 2025 evidence
@@ -124,17 +139,19 @@ To do before submission.
 Tokens, type scale, rules and motion come from the Canary Court site (same owner). Fonts: Apfel Grotezk (SIL OFL,
 `src/fonts/OFL.txt`) and Erode (served by Fontshare).
 
-The hero photograph (`public/hero/wick.webp`) is rendered by `assets/blender/hero.py` (Blender 5.2, Cycles; variant B,
-picked by Tama): the real SOL tape of 10 Oct 2025 milled as a block of anodised aluminium, in slabs coloured by the
-direction of each swing (green rose, red fell; muted oxide tones), cut by a smoked-glass plate at the unprotected
-liquidation level and standing on a brass rail at the protected one. Studio light only: no emissive material, no glow,
-no compositing. The two levels are read from `assets/blender/levels.json`, which `scripts/hero-levels.ts` writes from
-the same evidence the landing quotes, so the picture and the page cannot disagree; re-run both when the engine's or the
-bots' rules change. The script imports materials and lights from the Canary Court repo and reads the fixture from
-`bots/fixtures`, so it does not run from `web/` alone yet. `concepts*.py` are earlier, rejected rounds.
+**No hue anywhere** (Tama, 2 Dec 2026): ink, graphite, silver and paper. Direction and state are carried by tone and
+shape. On charts an up candle is hollow and a down candle is filled, both in ink; levels, labels and numbers are ink;
+a status is a solid, hollow or dim square beside its word. Charts have a hover and keyboard readout and a table of the
+same data.
 
-Charts: price direction is the only thing colour encodes (tokens `--up` / `--down` in `globals.css`). Both pairs passed
-the palette validator on every ground they sit on (lightness band, chroma floor, 3:1 contrast, separation under
-simulated deuteranopia and protanopia: 9.1 light, 11.7 dark, target 8). It is never colour alone: up candles are
-hollow, down candles are filled. Levels, labels and numbers stay in ink. Charts have a hover and keyboard readout and
-a table of the same data.
+**The hero** is being redone as a scroll-driven film of a machined object: the evening of 10 Oct 2025 as a row of
+15-minute candles (`assets/blender/candles.py`, Blender 5.2, Cycles; self-contained, it needs only Blender and this
+folder plus the fixture in `bots/fixtures`). Bodies are bars from open to close, brushed aluminium when the candle
+closed up and graphite when it closed down; wicks are polished pins to the high and the low; a smoked-glass blade sits
+at the unprotected liquidation price and the steel base's top at the protected one. Everything is to scale from the
+real tape, with one drawing convention: a body thinner than about a dollar is drawn a dollar thick so it can be seen.
+The two levels are read from `assets/blender/levels.json`, which `scripts/hero-levels.ts` writes from the same evidence
+the landing quotes, so the picture and the page cannot disagree; re-run both when the engine's or the bots' rules
+change. Studio softboxes only: no emissive material, no glow, no compositing. The storyboard is out for approval; **until
+the film is rendered the landing still shows the previous still** (`public/hero/wick.webp`, the rejected block in red
+and green, from `assets/blender/hero.py`). `forms.py`, `concepts*.py` and `hero.py` are earlier rounds.
