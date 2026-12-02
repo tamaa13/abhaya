@@ -90,10 +90,24 @@ export interface AccountSnapshot {
 export interface SettlementPrice {
   asset: Asset;
   expiry: number;
-  /** Account holding the verified price (PriceUpdateV2 or ReplayOracle). */
-  priceAccount: string;
+  /**
+   * 'pyth-sponsored': the Pyth-sponsored PriceUpdateV2 account (`priceAccount`), with
+   *   publish_time ≥ expiry (the first one the keeper sees).
+   * 'replay': the program's ReplayOracle for `asset` (replay markets only).
+   */
+  kind: 'pyth-sponsored' | 'replay';
+  priceAccount?: string;
   price: number;
   publishTime: number;
+  /** publish_time > expiry + window: still a Pyth-verified price, settled with the program's `late` flag + event. */
+  late: boolean;
+}
+
+export interface ReplayPricePoint {
+  asset: Asset;
+  price: number;
+  /** Replay (historical) unix seconds: the program's replay clock. */
+  replayTs: number;
 }
 
 export interface Engine {
@@ -122,6 +136,6 @@ export interface Engine {
   liquidate(accountAddress: string): Promise<string>;
   rollProtection(accountAddress: string, fromMarketId: string, toMarketId: string): Promise<string>;
 
-  /** Replay mode: write the replay oracle (price at replay time `replayTs`). */
-  pushReplayPrice(asset: Asset, price: number, replayTs: number): Promise<string>;
+  /** Replay mode: write the ReplayOracle(s) and advance the replay clock, one tx. */
+  pushReplayPrices(points: ReplayPricePoint[]): Promise<string>;
 }

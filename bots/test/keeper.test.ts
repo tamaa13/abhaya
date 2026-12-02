@@ -99,3 +99,14 @@ test('auto-roll moves expiring protection to the next expiry, nearest strike, on
   // 68 and 70 tie at distance 1 from 69; "below" prefers the lower strike
   assert.deepEqual(r, [{ account: 'opt', from: 'old', to: 'n68', contracts: 40 }]);
 });
+
+test('settlement classification: wait before T, ready in window, late after (never an admin price)', async () => {
+  const { classify, feedStale } = await import('../src/keeper/settlement.ts');
+  const T = 1_000_000;
+  assert.equal(classify(T - 1, T, 120), 'wait');
+  assert.equal(classify(T, T, 120), 'ready');
+  assert.equal(classify(T + 120, T, 120), 'ready');
+  assert.equal(classify(T + 121, T, 120), 'late');
+  assert.equal(feedStale(T, T + 1800), false);
+  assert.equal(feedStale(T, T + 1801), true);
+});
