@@ -113,10 +113,13 @@ node scripts/localnet/crash.ts SOL                     # admin repoints SOL to t
 
 **Command:** `pnpm mm [--dry-run]`. The tick runs every `MM_TICK_MS` (default 3000). The logic is in `src/mm/tick.ts` and `src/mm/quotes.ts`.
 
-**Perps**
-- 3 levels per side around the Pyth price.
-- The half-spread is the larger of 5 bps (SOL) / 3 bps (BTC) and 1.5× the Pyth confidence.
-- Quotes skew against inventory, and the side that grows inventory is switched off at the limit.
+**Perps** (depth, PM 2 Dec 2026: a single ~$10k order fills within the ladder)
+- 4 levels per side around the Pyth price, all 8 orders in one `place_orders`.
+  - SOL: 25 / 35 / 40 / 50 SOL (150 SOL ≈ $10.8k), 5 bps apart.
+  - BTC: 0.03 / 0.04 / 0.05 / 0.06 BTC (0.18 BTC ≈ $10.7k), 4 bps apart.
+- The half-spread is the larger of 5 bps (SOL) / 3 bps (BTC) and 1.5× the Pyth confidence (~11 bps for BTC on devnet).
+- Quotes skew against inventory. The side that grows inventory shrinks and switches off at the limit (1,500 SOL / 2 BTC).
+- Sub-accounts are topped up in place with devnet test USDC (targets: perp 100k, outcome 2.5k). This adds no new accounts and no extra rent.
 
 **Outcomes: quote rule** (`src/mm/quotes.ts`, `DEFAULT_OUTCOME_QUOTES`, PM spec 2 Dec 2026). The model value is v = `yesFairValue`, the YES price in [0, 1].
 
