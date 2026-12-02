@@ -36,6 +36,12 @@ export interface KeeperDeps {
    */
   settleGraceSec?: number;
   settling?: Set<string>;
+  /**
+   * Run only what any wallet may send (settle, claim, funding, liquidate, resolve_bankruptcy,
+   * prune_expired). Listing, closing and rolling need the program's configured keeper key and
+   * are skipped (KEEPER_PERMISSIONLESS=1: "run your own keeper").
+   */
+  permissionlessOnly?: boolean;
   /** v0.5 prune_expired cadence (mutable lastAt). */
   prune?: { everySec: number; lastAt: number };
   /** Steps that hit an "already done" error (another keeper) are skipped until this time (s). */
@@ -136,7 +142,7 @@ export async function keeperTick(d: KeeperDeps, now: number): Promise<TickReport
   const accts = (): AccountSnapshot[] => accounts ?? [];
 
   await step('list', async () => {
-    if (!haveAll) return;
+    if (!haveAll || d.permissionlessOnly) return;
     const rollTargets = d.autoRoll === false ? [] : rollTargetsToList(accts(), markets, now);
     const plan = planNewMarkets({ now, assets: d.assets, spot: spot as Record<Asset, number>, sigma: sigma as Record<Asset, number>, series: d.series, existing: markets, rollTargets });
     if (plan.length === 0) return;
@@ -180,7 +186,7 @@ export async function keeperTick(d: KeeperDeps, now: number): Promise<TickReport
     }
     // Every tick inside the window until T − 5 min (PM): a RollSkipped is retried, each attempt logged.
     const stats = d.rollStats;
-    for (const a of d.autoRoll === false ? [] : planRolls(accts(), markets, now)) {
+    for (const a of d.autoRoll === false || d.permissionlessOnly ? [] : planRolls(accts(), markets, now)) {
       const k = `${a.account}:${a.from}`;
       const from = byId.get(a.from) as OutcomeMarket | undefined;
       const leg = stats?.legs.get(k) ?? { expiry: from?.expiry ?? now, attempts: 0, rolled: false, done: false };
@@ -236,7 +242,7 @@ export async function keeperTick(d: KeeperDeps, now: number): Promise<TickReport
       r.claimed += await d.engine.claimAll(m.id);
     });
   }
-  for (const m of closable(markets)) {
+  for (const m of d.permissionlessOnly ? [] : closable(markets)) {
     await step(`close ${m.id}`, async () => {
       await d.engine.closeMarket(m.id);
       r.closed++;
@@ -247,7 +253,7 @@ export async function keeperTick(d: KeeperDeps, now: number): Promise<TickReport
   // Roll targets of open auto-roll legs are pinned (program M2 needs the same strike); without
   // the accounts this tick nothing is closed early.
   const pinned = accounts === null ? null : pinnedRollTargets(accts(), markets);
-  for (const m of d.closeSuperseded === false || pinned === null ? [] : markets) {
+  for (const m of d.closeSuperseded === false || d.permissionlessOnly || pinned === null ? [] : markets) {
     if (m.kind !== 'outcome' || m.settled) continue;
     const s = spot[m.asset];
     if (s === undefined || !superseded(m, s) || pinned?.has(m.id) !== false) continue;

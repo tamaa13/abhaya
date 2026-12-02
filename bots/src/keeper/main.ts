@@ -50,7 +50,7 @@ const engine = await makeEngine('keeper', conn, cluster, log, sendConn);
 const oracleOf = async (a: Asset) => new PublicKey(await engine.oracleAccount(a));
 const prices = process.env.PRICE_SOURCE === 'hermes' ? hermesSource() : sponsoredSource(conn, 2000, oracleOf);
 const settlement = sponsoredSettlement(conn, undefined, oracleOf);
-log.info('keeper up', { role: ROLE, sendRpc: sendConn ? 'separate (redacted)' : 'same', cluster, engine: engine.cluster, demo, tickMs: TICK_MS, series: series.filter((s) => s.enabled).map((s) => s.series) });
+log.info('keeper up', { role: ROLE, permissionlessOnly: process.env.KEEPER_PERMISSIONLESS === '1', sendRpc: sendConn ? 'separate (redacted)' : 'same', cluster, engine: engine.cluster, demo, tickMs: TICK_MS, series: series.filter((s) => s.enabled).map((s) => s.series) });
 
 // A long-running bot must survive transient RPC errors (e.g. a 429 inside web3.js confirmation).
 process.on('unhandledRejection', (e) => log.error('unhandled rejection (continuing)', { err: errMsg(e) }));
@@ -118,7 +118,7 @@ while (!stop) {
   const started = Date.now();
   try {
     await checkBalance().catch((e) => log.warn('balance check failed', { err: errMsg(e) }));
-    const r = await keeperTick({ engine, prices, settlement, log, assets: ASSETS, series, autoRoll: process.env.AUTO_ROLL !== '0', closeSuperseded: !recenterOff, rollStats, backoff, prune, ...(watch ? { settleGraceSec: SETTLE_FALLBACK_SEC, settling: settleState.inflight } : {}) }, Math.floor(started / 1000));
+    const r = await keeperTick({ engine, prices, settlement, log, assets: ASSETS, series, autoRoll: process.env.AUTO_ROLL !== '0', closeSuperseded: !recenterOff, rollStats, backoff, prune, permissionlessOnly: process.env.KEEPER_PERMISSIONLESS === '1', ...(watch ? { settleGraceSec: SETTLE_FALLBACK_SEC, settling: settleState.inflight } : {}) }, Math.floor(started / 1000));
     svcState({ lastTickAt: Math.floor(Date.now() / 1000), lastTickMs: Date.now() - started, lastTickErrors: r.errors.length });
     if (Date.now() - lastRollStatsLog > 3600_000) {
       lastRollStatsLog = Date.now();
