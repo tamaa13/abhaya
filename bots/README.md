@@ -101,13 +101,13 @@ What happens when a piece fails, what covers it today, and what is still exposed
 - **Helius free plan:** 1M credits/month, 1 `sendTransaction`/s, shared with web and program. Standard calls cost 1 credit and `getProgramAccounts` 10 ([credits](https://www.helius.dev/docs/billing/credits), [pricing](https://www.helius.dev/pricing)).
 - **PM budget for the bots:** ~80k credits/day.
 
-| service | send pacing (`SEND_TPS`) | worst case / day | expected / day |
+| service | send pacing (`SEND_TPS`) | ceiling / day | measured (2 Dec 2026, 17:08–18:08Z, from chain) |
 |---|---|---|---|
-| mm | 0.4 tx/s | 34,560 | ~10–25k (requotes only on change; outcome ≥30 s, perp ≥10 s apart) |
-| keeper | 0.2 tx/s | 17,280 | ~300 (listing, settle, claim, close, funding, liquidations) |
-| vol | 0.05 tx/s | 4,320 | ~50 |
-| **total** | 0.65 tx/s | **56k** | **~10–25k** |
+| mm | 0.4 tx/s | 34,560 | 1,306 tx/h ≈ 31,000/day: near-money books requote on most oracle updates, expiring quotes are refreshed (program v0.5), and the hour includes three MM restarts |
+| keeper + vol (one key) | 0.2 + 0.05 tx/s | 21,600 | 33 tx/h ≈ 800/day (vol: 2 of them, σ hourly) |
+| **total** | 0.65 tx/s | **56k** | **≈ 32k/day**, within the 80k budget |
 
+The earlier estimate here (10–25k/day) predates the failover heartbeat, quote expiry, auto-roll retries, pruning and re-centring; the MM now runs close to its pacing ceiling.
 Leaving ~0.35 tx/s of the shared 1/s for ab-web's relay. Public-RPC load from the bots is kept low with batched reads (`getMultipleAccounts` prefetch), a keeper tick of 30 s and an MM tick of 20 s.
 
 ## Localnet end-to-end
