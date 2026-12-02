@@ -5,7 +5,8 @@
 import { useSyncExternalStore } from "react";
 import type { Asset } from "@/lib/engine/params";
 
-export type Tick = { price: number; open24h: number; high24h: number; low24h: number };
+/** (the 24-hour figures are null when the price came from the oracle fallback, which has none) */
+export type Tick = { price: number; open24h: number | null; high24h: number | null; low24h: number | null };
 /** [time ms (start of the minute), open, high, low, close] */
 export type Candle = [number, number, number, number, number];
 export type Prices = {

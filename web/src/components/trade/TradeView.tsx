@@ -100,7 +100,7 @@ export function TradeView({ asset }: { asset: Asset }) {
     }
   };
 
-  const change = tick ? ((px || tick.price) - tick.open24h) / tick.open24h : 0;
+  const change = tick?.open24h ? ((px || tick.price) - tick.open24h) / tick.open24h : null;
   const hurt = side === "long" ? "below" : "above";
 
   // the one primary action, and what stands in its way (said plainly)
@@ -148,9 +148,9 @@ export function TradeView({ asset }: { asset: Asset }) {
               {px ? <Odometer value={fmtPrice(asset, px)} /> : <span className="text-fg-3">—</span>}
             </h1>
             <dl className="grid grid-cols-3 gap-x-8 pb-1.5">
-              <Meta k="24h">{tick ? pctSigned(change) : "—"}</Meta>
-              <Meta k="24h high">{tick ? fmtPrice(asset, tick.high24h) : "—"}</Meta>
-              <Meta k="24h low">{tick ? fmtPrice(asset, tick.low24h) : "—"}</Meta>
+              <Meta k="24h">{change !== null ? pctSigned(change) : "—"}</Meta>
+              <Meta k="24h high">{tick?.high24h ? fmtPrice(asset, tick.high24h) : "—"}</Meta>
+              <Meta k="24h low">{tick?.low24h ? fmtPrice(asset, tick.low24h) : "—"}</Meta>
             </dl>
           </div>
         </div>
