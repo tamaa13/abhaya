@@ -25,13 +25,12 @@ export function ceilTo(x: number, tick: number): number {
 }
 
 export interface PerpQuoteConfig {
-  levels: number;
+  /** Size of each level, base units, best level first (levels = sizes.length, ≤ 4 so 8 orders fit one place_orders). */
+  sizes: number[];
   /** Half-spread at level 0, in bps of the oracle price. */
   halfSpreadBps: number;
   /** Extra distance per level, bps. */
   levelSpacingBps: number;
-  /** Size per level, base units. */
-  size: number;
   /** |inventory| at which the inventory-increasing side is switched off, base units. */
   maxInventory: number;
   /** Mid shift at max inventory, bps (long inventory shifts quotes down). */
@@ -42,10 +41,15 @@ export interface PerpQuoteConfig {
   lot: number;
 }
 
-/** Ticks and lots per program/INTERFACE.md v0 §1: SOL $0.001 / 0.001 SOL, BTC $0.10 / 0.0001 BTC. */
+/**
+ * Ticks and lots per program INTERFACE §1: SOL $0.001 / 0.001 SOL, BTC $0.10 / 0.0001 BTC.
+ * Depth (PM, 2 Dec 2026): a single ~$10k order per side fills within the 4 levels.
+ *   SOL 25+35+40+50 = 150 SOL ≈ $10.8k @ $72, worst level 5 + 3×5 = 20 bps from the oracle
+ *   BTC 0.03+0.04+0.05+0.06 = 0.18 BTC ≈ $10.7k @ $59.6k, half-spread ≥ 1.5 × Pyth conf (~11 bps) + 3×4 bps
+ */
 export const DEFAULT_PERP_QUOTES: Readonly<Record<'SOL' | 'BTC', PerpQuoteConfig>> = {
-  SOL: { levels: 3, halfSpreadBps: 5, levelSpacingBps: 5, size: 5, maxInventory: 100, skewBps: 10, confMult: 1.5, tick: 0.001, lot: 0.001 },
-  BTC: { levels: 3, halfSpreadBps: 3, levelSpacingBps: 4, size: 0.01, maxInventory: 0.5, skewBps: 6, confMult: 1.5, tick: 0.1, lot: 0.0001 },
+  SOL: { sizes: [25, 35, 40, 50], halfSpreadBps: 5, levelSpacingBps: 5, maxInventory: 1500, skewBps: 20, confMult: 1.5, tick: 0.001, lot: 0.001 },
+  BTC: { sizes: [0.03, 0.04, 0.05, 0.06], halfSpreadBps: 3, levelSpacingBps: 4, maxInventory: 2, skewBps: 12, confMult: 1.5, tick: 0.1, lot: 0.0001 },
 };
 
 export function perpQuotes(oracle: number, conf: number, inventory: number, cfg: PerpQuoteConfig): QuoteOrder[] {
@@ -54,10 +58,11 @@ export function perpQuotes(oracle: number, conf: number, inventory: number, cfg:
   const half = Math.max((oracle * cfg.halfSpreadBps) / 1e4, cfg.confMult * conf);
   const spacing = (oracle * cfg.levelSpacingBps) / 1e4;
   // Shrink the side that grows |inventory| linearly to zero at the limit.
-  const bidSize = floorTo(cfg.size * (u > 0 ? 1 - u : 1), cfg.lot);
-  const askSize = floorTo(cfg.size * (u < 0 ? 1 + u : 1), cfg.lot);
   const out: QuoteOrder[] = [];
-  for (let i = 0; i < cfg.levels; i++) {
+  for (let i = 0; i < cfg.sizes.length; i++) {
+    const size = cfg.sizes[i]!;
+    const bidSize = floorTo(size * (u > 0 ? 1 - u : 1), cfg.lot);
+    const askSize = floorTo(size * (u < 0 ? 1 + u : 1), cfg.lot);
     const bid = floorTo(mid - half - i * spacing, cfg.tick);
     const ask = ceilTo(mid + half + i * spacing, cfg.tick);
     if (bidSize > 0 && bid > 0) out.push({ side: 'bid', price: bid, size: bidSize, clientId: 100 + i });
@@ -67,12 +72,11 @@ export function perpQuotes(oracle: number, conf: number, inventory: number, cfg:
 }
 
 export interface OutcomeQuoteConfig {
-  levels: number;
+  /** Contracts per level, best level first (levels = sizes.length; ≤ 4 per side). */
+  sizes: number[];
   /** Half-spread at level 0, probability units (0.02 = 2 cents). */
   halfSpread: number;
   levelSpacing: number;
-  /** Contracts per level. */
-  size: number;
   /** |net YES| at which the inventory-increasing side is switched off, contracts. */
   maxInventory: number;
   /** Mid shift at max inventory, probability units. */
@@ -86,12 +90,12 @@ export interface OutcomeQuoteConfig {
   stopBeforeExpiry: number;
 }
 
+/** Depth (PM, 2 Dec 2026): 150 + 250 + 400 = 800 contracts per side covers a ~$5k protected ticket. */
 export const DEFAULT_OUTCOME_QUOTES: OutcomeQuoteConfig = {
-  levels: 2,
+  sizes: [150, 250, 400],
   halfSpread: 0.02,
-  levelSpacing: 0.02,
-  size: 50,
-  maxInventory: 1000,
+  levelSpacing: 0.01,
+  maxInventory: 5000,
   skew: 0.02,
   requoteMove: 0.002,
   tick: 0.01,
@@ -120,10 +124,10 @@ export function outcomeQuotes(q: OutcomeQuoteInput, cfg: OutcomeQuoteConfig): { 
   const half = cfg.halfSpread + delta * (q.spot * cfg.requoteMove + q.conf);
   const u = Math.max(-1, Math.min(1, q.inventory / cfg.maxInventory));
   const mid = fair - u * cfg.skew;
-  const bidSize = Math.floor(cfg.size * (u > 0 ? 1 - u : 1));
-  const askSize = Math.floor(cfg.size * (u < 0 ? 1 + u : 1));
   const orders: QuoteOrder[] = [];
-  for (let i = 0; i < cfg.levels; i++) {
+  for (let i = 0; i < cfg.sizes.length; i++) {
+    const bidSize = Math.floor(cfg.sizes[i]! * (u > 0 ? 1 - u : 1));
+    const askSize = Math.floor(cfg.sizes[i]! * (u < 0 ? 1 + u : 1));
     const bid = floorTo(mid - half - i * cfg.levelSpacing, cfg.tick);
     const ask = ceilTo(mid + half + i * cfg.levelSpacing, cfg.tick);
     if (bidSize > 0 && bid >= cfg.minPrice && bid <= cfg.maxPrice) orders.push({ side: 'bid', price: bid, size: bidSize, clientId: 100 + i });

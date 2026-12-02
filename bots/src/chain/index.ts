@@ -34,8 +34,8 @@ export async function makeEngine(role: 'keeper' | 'mm' | 'vol', conn: Connection
     ...(keeper ? { keeper } : {}),
     ...(mm ? { mm } : {}),
     ...(log ? { log } : {}),
-    mmOutcomeUsdc: Number(process.env.MM_OUTCOME_USDC ?? 500),
-    mmPerpUsdc: Number(process.env.MM_PERP_USDC ?? 20_000),
+    mmOutcomeUsdc: Number(process.env.MM_OUTCOME_USDC ?? 2_500),
+    mmPerpUsdc: Number(process.env.MM_PERP_USDC ?? 100_000),
     liquidatorUsdc: Number(process.env.LIQUIDATOR_USDC ?? 20_000),
   });
 }

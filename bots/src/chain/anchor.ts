@@ -250,13 +250,43 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
     );
     return ixs;
   }
+  /** Max USDC moved per transaction (3 faucet calls + 1 deposit fit one tx). */
+  const FUND_CHUNK = 30_000;
+  const lastTopUpCheck = new Map<string, number>();
   async function ensureSub(owner: Keypair, subId: number, usdc: number): Promise<PublicKey> {
     const user = userPda(owner.publicKey, subId);
-    if (await conn.getAccountInfo(user, 'confirmed')) return user;
-    const init = await program.methods.initUser(subId).accountsPartial({ owner: owner.publicKey, payer: owner.publicKey, user }).instruction();
-    const sig = await send([init, ...(await fundIxs(owner, user, usdc))], [owner]);
-    o.log?.info('sub-account created and funded', { owner: owner.publicKey.toBase58(), subId, usdc, sig });
+    const info = await conn.getAccountInfo(user, 'confirmed');
+    if (!info) {
+      const init = await program.methods.initUser(subId).accountsPartial({ owner: owner.publicKey, payer: owner.publicKey, user }).instruction();
+      const first = Math.min(usdc, FUND_CHUNK);
+      const sig = await send([init, ...(await fundIxs(owner, user, first))], [owner]);
+      o.log?.info('sub-account created and funded', { owner: owner.publicKey.toBase58(), subId, usdc: first, sig });
+      lastTopUpCheck.set(user.toBase58(), 0);
+      if (first < usdc) await topUp(owner, user, usdc, true);
+      return user;
+    }
+    await topUp(owner, user, usdc);
     return user;
+  }
+  /**
+   * Devnet test USDC: refill an existing sub-account (reuse, no new rent) when its collateral
+   * drops below 60% of the target. Checked at most every 5 minutes per sub-account.
+   */
+  async function topUp(owner: Keypair, user: PublicKey, target: number, force = false): Promise<void> {
+    const key = user.toBase58();
+    if (!force && Date.now() - (lastTopUpCheck.get(key) ?? 0) < 5 * 60_000) return;
+    lastTopUpCheck.set(key, Date.now());
+    const u = await fetchUser(user);
+    if (!u) return;
+    const have = fromE6(u.collateralE6);
+    if (have >= 0.6 * target) return;
+    let need = Math.ceil(target - have);
+    while (need > 0) {
+      const amt = Math.min(need, FUND_CHUNK);
+      const sig = await send(await fundIxs(owner, user, amt), [owner]);
+      o.log?.info('sub-account topped up', { sub: key, usdc: amt, before: have, target, sig });
+      need -= amt;
+    }
   }
 
   // MM sub-account allocation
@@ -279,7 +309,7 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
     const mm = need(o.mm, 'mm');
     if (m.kind === 'perp') {
       const subId = 1 + assetId(m.asset);
-      return { subId, user: await ensureSub(mm, subId, o.mmPerpUsdc ?? 20_000) };
+      return { subId, user: await ensureSub(mm, subId, o.mmPerpUsdc ?? 100_000) };
     }
     if (!mmSubs.loaded) await loadMmSubs();
     let subId = mmSubs.byMarket.get(m.id);
@@ -287,7 +317,7 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
       subId = mmSubs.free.shift() ?? mmSubs.next++;
       mmSubs.byMarket.set(m.id, subId);
     }
-    return { subId, user: await ensureSub(mm, subId, o.mmOutcomeUsdc ?? 500) };
+    return { subId, user: await ensureSub(mm, subId, o.mmOutcomeUsdc ?? 2_500) };
   }
 
   // ---------------- Engine ----------------

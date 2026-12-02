@@ -14,8 +14,8 @@ test('perp quotes straddle the oracle, ladder outward, respect tick', () => {
   const q = perpQuotes(72.31, 0.02, 0, DEFAULT_PERP_QUOTES.SOL);
   const bids = q.filter((o) => o.side === 'bid').map((o) => o.price);
   const asks = q.filter((o) => o.side === 'ask').map((o) => o.price);
-  assert.equal(bids.length, 3);
-  assert.equal(asks.length, 3);
+  assert.equal(bids.length, DEFAULT_PERP_QUOTES.SOL.sizes.length);
+  assert.equal(asks.length, DEFAULT_PERP_QUOTES.SOL.sizes.length);
   assert.ok(Math.max(...bids) < 72.31 && Math.min(...asks) > 72.31);
   assert.ok(bids[0]! > bids[1]! && asks[0]! < asks[1]!);
   for (const p of [...bids, ...asks]) assert.equal(Number((p / 0.001).toFixed(6)) % 1, 0);
@@ -26,11 +26,28 @@ test('perp inventory skews quotes and switches off the growing side at the limit
   const flat = perpQuotes(72.31, 0.02, 0, cfg);
   const long = perpQuotes(72.31, 0.02, cfg.maxInventory / 2, cfg);
   assert.ok(long.find((o) => o.side === 'ask')!.price < flat.find((o) => o.side === 'ask')!.price, 'long → cheaper asks');
-  assert.ok(long.find((o) => o.side === 'bid')!.size < cfg.size);
+  assert.ok(long.find((o) => o.side === 'bid')!.size < cfg.sizes[0]!);
   const maxed = perpQuotes(72.31, 0.02, cfg.maxInventory, cfg);
   assert.ok(maxed.every((o) => o.side === 'ask'));
   const short = perpQuotes(72.31, 0.02, -cfg.maxInventory * 2, cfg);
   assert.ok(short.every((o) => o.side === 'bid'));
+});
+
+test('depth: one ~$10k order per side fits inside the perp ladder; 800 contracts per side on outcome books', () => {
+  for (const [asset, px, conf] of [['SOL', 72.31, 0.026], ['BTC', 59750, 44.65]] as const) {
+    const q = perpQuotes(px, conf, 0, DEFAULT_PERP_QUOTES[asset]);
+    assert.ok(q.length <= 8, 'fits one place_orders (≤ 8 orders)');
+    for (const side of ['bid', 'ask'] as const) {
+      const lv = q.filter((o) => o.side === side);
+      const notional = lv.reduce((s, o) => s + o.size * o.price, 0);
+      const worstBps = Math.max(...lv.map((o) => Math.abs(o.price / px - 1) * 1e4));
+      assert.ok(notional >= 10_000, `${asset} ${side} depth ${notional.toFixed(0)}`);
+      assert.ok(worstBps <= 30, `${asset} ${side} worst level ${worstBps.toFixed(1)} bps`);
+    }
+  }
+  const o = outcomeQuotes({ spot: 72.31, conf: 0.026, strike: 70, side: 'below', sigma: 0.74, tauSeconds: 86400, inventory: 0 }, DEFAULT_OUTCOME_QUOTES);
+  assert.ok(o.orders.length <= 8);
+  assert.equal(o.orders.filter((x) => x.side === 'ask').reduce((s, x) => s + x.size, 0), 800);
 });
 
 test('wide Pyth confidence widens the perp spread', () => {
