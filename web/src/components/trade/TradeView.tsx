@@ -35,8 +35,10 @@ export function TradeView({ asset }: { asset: Asset }) {
 
   const notional = Math.max(0, Number(amount) || 0);
   const q = useMemo(() => quote({ asset, side, notional, leverage, expiry, strike }, account, venue), [asset, side, notional, leverage, expiry, strike, account, venue]);
-  const pay = useMemo(() => (q ? payoff(q) : []), [q]);
-  const w = q?.with ?? null;
+  // the column shows the protection in force; when none is pre-selected (too dear), what the cheapest would take
+  const w = q?.with ?? q?.best ?? null;
+  const shown = useMemo(() => (q && w ? { ...q, with: w } : q), [q, w]);
+  const pay = useMemo(() => (shown ? payoff(shown) : []), [shown]);
 
   // above the plain limit the order only exists with protection: switch it on, and say so
   useEffect(() => {
@@ -50,8 +52,10 @@ export function TradeView({ asset }: { asset: Asset }) {
   const held = account.perps[asset];
   const opposite = held && (held.size > 0 ? "long" : "short") !== side;
   // protection that has nothing to do (no liquidation in range at this leverage) is not bought
-  const buying = protect && !!w && w.contracts > 0;
-  const col = q ? (protect && w ? w : q.without) : null;
+  const buying = protect && !!q?.with && q.with.contracts > 0;
+  // Protect is on, but no strike is worth pre-selecting and none was picked
+  const tooDear = protect && !!q && !q.with && !!q.best;
+  const col = q ? (buying && w ? w : q.without) : null;
   const need = q ? (buying ? q.need.with : q.need.without) : 0;
   const deposit = q ? (buying ? q.deposit.with : q.deposit.without) : 0;
 
@@ -117,7 +121,7 @@ export function TradeView({ asset }: { asset: Asset }) {
       label: busy ? "Opening…" : buying ? `Open ${side} with protection` : `Open ${side}`,
       onClick: submit,
       disabled: busy,
-      hint: buying ? "One signature opens the position and its protection together." : protect && w ? "At this leverage the position is not liquidated within the engine's range, so there is nothing to protect." : undefined,
+      hint: buying ? "One signature opens the position and its protection together." : tooDear ? "This opens the position without protection." : protect && w ? "At this leverage the position is not liquidated within the engine's range, so there is nothing to protect." : undefined,
     };
 
   return (
@@ -226,6 +230,7 @@ export function TradeView({ asset }: { asset: Asset }) {
         <div className={cx("grid transition-[grid-template-rows,opacity] duration-500 ease-out", protect ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0")} inert={!protect}>
           <div className="min-h-0 overflow-hidden">
             <div className="flex flex-col gap-4 pb-5">
+              {tooDear && <p className="text-[15px] font-medium leading-snug text-fg">No protection worth its price right now at this leverage. The cheapest that moves liquidation {pct(q!.targetRoom, 0)} away costs {pct(q!.best!.costPerDay, 2)} of the position a day. Pick a strike to buy it anyway.</p>}
               {q && q.options.length > 0 ? (
                 <>
                   <div className="flex flex-col gap-2">
@@ -234,7 +239,7 @@ export function TradeView({ asset }: { asset: Asset }) {
                     </Label>
                     <Choices
                       label="Protection strike"
-                      value={w?.market.strike ?? 0}
+                      value={q.with?.market.strike ?? 0}
                       onChange={setStrike}
                       options={q.options.map((o) => ({ value: o.market.strike, label: fmtPrice(asset, o.market.strike), hint: o.contracts > 0 ? usd(o.cost, true) : "—" }))}
                     />
@@ -283,7 +288,7 @@ export function TradeView({ asset }: { asset: Asset }) {
         {w && w.contracts > 0 && (
           <p className={cx("mt-3 font-mono text-[11px] leading-relaxed transition-colors duration-300", protect ? "text-fg-2" : "text-fg-3")}>
             {w.contracts} contracts of “{asset} {hurt} {fmtPrice(asset, w.market.strike)} at {when(w.market.expiry * 1000)}”, {cents(w.avgPrice)} each on the book (model value {cents(w.fair)}). Each pays $1 if that happens.{" "}
-            {w.sizedBy === "room" ? `Sized to add ${pct(q!.targetRoom, 0)} of room.` : w.sizedBy === "margin" ? `Sized to make ${lev(leverage)} possible.` : `The most this ticket buys at this strike.`}
+            {w.sizedBy === "room" ? `Protection sized to move your liquidation price at least ${pct(q!.targetRoom, 0)} away.` : w.sizedBy === "margin" ? `Protection sized to make ${lev(leverage)} possible.` : `The most this ticket buys at this strike.`}
           </p>
         )}
 

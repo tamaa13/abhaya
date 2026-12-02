@@ -92,7 +92,10 @@ export function Sections({ n }: { n: Night }) {
         <div className="mt-12 grid gap-x-[clamp(32px,6vw,96px)] gap-y-8 lg:grid-cols-[minmax(0,0.42fr)_minmax(0,1fr)]">
           <div>
             <h3 className="text-title font-medium text-fg">What that {usd(p.cost, true)} bought</h3>
-            <p className="mt-3 max-w-[36ch] text-[14px] leading-snug text-fg-2">The ticket picks the cheapest listed strike that moves liquidation {pct(q.targetRoom, 0)} further away, and buys the fewest contracts that do it.</p>
+            <p className="mt-3 max-w-[36ch] text-[14px] leading-snug text-fg-2">
+              The ticket picks the cheapest listed strike that moves liquidation {pct(q.targetRoom, 0)} further away, and buys the fewest contracts that do it.
+              {n.overCap ? " At that evening's quote this one costs more than the 1% a day the ticket pre-selects, so it would have been picked by hand." : ""}
+            </p>
           </div>
           <dl className="border-t border-rule">
             <Audit k="Contract">

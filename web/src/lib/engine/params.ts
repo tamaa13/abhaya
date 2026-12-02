@@ -46,6 +46,8 @@ export const LIQ_FEE = 0.01;
  * fail it. The buffer stays in the margin account, free, and comes back when the position is closed.
  */
 export const BUFFER = 0.005;
+/** the ticket only pre-selects protection that costs at most this share of the position per day; dearer has to be picked by hand */
+export const COST_CAP = 0.01;
 /** what switching auto-renew on sets as the most one renewal may spend: three times what the protection cost, at least $5 */
 export const rollCeiling = (cost: number) => Math.max(5, Math.ceil(cost * 3 * 100) / 100);
 /** a sub-account holds at most this many outcome positions (program UserAccount.legs) */

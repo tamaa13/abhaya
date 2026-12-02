@@ -42,7 +42,10 @@ export type Night = {
   sigma: number;
   /** the ticket's own answer at 20:00 UTC */
   quote: Quote;
+  /** the protection run through the night: the ticket's default, or (when none is cheap enough to be pre-selected) the cheapest that reaches the target */
   protection: Protection;
+  /** it costs more per day than the ticket pre-selects: it would have had to be picked by hand */
+  overCap: boolean;
   bare: Fate;
   covered: Fate;
   /** every strike listed that evening, priced by the same rule, and how each would have fared */
@@ -59,8 +62,8 @@ export function night(asset: Asset = "SOL"): Night {
   const v0 = venueAt(price, bars[open].t);
   const leverage = plainCap(v0.params[asset]);
   const q = quote({ asset, side: "long", notional: NOTIONAL, leverage, expiry: null, strike: null }, EMPTY_ACCOUNT, v0);
-  if (!q || !q.with) throw new Error("no protection listed for the 10 Oct 2025 open");
-  const protection = q.with;
+  const protection = q?.with ?? q?.best;
+  if (!q || !protection) throw new Error("no protection listed for the 10 Oct 2025 open");
 
   // the two accounts as they stand right after the order: the fee and the protection's cost have left the deposit
   const perp = { asset, size: q.size, entry: q.entry, openedAt: bars[open].t, bareLiquidation: q.without.liquidation };
@@ -96,6 +99,7 @@ export function night(asset: Asset = "SOL"): Night {
     sigma: sigma[asset],
     quote: q,
     protection,
+    overCap: !q.with,
     bare: run(bareAccount, q.without.liquidation),
     covered: run(withLegs(protection), protection.liquidation),
     alternatives: q.options.map((p) => ({ protection: p, fate: run(withLegs(p), p.liquidation) })),

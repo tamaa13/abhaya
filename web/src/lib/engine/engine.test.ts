@@ -8,7 +8,7 @@ import { mockVenue } from "@/lib/venue/mock";
 import { listedMarkets, outcomeBook, take, walk } from "@/lib/venue/sim";
 import * as engine from "./margin";
 import * as model from "./model";
-import { BUFFER, marginParams, plainCap, protectedCap } from "./params";
+import { BUFFER, COST_CAP, marginParams, plainCap, protectedCap } from "./params";
 import { payoff, quote } from "./quote";
 
 const NOW = 1_796_220_000; // 2 Dec 2026 13:20 UTC
@@ -65,8 +65,11 @@ test("the mock book is the market maker's quote: the ask is above the model valu
 for (const side of ["long", "short"] as const) {
   test(`ticket, ${side}: protection lowers the margin required and moves liquidation at least twice the scenario range further`, () => {
     const v = venue(72.4);
-    const q = quote({ asset: "SOL", side, notional: 500, leverage: 10, expiry: null, strike: null }, EMPTY_ACCOUNT, v)!;
+    // (priced with the best strike picked by hand, so the test holds whether or not it is cheap enough to be the default)
+    const best = quote({ asset: "SOL", side, notional: 500, leverage: 10, expiry: null, strike: null }, EMPTY_ACCOUNT, v)!.best!;
+    const q = quote({ asset: "SOL", side, notional: 500, leverage: 10, expiry: best.market.expiry, strike: best.market.strike }, EMPTY_ACCOUNT, v)!;
     const w = q.with!;
+    assert.equal(w.market.id, best.market.id);
     assert.ok(q.without.allowed && w.allowed && w.fillable);
     assert.ok(close(q.without.margin, q.notional / 10, 1e-9), "10x bare");
     assert.ok(w.margin < q.without.margin, "margin");
@@ -96,10 +99,11 @@ test("ticket: 15x SOL is refused without protection and accepted with it; 20x re
   const v = venue(72.4);
   const q15 = quote({ asset: "SOL", side: "long", notional: 500, leverage: 15, expiry: null, strike: null }, EMPTY_ACCOUNT, v)!;
   assert.equal(q15.without.allowed, false);
-  assert.equal(q15.with!.allowed, true);
+  assert.equal((q15.with ?? q15.best)!.allowed, true);
   const q20 = quote({ asset: "SOL", side: "long", notional: 500, leverage: 20, expiry: null, strike: null }, EMPTY_ACCOUNT, v)!;
-  assert.equal(q20.with!.allowed, true);
-  assert.ok(close(q20.with!.margin, q20.notional / 20, 1e-6));
+  const w20 = (q20.with ?? q20.best)!;
+  assert.equal(w20.allowed, true);
+  assert.ok(close(w20.margin, q20.notional / 20, 1e-6));
 });
 
 test("ticket: the size is a whole number of lots and the entry is the book's average, worse than the oracle price", () => {
@@ -108,8 +112,23 @@ test("ticket: the size is a whole number of lots and the entry is the book's ave
   assert.ok(q.entry > q.price && q.spread > 0 && q.fee > 0);
 });
 
+test("ticket: protection is only pre-selected when it costs at most 1% of the position a day; a pick by hand is always honoured", () => {
+  const v = venue(72.4);
+  const q = quote({ asset: "SOL", side: "long", notional: 500, leverage: 10, expiry: null, strike: null }, EMPTY_ACCOUNT, v)!;
+  assert.ok(q.best && q.best.reached, "the cheapest strike that reaches the target is always reported");
+  if (q.best.costPerDay <= COST_CAP) assert.equal(q.with, q.best);
+  else assert.equal(q.with, null, `best costs ${(q.best.costPerDay * 100).toFixed(2)}% a day: not pre-selected`);
+  const picked = quote({ asset: "SOL", side: "long", notional: 500, leverage: 10, expiry: q.best.market.expiry, strike: q.best.market.strike }, EMPTY_ACCOUNT, v)!;
+  assert.equal(picked.with?.market.id, q.best.market.id);
+  // the rule itself, on a book cheap enough: a far strike a week out, priced at a cent
+  const cheap = { ...v, book: () => ({ bids: [], asks: [{ price: 0.01, size: 10_000 }] }) };
+  const qc = quote({ asset: "SOL", side: "long", notional: 500, leverage: 10, expiry: null, strike: null }, EMPTY_ACCOUNT, cheap)!;
+  assert.ok(qc.with && qc.with.costPerDay <= COST_CAP && qc.with === qc.best);
+});
+
 test("payoff: protection pays its contracts past the strike and costs its price everywhere", () => {
-  const q = quote({ asset: "SOL", side: "long", notional: 500, leverage: 10, expiry: null, strike: null }, EMPTY_ACCOUNT, venue(72.4))!;
+  const q0 = quote({ asset: "SOL", side: "long", notional: 500, leverage: 10, expiry: null, strike: null }, EMPTY_ACCOUNT, venue(72.4))!;
+  const q = { ...q0, with: q0.with ?? q0.best };
   const pts = payoff(q);
   const lo = pts[0];
   const hi = pts[pts.length - 1];
@@ -121,7 +140,7 @@ test("payoff: protection pays its contracts past the strike and costs its price 
 test("account summary: equity counts legs at min(model, bid); maintenance equity at model value; free = equity - margin", () => {
   const v = venue(72.4);
   const q = quote({ asset: "SOL", side: "long", notional: 500, leverage: 10, expiry: null, strike: null }, EMPTY_ACCOUNT, v)!;
-  const w = q.with!;
+  const w = (q.with ?? q.best)!;
   const account: AccountState = {
     ...EMPTY_ACCOUNT,
     collateral: q.posted + q.buffer + q.spread,
