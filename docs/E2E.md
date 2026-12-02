@@ -85,9 +85,9 @@ Two demo accounts with the same perp position: twin **U** is unprotected near th
 | | |
 |---|---|
 | UI | Portfolio shows both twins' liquidation prices (P's further away). When the price crosses U's liquidation price, U shows "liquidated" and P shows "protection saved this position". |
-| Chain | The keeper's `liquidate(target = U's sub-account, perp_market, max_lots)` for each perp of U, largest first; the same call on P fails with `NotLiquidatable` (not sent, or sent and refused). |
-| Effect | U: `Liquidated{equity_before_e6 < mm_e6, lots, price_e6 = oracle, insurance_used_e6}`; U's perp → 0 lots; the liquidator's sub-account takes the lots at the oracle price; fee: half to the liquidator, half to the fee pool, paid only out of U's remaining equity. If U's equity is negative after its last perp is closed, the waterfall applies: insurance first (`insurance_used_e6`), then `SocializedLoss` to the opposite side, then `Config.bad_debt_e6`. P: unchanged. |
-| Pass | U was liquidated while P was not, at the same oracle price; `verify` passes afterwards (insurance balance reduced by exactly `insurance_used_e6`, if any). |
+| Chain | The keeper's `liquidate(target = U's sub-account, perp_market, max_lots)` for each perp of U (the other perp market passed writable if U rests orders there); then, if U is left with a cash shortfall, the keeper's `resolve_bankruptcy(U)`. The same `liquidate` on P fails with `NotLiquidatable` (not sent, or sent and refused). |
+| Effect | U: `Liquidated{equity_before_e6 < mm_e6, lots, price_e6 = oracle}`; U's resting perp orders cancelled on both markets; U's perp → 0 lots; the liquidator's sub-account takes the lots at the oracle price; fee: half to the liquidator, half to the fee pool, paid only out of U's remaining equity. If U's cash is then short, `resolve_bankruptcy` emits `BankruptcyResolved{deficit, insurance, socialized[2], bad_debt}` (+ `SocializedLoss` per asset), sets U's cash to its reservations and records `debt_e6`. P: unchanged. |
+| Pass | U was liquidated while P was not, at the same oracle price; `verify` passes afterwards (the insurance balance reduced by exactly `BankruptcyResolved.insurance_e6`, if any). |
 | Note | On devnet this needs a real price move across U's liquidation price (we can't set Pyth prices). The deterministic proof of the same mechanics is LiteSVM `tests/e2e.rs::protection_opens_and_saves_the_position` (at $69: protected E 123.4 vs MM 51.2; unprotected E 34.5 vs MM 51.75) and `bad_debt_gap_through_bankruptcy`. |
 
 ## F9. BTC paths

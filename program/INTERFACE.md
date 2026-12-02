@@ -1,4 +1,22 @@
-# Abhaya program interface (v0.3, 2 Dec 2026)
+# Abhaya program interface (v0.4, 3 Dec 2026)
+
+**v0.4 (second review, commit `4b53023`; no account size changes):**
+- **Resting perp orders must be backed by free cash:** (collateral − locked) ≥ Σ resting lots × oracle / lots_per_unit × (range + buffer + band) bps. Outcome-leg credit and unrealized profit don't count. Failure → `InsufficientCollateral`. Market makers: keep that much free USDC per perp quote book.
+- **`liquidate`** no longer takes `vault`, `insurance` or `token_program`; `config` is read-only. It cancels the target's resting orders on **every** perp market. If the target has orders on the other perp, pass that Market **writable** in remaining_accounts, otherwise `MissingMarginAccount`. It no longer covers any deficit; it records per-asset liquidation losses (`UserAccount.liq_loss_e6`, `liq_side`).
+- **New `resolve_bankruptcy`** (permissionless). Accounts: config, target, sol_perp_market, btc_perp_market (both mut), vault, insurance, token_program.
+  - Runs when the target holds no perp position and no resting perp order (`StillHasPositions` otherwise) and cash < locked (`NotBankrupt` otherwise).
+  - Waterfall: insurance, then socialized loss per asset weighted by `liq_loss_e6`, then `Config.bad_debt_e6`.
+  - The covered amount becomes `UserAccount.debt_e6`. Emits `BankruptcyResolved` (+ `SocializedLoss`).
+  - Keeper: call it right after the last liquidation of a bankrupt account.
+- **New `cancel_unbacked`** (permissionless). Accounts: config, target (mut), market (mut) + the target's margin context. It cancels the target's resting orders on that market if the target fails the initial check; otherwise `AccountHealthy`.
+- **`claim`** repays `debt_e6` first: the repayment goes to the market fee pool (then `sweep_fees` → insurance); emits `DebtRepaid`.
+- **Reduce-only perp orders** of an account below IM must keep equity ≥ 0 and must not lower E − MM (no dumping at the band edge). Otherwise `InsufficientMargin`.
+- **`roll_protection`:**
+  - The new market's expiry must exceed the old one by more than the new leg's roll window (`min(1 h, life/4)`); otherwise `WrongMarket`.
+  - The close sells exactly `contracts`; the rest of the old leg is kept to settle.
+- **`Settled`** has a new field `expiry_ts`.
+- **New errors** (appended): `StillHasPositions`, `NotBankrupt`, `AccountHealthy`.
+- **New UserAccount fields** (from reserved): `debt_e6`, `liq_loss_e6[2]`, `liq_side[2]`.
 
 **v0.3 (security fixes, commit `d9fa6e2`; no account size changes, new fields come from reserved bytes):**
 - **Perp price band.** Every perp order must be priced within ±2× the asset's IM buffer of the oracle (SOL ±5%, BTC ±2.5%); otherwise it fails with `BadPrice`. During matching, a resting order outside the band of the current oracle is **cancelled** (`OrderCancelled`), not filled. Pass the oracle in `remaining_accounts` for every perp order.
