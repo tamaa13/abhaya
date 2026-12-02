@@ -174,6 +174,25 @@ listing constants and the market maker's quote constants, so they move when ab-b
 The "$19 billion liquidated" figure is attributed to CoinGlass in the text but is not yet linked to a source page.
 To do before submission.
 
+## The docs
+
+`/docs` is built from Markdown files in three folders of the repository, merged by slug, a later folder winning:
+`web/content/docs`, then `bots/docs/site`, then `program/docs/site`. Each author writes in their own tree, and a real
+page replaces the placeholder that has its slug. **The 19 files in `web/content/docs` today are placeholders**: each
+names its page and says it is being written. `ABHAYA_DOCS_DIRS=<dir>:<dir>` adds folders, to preview pages before
+they are merged.
+
+- Frontmatter: `title` and `group` (required), `order`, `description`, optional `slug` (default: the file name) and
+  `code` (repository paths, listed at the foot as "In the code"). A file without a title or group is left out with a
+  warning. Groups, in order: Get started, Concepts, Reference, Operate, Background.
+- Body: plain Markdown with GFM. It is read with `marked`'s lexer and turned into React elements by
+  `src/components/docs/Markdown.tsx`: no HTML from a page is ever injected (an HTML block is shown as text), and only
+  `http(s)`, `mailto`, site paths and `#` anchors become links.
+- Pages are generated when the site is built (`generateStaticParams`, `dynamicParams = false`); nothing is read from
+  disk at request time. `/docs/<slug>/raw` is the page as Markdown ("View as Markdown", and for programs).
+- The page: the sidebar by group, "Copy page" (the page's Markdown), "On this page" following the scroll, previous
+  and next, light and dark. The pipeline is `src/lib/docs/` (tested).
+
 ## Design
 
 Tokens, type scale, rules and motion come from the Canary Court site (same owner). Fonts: Apfel Grotezk (SIL OFL,
