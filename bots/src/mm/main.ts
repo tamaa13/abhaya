@@ -4,7 +4,8 @@
  *
  *   pnpm mm            (ENGINE=anchor, needs the deployed program + funded MM sub-accounts)
  *   pnpm mm --dry-run  (SimEngine, real devnet prices)
- * Env: SOLANA_RPC_URL, MM_TICK_MS (3000), PRICE_SOURCE=sponsored|hermes
+ * Env: SOLANA_RPC_URL, MM_TICK_MS (3000), PRICE_SOURCE=sponsored|hermes,
+ *      MM_SCOPE=all (default) | perps | <comma-separated market ids>  (limit which books are quoted)
  */
 import type { Asset } from '@abhaya/shared';
 import type { Market } from '../chain/engine.ts';
@@ -26,7 +27,9 @@ const engine = await makeEngine('mm', conn, cluster, log);
 const oracleOf = async (a: Asset) => new PublicKey(await engine.oracleAccount(a));
 const prices = process.env.PRICE_SOURCE === 'hermes' ? hermesSource() : sponsoredSource(conn, 2000, oracleOf);
 const state = newMmState();
-log.info('mm up', { cluster, engine: engine.cluster, tickMs: TICK_MS });
+const scope = (process.env.MM_SCOPE ?? 'all').trim();
+const inScope = (m: Market) => scope === 'all' || (scope === 'perps' ? m.kind === 'perp' : scope.split(',').map((x) => x.trim()).includes(m.id));
+log.info('mm up', { cluster, engine: engine.cluster, tickMs: TICK_MS, scope });
 
 let stop = false;
 process.on('SIGINT', () => (stop = true));
@@ -37,7 +40,7 @@ while (!stop) {
   const started = Date.now();
   try {
     if (started - marketsAt > MARKETS_REFRESH_MS) {
-      markets = await engine.listMarkets();
+      markets = (await engine.listMarkets()).filter(inScope);
       marketsAt = started;
     }
     const wall = Math.floor(started / 1000);
