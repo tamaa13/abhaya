@@ -2,7 +2,6 @@
  * Create the bots' devnet keypairs (once) and optionally airdrop devnet SOL.
  *   keeper.json   keeper role: init/close markets, set σ, settle/claim cranks, liquidator, auto-roll
  *   mm.json       market maker owner (sub-accounts per market)
- *   replay.json   replay_authority: pushes the ReplayOracle
  * Stored OUTSIDE the repo in ~/.config/abhaya/bots/ (dir 0700, files 0600), or ABHAYA_KEYS_DIR.
  * Devnet/localnet only (cluster guard).
  *
@@ -13,7 +12,7 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { LAMPORTS_PER_SOL, Keypair } from '@solana/web3.js';
 import { connectGuarded, keyPath, keysDir, loadKeypair } from '../src/lib/cluster.ts';
 
-const ROLES = ['keeper', 'mm', 'replay'] as const;
+const ROLES = ['keeper', 'mm'] as const;
 mkdirSync(keysDir(), { recursive: true, mode: 0o700 });
 
 const { conn, cluster } = await connectGuarded();

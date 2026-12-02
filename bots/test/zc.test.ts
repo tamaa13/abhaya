@@ -16,7 +16,6 @@ test('IDL-derived UserAccount offsets equal the published memcmp offsets', () =>
   assert.equal(fieldOffset('UserAccount', 'owner'), USER_OFFSETS.owner);
   assert.equal(fieldOffset('UserAccount', 'sub_id'), USER_OFFSETS.subId);
   assert.equal(fieldOffset('UserAccount', 'has_perp'), USER_OFFSETS.hasPerp);
-  assert.equal(fieldOffset('UserAccount', 'replay'), USER_OFFSETS.replay);
   assert.equal(fieldOffset('UserAccount', 'collateral_e6'), USER_OFFSETS.collateral);
   assert.equal(fieldOffset('UserAccount', 'locked_e6'), USER_OFFSETS.locked);
   assert.equal(fieldOffset('UserAccount', 'roll_max_premium_e6'), USER_OFFSETS.rollMaxPremium);

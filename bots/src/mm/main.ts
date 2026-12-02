@@ -5,7 +5,6 @@
  *   pnpm mm            (ENGINE=anchor, needs the deployed program + funded MM sub-accounts)
  *   pnpm mm --dry-run  (SimEngine, real devnet prices)
  * Env: SOLANA_RPC_URL, MM_TICK_MS (3000), PRICE_SOURCE=sponsored|hermes
- * Replay markets are quoted by the replay service (it owns the replay clock).
  */
 import type { Asset } from '@abhaya/shared';
 import type { Market } from '../chain/engine.ts';
@@ -39,7 +38,7 @@ while (!stop) {
       marketsAt = started;
     }
     const wall = Math.floor(started / 1000);
-    const r = await mmTick({ engine, prices, log, assets: ASSETS, replay: false, clock: () => Math.floor(Date.now() / 1000) }, state, wall, markets);
+    const r = await mmTick({ engine, prices, log, assets: ASSETS, clock: () => Math.floor(Date.now() / 1000) }, state, wall, markets);
     if (r.requoted || r.pulled || r.errors.length) log.info('tick', { ...r, ms: Date.now() - started });
   } catch (e) {
     log.error('tick crashed', { err: errMsg(e) });

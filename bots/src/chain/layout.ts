@@ -9,12 +9,13 @@ import type { Asset, ExpirySeries, OutcomeSide } from '@abhaya/shared';
 export const PROGRAM_ID = new PublicKey(process.env.ABHAYA_PROGRAM_ID ?? 'VfmiYzf4agsZeQeSLtCNpjyubV7Qbe6fxaiiMkdLxRK');
 
 // ---------- enum codes ----------
-export function assetId(asset: Asset, replay: boolean): number {
-  return (asset === 'SOL' ? 0 : 1) + (replay ? 2 : 0);
+export function assetId(asset: Asset): number {
+  return asset === 'SOL' ? 0 : 1;
 }
-export function assetFromId(id: number): { asset: Asset; replay: boolean } {
-  if (id < 0 || id > 3) throw new RangeError(`bad asset id ${id}`);
-  return { asset: id % 2 === 0 ? 'SOL' : 'BTC', replay: id >= 2 };
+export function assetFromId(id: number): Asset {
+  if (id === 0) return 'SOL';
+  if (id === 1) return 'BTC';
+  throw new RangeError(`bad asset id ${id}`);
 }
 export const SIDE_CODE = { perp: 0, above: 1, below: 2 } as const;
 export function sideFromCode(c: number): OutcomeSide | 'perp' {
@@ -23,14 +24,18 @@ export function sideFromCode(c: number): OutcomeSide | 'perp' {
   if (c === 2) return 'below';
   throw new RangeError(`bad side code ${c}`);
 }
-export const SERIES_CODE: Readonly<Record<ExpirySeries | 'replay' | 'perp', number>> = {
+export const SERIES_CODE: Readonly<Record<ExpirySeries | 'perp', number>> = {
   perp: 0,
   'predict-hourly': 1,
   'protect-daily': 2,
   'protect-weekly': 3,
   'demo-10m': 4,
-  replay: 5,
 };
+export function seriesFromCode(c: number): ExpirySeries {
+  const hit = (Object.entries(SERIES_CODE) as Array<[ExpirySeries | 'perp', number]>).find(([k, v]) => v === c && k !== 'perp');
+  if (!hit) throw new RangeError(`bad series code ${c}`);
+  return hit[0] as ExpirySeries;
+}
 
 // ---------- units ----------
 export const E6 = 1_000_000;
@@ -91,15 +96,14 @@ export const configPda = () => pda([enc('config')]);
 export const usdcMintPda = () => pda([enc('usdc_mint')]);
 export const vaultPda = () => pda([enc('vault')]);
 export const insurancePda = () => pda([enc('insurance')]);
-export const replayOraclePda = () => pda([enc('replay_oracle')]);
 export function userPda(owner: PublicKey, subId: number): PublicKey {
   return pda([enc('user'), owner.toBuffer(), u16le(subId)]);
 }
-export function marketPda(asset: Asset, replay: boolean, side: OutcomeSide | 'perp', strikeE6: bigint, expiryTs: bigint): PublicKey {
-  return pda([enc('market'), Buffer.from([assetId(asset, replay)]), Buffer.from([SIDE_CODE[side]]), u64le(strikeE6), i64le(expiryTs)]);
+export function marketPda(asset: Asset, side: OutcomeSide | 'perp', strikeE6: bigint, expiryTs: bigint): PublicKey {
+  return pda([enc('market'), Buffer.from([assetId(asset)]), Buffer.from([SIDE_CODE[side]]), u64le(strikeE6), i64le(expiryTs)]);
 }
-export function perpMarketPda(asset: Asset, replay: boolean): PublicKey {
-  return marketPda(asset, replay, 'perp', 0n, 0n);
+export function perpMarketPda(asset: Asset): PublicKey {
+  return marketPda(asset, 'perp', 0n, 0n);
 }
 
 // ---------- UserAccount (1_120 bytes) ----------
@@ -108,7 +112,6 @@ export const USER_OFFSETS = {
   owner: 8,
   subId: 40,
   hasPerp: 42,
-  replay: 43,
   bump: 44,
   legCount: 45,
   collateral: 48,
@@ -147,7 +150,6 @@ export interface UserAccountRaw {
   owner: PublicKey;
   subId: number;
   hasPerp: boolean;
-  replay: boolean;
   legCount: number;
   collateralE6: bigint;
   lockedE6: bigint;
@@ -196,7 +198,6 @@ export function decodeUserAccount(d: Buffer): UserAccountRaw {
     owner: new PublicKey(d.subarray(O.owner, O.owner + 32)),
     subId: d.readUInt16LE(O.subId),
     hasPerp: d.readUInt8(O.hasPerp) === 1,
-    replay: d.readUInt8(O.replay) === 1,
     legCount: d.readUInt8(O.legCount),
     collateralE6: d.readBigInt64LE(O.collateral),
     lockedE6: d.readBigUInt64LE(O.locked),

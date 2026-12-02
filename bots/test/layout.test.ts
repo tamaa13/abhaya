@@ -20,11 +20,10 @@ import {
 } from '../src/chain/layout.ts';
 
 test('asset ids and round trips', () => {
-  assert.equal(assetId('SOL', false), 0);
-  assert.equal(assetId('BTC', false), 1);
-  assert.equal(assetId('SOL', true), 2);
-  assert.equal(assetId('BTC', true), 3);
-  for (let i = 0; i < 4; i++) assert.equal(assetId(assetFromId(i).asset, assetFromId(i).replay), i);
+  assert.equal(assetId('SOL'), 0);
+  assert.equal(assetId('BTC'), 1);
+  for (const i of [0, 1]) assert.equal(assetId(assetFromId(i)), i);
+  assert.throws(() => assetFromId(2));
 });
 
 test('ticks and lots: bids round down, asks up; exact for on-tick prices', () => {
@@ -45,9 +44,9 @@ test('PDAs are deterministic and distinct per seed', () => {
   assert.ok(userPda(owner, 0).equals(userPda(owner, 0)));
   assert.ok(!userPda(owner, 0).equals(userPda(owner, 1)));
   const T = BigInt(Date.UTC(2026, 11, 3, 8) / 1000);
-  const a = marketPda('SOL', false, 'below', toE6(69), T);
-  assert.ok(!a.equals(marketPda('SOL', true, 'below', toE6(69), T)), 'replay asset id differs');
-  assert.ok(!a.equals(marketPda('SOL', false, 'above', toE6(69), T)));
+  const a = marketPda('SOL', 'below', toE6(69), T);
+  assert.ok(!a.equals(marketPda('BTC', 'below', toE6(69), T)));
+  assert.ok(!a.equals(marketPda('SOL', 'above', toE6(69), T)));
   assert.ok(PublicKey.isOnCurve(a.toBytes()) === false);
   assert.equal(PROGRAM_ID.toBase58(), 'VfmiYzf4agsZeQeSLtCNpjyubV7Qbe6fxaiiMkdLxRK');
 });

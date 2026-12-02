@@ -9,13 +9,12 @@
  */
 import type { Asset, ExpirySeries, OutcomeSide } from '@abhaya/shared';
 
-export type Series = ExpirySeries | 'replay';
+export type Series = ExpirySeries;
 
 export interface PerpMarket {
   kind: 'perp';
   id: string;
   asset: Asset;
-  replay: boolean;
   /** Unix seconds of the last funding crank. */
   lastFundingTs: number;
 }
@@ -28,7 +27,6 @@ export interface OutcomeMarket {
   strike: number;
   expiry: number;
   series: Series;
-  replay: boolean;
   /** Per-market σ override, if any. */
   sigma?: number;
   settled: boolean;
@@ -49,8 +47,7 @@ export interface NewOutcomeMarket {
   strike: number;
   expiry: number;
   series: Series;
-  replay?: boolean;
-  /** Per-market σ override (replay markets use the fixture's pre-event realized vol). */
+  /** Per-market σ override (0/undefined = the asset's σ). */
   sigma?: number;
 }
 
@@ -109,26 +106,12 @@ export interface AccountSnapshot {
 export interface SettlementPrice {
   asset: Asset;
   expiry: number;
-  /**
-   * 'pyth-sponsored': the Pyth-sponsored PriceUpdateV2 account (`priceAccount`), with
-   *   publish_time ≥ expiry (the first one the keeper sees).
-   * 'replay': the program's ReplayOracle for `asset` (replay markets only).
-   */
-  kind: 'pyth-sponsored' | 'replay';
-  priceAccount?: string;
+  /** The Pyth-sponsored PriceUpdateV2 account, with publish_time ≥ expiry (the first one the keeper sees). */
+  priceAccount: string;
   price: number;
   publishTime: number;
   /** publish_time > expiry + window: still a Pyth-verified price, settled with the program's `late` flag + event. */
   late: boolean;
-}
-
-export interface ReplayPricePoint {
-  asset: Asset;
-  price: number;
-  /** Replay (historical) unix seconds: the program's replay clock. */
-  replayTs: number;
-  /** Open time of the historical 1-minute bar this price comes from. */
-  sourceTs?: number;
 }
 
 export interface Engine {
@@ -163,7 +146,4 @@ export interface Engine {
   /** Close perp inventory the keeper's liquidator sub-accounts took over (IOC, reduce-only). */
   unwindLiquidatorInventory(): Promise<string[]>;
   rollProtection(accountAddress: string, fromMarketId: string, toMarketId: string): Promise<string>;
-
-  /** Replay mode: write the ReplayOracle(s) and advance the replay clock, one tx. */
-  pushReplayPrices(points: ReplayPricePoint[], opts?: { reset?: boolean }): Promise<string>;
 }

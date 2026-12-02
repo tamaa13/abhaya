@@ -157,3 +157,14 @@ export function fieldOffset(account: string, field: string): number {
   if (!f) throw new Error(`${account}.${field} not in IDL`);
   return 8 + f.offset;
 }
+
+/** Decode only the top-level fields that fit in `data` (for dataSlice'd reads such as Market headers). */
+export function decodeAccountPartial<T = { [k: string]: Decoded }>(account: string, data: Buffer): T {
+  if (!data.subarray(0, 8).equals(discriminator(account))) throw new Error(`not a ${account} account (discriminator mismatch)`);
+  const out: { [k: string]: Decoded } = {};
+  for (const f of structOffsets(account).fields) {
+    if (f.name.startsWith('_') || 8 + f.offset + f.size > data.length) continue;
+    out[f.name] = decodeType(f.type, data, 8 + f.offset);
+  }
+  return out as T;
+}

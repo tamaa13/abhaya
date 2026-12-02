@@ -1,7 +1,6 @@
 /**
  * One keeper pass: list → settle → fund → liquidate → roll → close. Each step is isolated
- * so one failing RPC call never stops the others. Replay markets are left to the replay
- * feeder (it owns the replay clock).
+ * so one failing RPC call never stops the others.
  */
 import type { Asset } from '@abhaya/shared';
 import type { Engine, Market } from '../chain/engine.ts';
@@ -78,7 +77,6 @@ export async function keeperTick(d: KeeperDeps, now: number): Promise<TickReport
   });
 
   for (const g of dueForSettlement(markets, now)) {
-    if (g.replay) continue;
     await step(`settle ${g.asset}@${g.expiry}`, async () => {
       const s = await d.settlement.resolve(g.asset, g.expiry);
       if (s.status === 'wait') return;
@@ -91,7 +89,7 @@ export async function keeperTick(d: KeeperDeps, now: number): Promise<TickReport
   }
 
   for (const m of markets) {
-    if (m.kind !== 'perp' || m.replay || !fundingDue(m.lastFundingTs, now)) continue;
+    if (m.kind !== 'perp' || !fundingDue(m.lastFundingTs, now)) continue;
     await step(`funding ${m.id}`, async () => {
       const sig = await d.engine.crankFunding(m.id);
       r.funded++;
@@ -102,8 +100,7 @@ export async function keeperTick(d: KeeperDeps, now: number): Promise<TickReport
   await step('liquidations+rolls', async () => {
     if (!haveAll) return;
     const byId = new Map(markets.map((m) => [m.id, m]));
-    // Replay accounts are valued at replay prices by the replay service, never at live spot.
-    const accounts = (await d.engine.listAccounts()).filter((a) => !a.perp || byId.get(a.perp.marketId)?.replay !== true);
+    const accounts = await d.engine.listAccounts();
     const cands = scanLiquidations(accounts, { now, spot: spot as Record<Asset, number>, sigma: sigma as Record<Asset, number>, markets: byId });
     for (const c of cands.slice(0, d.maxLiquidationsPerTick ?? 5)) {
       await step(`liquidate ${c.address}`, async () => {
@@ -127,7 +124,7 @@ export async function keeperTick(d: KeeperDeps, now: number): Promise<TickReport
     if (sigs.length) d.log.info('liquidator inventory unwound', { sigs });
   });
 
-  // Claim every holder of a settled market (live and replay), then close it for rent.
+  // Claim every holder of a settled market, then close it for rent.
   for (const m of markets) {
     if (m.kind !== 'outcome' || !m.settled || (m.holders ?? 0) === 0) continue;
     await step(`claim ${m.id}`, async () => {

@@ -92,7 +92,7 @@ function rollFamily(series: OutcomeMarket['series']): string | null {
  * program enforces the user's max premium per contract.
  */
 export function planRolls(accounts: readonly AccountSnapshot[], markets: readonly Market[], now: number): RollAction[] {
-  const outcomes = markets.filter((m): m is OutcomeMarket => m.kind === 'outcome' && !m.settled && !m.replay);
+  const outcomes = markets.filter((m): m is OutcomeMarket => m.kind === 'outcome' && !m.settled);
   const actions: RollAction[] = [];
   for (const a of accounts) {
     if (!a.autoRoll?.enabled) continue;
@@ -100,7 +100,7 @@ export function planRolls(accounts: readonly AccountSnapshot[], markets: readonl
       if (pos.yes <= 0) continue;
       const m = outcomes.find((x) => x.id === pos.marketId);
       const family = m ? rollFamily(m.series) : null;
-      if (!m || family === null || m.series === 'replay') continue;
+      if (!m || family === null) continue;
       // Only roll while the perp it protects is still open (long ↔ below, short ↔ above).
       const perp = a.perp;
       if (!perp || perp.asset !== m.asset || perp.size === 0) continue;

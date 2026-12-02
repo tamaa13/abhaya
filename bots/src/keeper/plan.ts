@@ -65,7 +65,7 @@ export interface PlanInput {
  */
 export function planNewMarkets(input: PlanInput): NewOutcomeMarket[] {
   const listed = new Set<string>();
-  for (const m of input.existing) if (m.kind === 'outcome' && !m.replay) listed.add(`${m.asset}:${m.expiry}`);
+  for (const m of input.existing) if (m.kind === 'outcome') listed.add(`${m.asset}:${m.expiry}`);
   const members = new Map<number, SeriesConfig[]>();
   for (const cfg of input.series) {
     if (!cfg.enabled) continue;
@@ -96,24 +96,21 @@ export function planNewMarkets(input: PlanInput): NewOutcomeMarket[] {
 export interface SettlementGroup {
   asset: Asset;
   expiry: number;
-  replay: boolean;
   marketIds: string[];
 }
 
 /**
- * Unsettled outcome markets past expiry, grouped by (asset, expiry, replay) so one price
- * account settles the whole ladder. `graceSeconds` waits for Pyth to publish at/after T.
+ * Unsettled outcome markets past expiry, grouped by (asset, expiry) so one price account
+ * settles the whole ladder. `graceSeconds` waits for Pyth to publish at/after T.
  */
-export function dueForSettlement(markets: readonly Market[], now: number, graceSeconds = 5, replayNow?: Partial<Record<Asset, number>>): SettlementGroup[] {
+export function dueForSettlement(markets: readonly Market[], now: number, graceSeconds = 5): SettlementGroup[] {
   const groups = new Map<string, SettlementGroup>();
   for (const m of markets) {
-    if (m.kind !== 'outcome' || m.settled) continue;
-    const clock = m.replay ? replayNow?.[m.asset] : now - graceSeconds;
-    if (clock === undefined || m.expiry > clock) continue;
-    const k = `${m.asset}:${m.expiry}:${m.replay}`;
+    if (m.kind !== 'outcome' || m.settled || m.expiry > now - graceSeconds) continue;
+    const k = `${m.asset}:${m.expiry}`;
     let g = groups.get(k);
     if (!g) {
-      g = { asset: m.asset, expiry: m.expiry, replay: m.replay, marketIds: [] };
+      g = { asset: m.asset, expiry: m.expiry, marketIds: [] };
       groups.set(k, g);
     }
     g.marketIds.push(m.id);

@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-export type BotRole = 'keeper' | 'mm' | 'replay';
+export type BotRole = 'keeper' | 'mm';
 
 /** Keys live outside the repo: ~/.config/abhaya/bots/<role>.json (0600), or ABHAYA_KEYS_DIR. */
 export function keysDir(): string {

@@ -15,7 +15,6 @@ import type {
   OutcomeMarket,
   PerpMarket,
   QuoteOrder,
-  ReplayPricePoint,
   SettlementPrice,
 } from './engine.ts';
 
@@ -42,11 +41,9 @@ export function simEngine(opts: { sigma?: Partial<Record<Asset, number>>; now?: 
     return `sim:${++n}`;
   };
   for (const asset of ['SOL', 'BTC'] as const) {
-    for (const replay of [false, true]) {
-      const id = `${asset}-PERP${replay ? '-REPLAY' : ''}`;
-      const m: PerpMarket = { kind: 'perp', id, asset, replay, lastFundingTs: now() };
-      markets.set(id, m);
-    }
+    const id = `${asset}-PERP`;
+    const m: PerpMarket = { kind: 'perp', id, asset, lastFundingTs: now() };
+    markets.set(id, m);
   }
 
   return {
@@ -61,9 +58,9 @@ export function simEngine(opts: { sigma?: Partial<Record<Asset, number>>; now?: 
     async createOutcomeMarkets(list: NewOutcomeMarket[]) {
       const sigs: string[] = [];
       for (const m of list) {
-        const id = `${m.asset}-${m.side}-${m.strike}-${m.expiry}${m.replay ? '-R' : ''}`;
+        const id = `${m.asset}-${m.side}-${m.strike}-${m.expiry}`;
         if (markets.has(id)) continue;
-        const om: OutcomeMarket = { kind: 'outcome', id, settled: false, replay: m.replay ?? false, ...m };
+        const om: OutcomeMarket = { kind: 'outcome', id, settled: false, ...m };
         markets.set(id, om);
         sigs.push(sig('createOutcomeMarket', { id }));
       }
@@ -92,7 +89,7 @@ export function simEngine(opts: { sigma?: Partial<Record<Asset, number>>; now?: 
         m.closable = true;
         m.holders = 0;
       }
-      return sig('settleOutcomes', { ids, price: price.price, publishTime: price.publishTime, late: price.late, priceKind: price.kind });
+      return sig('settleOutcomes', { ids, price: price.price, publishTime: price.publishTime, late: price.late, priceAccount: price.priceAccount });
     },
     async claimAll(id) {
       const m = markets.get(id);
@@ -133,9 +130,6 @@ export function simEngine(opts: { sigma?: Partial<Record<Asset, number>>; now?: 
     },
     async rollProtection(address, from, to) {
       return sig('rollProtection', { address, from, to });
-    },
-    async pushReplayPrices(points: ReplayPricePoint[], o?: { reset?: boolean }) {
-      return sig('pushReplayPrices', { points, reset: o?.reset ?? false });
     },
   };
 }

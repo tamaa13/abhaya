@@ -11,7 +11,7 @@ export function engineKind(argv = process.argv): 'sim' | 'anchor' {
   return process.env.ENGINE === 'sim' ? 'sim' : 'anchor';
 }
 
-export async function makeEngine(role: 'keeper' | 'mm' | 'vol' | 'replay'): Promise<Engine> {
+export async function makeEngine(role: 'keeper' | 'mm' | 'vol'): Promise<Engine> {
   if (engineKind() === 'sim') return simEngine();
   throw new Error(
     `ENGINE=anchor for ${role}: the Anchor adapter lands when ab-program publishes the IDL. ` +

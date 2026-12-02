@@ -46,7 +46,6 @@ export function sponsoredSettlement(conn: Connection, window = DEFAULT_SETTLEMEN
         price: {
           asset,
           expiry,
-          kind: 'pyth-sponsored',
           priceAccount: sponsoredFeedAddress(asset).toBase58(),
           price: u.price,
           publishTime: u.publishTime,

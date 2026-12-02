@@ -7,14 +7,13 @@ Off-chain services for Abhaya, written in TypeScript and run on Node 24 with pnp
 | **keeper** | Lists outcome markets on schedule (Predict hourly; Protect daily + weekly; 10-minute demo series with `DEMO_MODE=1`). Settles them at expiry with the Pyth price, cranks hourly funding, scans for liquidations, auto-rolls opted-in protection, and closes settled markets to reclaim rent. | `src/keeper/main.ts` |
 | **mm** | Market maker. Quotes SOL-PERP and BTC-PERP around Pyth with inventory limits, and quotes every outcome book around the lognormal fair value ± a spread. | `src/mm/main.ts` |
 | **vol** | Posts σ per asset: 30-day realized vol of hourly closes. | `src/vol/main.ts` |
-| **replay** | Drives the **"Replay 10 Oct 2025"** markets with real historical prices on a replay clock. | `src/replay/main.ts` |
 | **@abhaya/shared** | Pure math that `web/` imports too: outcome fair value, margin credit, the reference scenario margin, realized vol, strike ladders, expiry schedule and Pyth feed IDs. | `shared/src/index.ts` |
 
 ## Status (be precise about what runs today)
 
 - **Runs today, against real devnet prices, with `--dry-run`:** every service. Dry-run uses `SimEngine`, an in-memory stand-in for the program (see [Mocks](#mocks-and-fallbacks)). It records what the bots *would* send. It does no matching and no margin.
 - **Pending:** the Anchor adapter (`ENGINE=anchor`, the default). It lands when ab-program publishes the IDL. Until then `ENGINE=anchor` exits with an explicit error (`src/chain/index.ts`). The bots code against `src/chain/engine.ts`, so the adapter is a thin translation layer.
-- **Tests:** `pnpm test` runs 49 tests, covering the shared math, keeper planning, settlement, MM quoting, the replay player and the cluster guard.
+- **Tests:** `pnpm test` runs 55 tests, covering the shared math, keeper planning, settlement, MM quoting, the program layout and decoder, the 10 Oct 2025 fixture numbers and the cluster guard.
 
 ## Quick start
 
@@ -27,11 +26,10 @@ pnpm test && pnpm typecheck
 pnpm keeper --dry-run         # lists the upcoming ladders off live devnet prices (50 markets at 14:08Z on 2 Dec), then settles as expiries pass
 pnpm mm --dry-run             # quotes the two perps (SimEngine has no outcome markets of its own)
 pnpm vol --dry-run --once     # σ from Coinbase hourly closes
-REPLAY_SPEED=900 pnpm replay --dry-run   # whole 2-hour replay in ~8 s
 
 pnpm spike:pyth               # Pyth feed IDs, Hermes latest/historical (key), devnet sponsored feeds
 pnpm sample:sponsored 90      # measure the sponsored-feed update cadence
-pnpm fixture:replay           # re-fetch the 10–11 Oct 2025 fixtures + cross-check report
+pnpm fixture:oct10            # re-fetch the 10–11 Oct 2025 fixtures + cross-check report
 ```
 
 Every service refuses to run unless the RPC's genesis hash is devnet or a local validator; mainnet and testnet are rejected (`src/lib/cluster.ts:18`). Logs are one JSON object per line.
@@ -69,7 +67,6 @@ Every service refuses to run unless the RPC's genesis hash is devnet or a local 
 
 **4. Liquidations** (`src/keeper/risk.ts`)
 - A pre-filter using the shared margin model picks accounts with equity < MM, worst first, at most 5 per tick. The program re-checks each one.
-- Replay accounts are skipped here; the replay service values them at replay prices.
 
 **5. Auto-roll**
 - Only for accounts that opted in on-chain.
@@ -110,25 +107,6 @@ Every service refuses to run unless the RPC's genesis hash is devnet or a local 
 - **Clamp:** σ is clamped to [0.2, 3.0].
 - **When it posts:** on start, on a ≥2% change, or at least every 6 h.
 - **Dry run on 2 Dec 2026:** SOL 0.737 and BTC 0.582, from 720 Coinbase hourly bars.
-
-### replay
-
-**Command:** `pnpm replay [--dry-run]`. The logic is in `src/replay/main.ts` and `src/replay/player.ts`.
-
-**Defaults**
-- Window: 10 Oct 2025 20:30 to 22:30 UTC, played at 10× (12 minutes of wall time).
-- Source: Coinbase 1-minute bars.
-- Expiries: every 30 replay-minutes (21:00, 21:30, 22:00, 22:30).
-- Strikes: "below K" at −10%, −7.5%, −5%, −2.5% and 0% of the 20:30 price.
-- σ: the fixture's pre-event 30-day vol, SOL 62.2% and BTC 28.2%.
-
-**Settlement**
-- On crossing an expiry, it first pushes the price **at** T, then settles that expiry, then moves on: the replay analogue of "first update at or after T".
-- In the dry run at 900×, SOL settled at 197.12 / 190.01 / 200.01 / 193.10.
-
-**Other duties.** It also cranks replay funding, liquidates replay accounts at replay prices, and quotes the replay books.
-
-**Env:** `REPLAY_SOURCE`, `REPLAY_PATH=ohlc|close`, `REPLAY_SPEED`, `REPLAY_START`, `REPLAY_END`, `REPLAY_TICK_MS`, `REPLAY_EXPIRY_EVERY`.
 
 ### @abhaya/shared (for web)
 
@@ -185,7 +163,9 @@ Measured cadence over 90 s on 2 Dec 2026 (`scripts/sample-sponsored.ts`): **SOL 
 
 **Residual risk, disclosed.** Settlement is permissionless. Within [T, T+120 s] there are ~3–4 SOL updates (~1–2 BTC), so a settler who waits could choose among them. The keeper settles on the first one, and the first settlement is final.
 
-### Replay: Coinbase primary, Binance cross-check
+### 10 Oct 2025 fixtures (landing page): Coinbase primary, Binance cross-check
+
+The live product has no replay mode (removed by Tama on 2 Dec 2026). These fixtures stay as reference data: the web landing page computes its static "10 Oct 2025" numbers from them with `@abhaya/shared`, and `test/fixtures.test.ts` pins the quoted numbers to the raw bars. (The `replay-` file prefix is historical.)
 
 **Fixtures.** `fixtures/replay-2025-10-10.{coinbase,binance}.json` hold 1-minute bars for 10 Oct 2025 00:00Z to 12 Oct 2025 00:00Z:
 - 2,880 bars per asset per source, no gaps.
@@ -203,8 +183,8 @@ Measured cadence over 90 s on 2 Dec 2026 (`scripts/sample-sponsored.ts`): **SOL 
   - **BTC**, max divergence at **21:19Z**: Coinbase **108,922.31** vs Binance **103,975.26**, a **4.5%** gap.
   - Crash lows: SOL Coinbase 176.85 (21:25Z) vs Binance 168.79 (21:28Z); BTC Coinbase 107,000 (21:26Z) vs Binance 102,000 (21:20Z).
 - Wicks are venue-specific, and that is how traders get "liquidated by a wick".
-- A blend of the two would be a price that never traded anywhere, so the replay uses one venue: Coinbase, which is USD-quoted like Pyth's USD feeds.
-- The SOL wick in the replay: 207.56 at 20:45Z → 176.85 at 21:25Z (−14.8% in 40 minutes) → back to ~200 by 21:45Z.
+- A blend of the two would be a price that never traded anywhere, so the landing page quotes one venue: Coinbase, which is USD-quoted like Pyth's USD feeds.
+- The Coinbase SOL wick: 207.56 at 20:45Z → 176.85 at 21:25Z (−14.8% in 40 minutes) → back to ~200 by 21:45Z.
 
 **30-day realized vol** (1h closes, Coinbase / Binance):
 
@@ -213,11 +193,7 @@ Measured cadence over 90 s on 2 Dec 2026 (`scripts/sample-sponsored.ts`): **SOL 
 | Before the event (to 10 Oct 2025) | 62.2% / 62.3% | 28.2% / 28.0% |
 | Trailing (to 2 Dec 2026) | 73.7% / 73.5% | 58.2% / 57.9% |
 
-**Why not Pyth for the replay?**
-- Historical Pyth data now needs a key (above).
-- October 2025 Pyth updates can no longer pass on-chain verification. Per ab-program's spike (`program/README.md`, "Settlement at an exact timestamp"), the Pyth receiver's Wormhole guardian sets were re-created on 26 Aug 2026.
-- So replay markets read a **ReplayOracle** written by the replay authority, on a **replay clock**, not Pyth.
-- Replay markets are labelled as a replay everywhere.
+**Why not Pyth for these numbers?** Historical Pyth data now needs a key (above), and October 2025 Pyth updates can no longer pass on-chain verification. Per ab-program's spike (`program/README.md`, "Settlement at an exact timestamp"), the Pyth receiver's Wormhole guardian sets were re-created on 26 Aug 2026.
 
 ## Mocks and fallbacks
 
@@ -227,9 +203,7 @@ Every one is listed here, per the repo rules.
 |---|---|---|
 | `SimEngine`, an in-memory program stand-in (no matching, no margin) | `src/chain/sim.ts` | unit tests and `--dry-run` only; never the demo or any claim |
 | Devnet sponsored Pyth accounts instead of posting a Hermes update for T | `src/keeper/settlement.ts` | live settlement (no Pyth key) |
-| Coinbase/Binance public candles instead of Pyth history | `src/lib/candles.ts`, `src/vol/estimate.ts` | replay fixture, σ |
-| Replay prices from Coinbase via the ReplayOracle, not Pyth | `src/replay/*` | "Replay 10 Oct 2025" mode only |
-| `ohlc` replay path assumes intra-minute order: O→H→L→C for down bars, O→L→H→C for up bars (`REPLAY_PATH=close` uses closes only) | `src/replay/player.ts:29` | showing wicks inside a minute |
+| Coinbase/Binance public candles instead of Pyth history | `src/lib/candles.ts`, `src/vol/estimate.ts` | 10 Oct 2025 fixtures, σ |
 | Float mirror of the program's fixed-point margin (constants per `program/INTERFACE.md` v0 §4) | `shared/src/margin.ts`, `shared/vectors/abhaya-math.json` | web previews and keeper pre-filter only; the program decides |
 
 ## Proof index
@@ -246,5 +220,5 @@ Every one is listed here, per the repo rules.
 | Settlement: first update ≥ T, `late` past T+120 s, no admin price | `test/keeper.test.ts:110`, `:121` |
 | Keeper end to end on SimEngine (list → settle → fund → close) | `test/keeper.test.ts:121` |
 | MM pulls quotes on stale price and near expiry | `test/mm.test.ts:73` |
-| Replay path never invents prices; real wick in the fixture | `test/replay.test.ts:18`, `:36` |
+| 10 Oct 2025 numbers (wick, venue divergence) match the raw fixture bars | `test/fixtures.test.ts:29`, `:38` |
 | Mainnet refused | `test/infra.test.ts:6` |

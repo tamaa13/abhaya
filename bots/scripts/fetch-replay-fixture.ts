@@ -1,5 +1,6 @@
 /**
- * Day-1 spike (b): 1-minute SOL and BTC for the 10–11 Oct 2025 liquidation event, from two
+ * 10 Oct 2025 fixtures (Day-1 spike b; now used for landing-page numbers): 1-minute SOL and BTC
+ * for the 10–11 Oct 2025 liquidation event, from two
  * independent public sources (Coinbase USD, Binance USDT), cross-checked, plus 30-day
  * realized volatility. With PYTH_API_KEY set, also fetches the Pyth Pro history.
  *
@@ -9,7 +10,7 @@
  *   bots/fixtures/replay-2025-10-10.pyth.json        (only with PYTH_API_KEY)
  *   bots/fixtures/replay-2025-10-10.diff.md          (cross-check report)
  *
- * Run: pnpm fixture:replay
+ * Run: pnpm fixture:oct10
  */
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
@@ -75,7 +76,7 @@ function summary(c: Candle[]) {
 
 function fixture(name: string, provider: string, perAsset: Record<string, unknown>) {
   return {
-    description: `Real SOL and BTC prices for the 10 Oct 2025 liquidation event (${provider}). Drives the "Replay 10 Oct 2025" mode; clearly a replay, not live data.`,
+    description: `Real SOL and BTC prices for the 10 Oct 2025 liquidation event (${provider}). Historical reference data for the landing page (static numbers computed with @abhaya/shared); not live data.`,
     source: name,
     provider,
     fetchedAt: new Date().toISOString(),
@@ -231,7 +232,7 @@ const md: string[] = [
   '**Reading this report:**',
   '- Outside the crash the two venues agree within a few bps, and the lag check finds the best fit at 0 minutes, so the series are aligned.',
   '- During 20:50–22:30Z they genuinely diverged, by up to ~10% for SOL: venues dislocated during the cascade.',
-  '- That divergence is a property of the event, not a data error, and it is why the replay uses ONE venue (see bots/README.md) rather than a blend that never traded anywhere.',
+  '- That divergence is a property of the event, not a data error, and it is why the landing page quotes ONE venue (Coinbase, see bots/README.md) rather than a blend that never traded anywhere.',
   '',
 ];
 for (const asset of ASSETS) {
