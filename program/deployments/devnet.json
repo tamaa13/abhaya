@@ -2,10 +2,10 @@
   "program": "VfmiYzf4agsZeQeSLtCNpjyubV7Qbe6fxaiiMkdLxRK",
   "cluster": "devnet",
   "current": {
-    "commit": "d9fa6e2",
-    "sha256": "8443bdc91442e75348bdc4d617e076bc25cc3160334e33aa371c8fe807941fe7",
-    "so_bytes": 532496,
-    "upgrade_tx": "wwGxcfVSwp8CPXkeqRdBCd3wiFRavsdHjVXC3LpAufHwGygTgNjzmVgjYfvvs17D6RaAvtNwRaqp6EJdSFePukv"
+    "commit": "4b53023",
+    "sha256": "33babe27ad0010751f678c50cc69c356b155d56bd6eab5503ebf2a4ca909e4f6",
+    "so_bytes": 560328,
+    "upgrade_tx": "3CVCrG6xsUfmFRS8RyFsUE5xpEaCp58f6sWWgZkJZEUoh4KbfSpw47q34KNqYUchjSjs2448fvLY82oWpa4MXGUw"
   },
   "steps": [
     {
@@ -281,6 +281,24 @@
       "imWithoutE6": "107868420",
       "imWithE6": "68697102",
       "depositUsdc": 100
+    },
+    {
+      "step": "r2_refused_unbacked_resting_bid_0.02btc",
+      "sig": "5mBboqdihijXUxUcWtbDGq1ZBrhZMDs6REWn1ijH8EV81d7WAGswuxqN7E74BTqwyDMiNRUYwQVyeDpnsWzBXZFp",
+      "explorer": "https://explorer.solana.com/tx/5mBboqdihijXUxUcWtbDGq1ZBrhZMDs6REWn1ijH8EV81d7WAGswuxqN7E74BTqwyDMiNRUYwQVyeDpnsWzBXZFp?cluster=devnet",
+      "at": "2026-12-02T17:04:37.384Z",
+      "btcBidTicks": 592832,
+      "lots": 200,
+      "outcome": "refused: insufficientCollateral"
+    },
+    {
+      "step": "r2_accepted_cash_backed_bid_0.001btc",
+      "sig": "W1hgQVU6okmkZ2oCtUfssgnZWCrVCaoa7p4MFLv8x4TLRRnzjRVmXBrLsaLedgkxbU5RZrVf6PNUunqArpAComi",
+      "explorer": "https://explorer.solana.com/tx/W1hgQVU6okmkZ2oCtUfssgnZWCrVCaoa7p4MFLv8x4TLRRnzjRVmXBrLsaLedgkxbU5RZrVf6PNUunqArpAComi?cluster=devnet",
+      "at": "2026-12-02T17:04:39.978Z",
+      "btcBidTicks": 592832,
+      "lots": 10,
+      "outcome": "accepted"
     }
   ]
 }

@@ -1,7 +1,7 @@
 # Abhaya program
 
 Solana program (Anchor) for Abhaya: perps and outcome contracts in one margin account.
-Status: **live on devnet** (commit `d9fa6e2`, INTERFACE v0.3). Security notes: [SECURITY.md](SECURITY.md). Interface: [`INTERFACE.md`](INTERFACE.md) (v0.1).
+Status: **live on devnet** (commit `4b53023`, INTERFACE v0.4). Security notes: [SECURITY.md](SECURITY.md). Interface: [`INTERFACE.md`](INTERFACE.md) (v0.1).
 
 - Devnet program ID: `VfmiYzf4agsZeQeSLtCNpjyubV7Qbe6fxaiiMkdLxRK`
   ([deploy tx](https://explorer.solana.com/tx/3aq7L8ekX5zNgibw3mzkXATX9AaUc9M4mgPj6rB6cu9aANauMAHrwUd9AzQZLrxxkHZraZt6UtcNUJU4ebYA3pd9?cluster=devnet))
@@ -256,6 +256,19 @@ Commit `d9fa6e2` fixes the independent review's C1 (critical), H1, H2 and M2 (se
 |---|---|---|
 | `c1_refused_bid_u32max_ticks` | refused: badPrice (priceTicks 4294967295) | [5yvab5…](https://explorer.solana.com/tx/5yvab56bM1RfgGqYoaiAMe1WYg6eXY2hnhVwXB6wM4saGwwGybCxgJtw7QqsqEX3gyAUvRB4yUHjXg26o9mT2stp?cluster=devnet) |
 | `c1_refused_bid_10pct_above_oracle` | refused: badPrice (priceTicks 79326) | [2XiKgJ…](https://explorer.solana.com/tx/2XiKgJKfxHvxGShHHtHb4MLCmtdQvMUk8XbsZjDozVCuFCut583Q3sGZ5PPwHt6MuMkYewvjA5jzskbMAfhMydkz?cluster=devnet) |
+
+### Upgrade to v0.4 (second review fixes), 3 Dec 2026 00:04 WIB
+
+Commit `4b53023`; `.so` is 560,328 bytes, sha256 `33babe27ad0010751f678c50cc69c356b155d56bd6eab5503ebf2a4ca909e4f6` (fixes listed in [SECURITY.md](SECURITY.md) §8b).
+- Upgrade: [3CVCrG…](https://explorer.solana.com/tx/3CVCrG6xsUfmFRS8RyFsUE5xpEaCp58f6sWWgZkJZEUoh4KbfSpw47q34KNqYUchjSjs2448fvLY82oWpa4MXGUw?cluster=devnet). No buffers left; on-chain IDL updated and byte-identical.
+- Sequenced with ab-bots: their liquidator was adapted and tested on localnet against the same binary before the upgrade, and restarted right after.
+- `npm run verify` right after: code hash = `4b53023`; vault 403,247.97 USDC ≥ owed (surplus 0); no negative collateral; perps net 0; insurance 50,000 USDC.
+- **R2 proof on devnet.** A fresh account with 10.76 USDC of free cash plus 92 in-the-money YES contracts (leg credit) tries to rest a 0.02 BTC bid. It is refused because resting perp orders must be backed by cash, not leg credit. A cash-backed 0.001 BTC bid is accepted (then cancelled).
+
+| Step | Outcome | Transaction |
+|---|---|---|
+| `r2_refused_unbacked_resting_bid_0.02btc` | refused: insufficientCollateral | [5mBboq…](https://explorer.solana.com/tx/5mBboqdihijXUxUcWtbDGq1ZBrhZMDs6REWn1ijH8EV81d7WAGswuxqN7E74BTqwyDMiNRUYwQVyeDpnsWzBXZFp?cluster=devnet) |
+| `r2_accepted_cash_backed_bid_0.001btc` | accepted | [W1hgQV…](https://explorer.solana.com/tx/W1hgQVU6okmkZ2oCtUfssgnZWCrVCaoa7p4MFLv8x4TLRRnzjRVmXBrLsaLedgkxbU5RZrVf6PNUunqArpAComi?cluster=devnet) |
 
 ### Insurance fund (2 Dec 2026 ~23:25 WIB)
 
