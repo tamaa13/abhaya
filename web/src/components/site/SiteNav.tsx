@@ -43,7 +43,7 @@ export function SiteNav({ current, sticky = false, className }: { current?: (typ
             Docs
           </Link>
           <ThemeToggle />
-          <Link href="/trade/sol" className="inline-flex h-10 items-center border border-rule-strong px-4 text-[14px] font-medium tracking-[-0.01em] text-fg transition-colors duration-200 ease-out hover:border-fg active:bg-press">
+          <Link href="/trade/sol" className="inline-flex h-10 items-center whitespace-nowrap border border-rule-strong px-4 text-[14px] font-medium tracking-[-0.01em] text-fg transition-colors duration-200 ease-out hover:border-fg active:bg-press">
             Open app
           </Link>
         </div>

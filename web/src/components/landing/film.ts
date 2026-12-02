@@ -1,5 +1,5 @@
-// The hero's film: which frame a scroll position shows, where a frame sits on the stage, and where the things the page
-// labels are in each frame. Pure, so it can be tested; the player is HeroFilm.tsx.
+// The landing's film: which frame a scroll position shows, where a frame sits on the stage, and where the things the
+// page labels are in each frame. Pure, so it can be tested; the player is FilmSection.tsx.
 //
 // The film is rendered by assets/blender/candles.py: the evening of 10 Oct 2025 as machined 15-minute candles. Its
 // progress s runs 0..1 (frame = round(s * (frames - 1))):
@@ -8,9 +8,9 @@
 //   0.38-0.66  the fall goes through the glass to the night's low
 //   0.66-0.78  the low is held above the steel
 //   0.78-1.00  the rebound, and the whole row
-// The page rests on 0.36. Everything before it plays once, by itself, after the first-visit loader; scroll drives the
-// rest. The numbers in the picture are HTML laid over it at positions exported from the same camera
-// (content/hero-film.json, written by candles.py --shot track).
+// Scroll drives all of it: the opening (up to 0.36, the wick at the glass) takes the first quarter of the scroll, the
+// fall and what follows the rest. The numbers in the picture are HTML laid over it at positions exported from the
+// same camera (content/hero-film.json, written by candles.py --shot track).
 
 import track from "@/content/hero-film.json";
 
@@ -21,16 +21,19 @@ export type FilmSet = { key: "d" | "m"; frames: number; w: number; h: number; po
 export const DESKTOP: FilmSet = { key: "d", ...(track.desktop as Omit<FilmSet, "key">) };
 export const MOBILE: FilmSet = { key: "m", ...(track.mobile as Omit<FilmSet, "key">) };
 
-/** the film progress the hero rests on at the top of the page: the wick at the glass */
+/** the film progress at which the wick is at the glass: the end of the opening */
 export const REST = 0.36;
-/** how long the part before REST takes when it plays by itself after the loader */
-export const INTRO_MS = 2400;
+/** the share of the scroll the opening takes (the candles being lowered onto their pins is the quiet part) */
+export const OPENING = 0.26;
 
 export const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
 export const frameAt = (set: FilmSet, s: number) => Math.round(clamp01(s) * (set.frames - 1));
 export const srcOf = (set: FilmSet, i: number) => `/hero/film/${set.key}/${String(i).padStart(3, "0")}.webp`;
-/** scroll progress over the hero's track (0 at the top, 1 when it lets go) -> film progress */
-export const filmProgress = (scroll: number) => REST + (1 - REST) * clamp01(scroll);
+/** scroll progress over the film's track (0 at the top, 1 when it lets go) -> film progress */
+export const filmProgress = (scroll: number) => {
+  const t = clamp01(scroll);
+  return t < OPENING ? (t / OPENING) * REST : REST + ((t - OPENING) / (1 - OPENING)) * (1 - REST);
+};
 
 const smooth = (t: number) => {
   const x = clamp01(t);
@@ -47,7 +50,7 @@ export function along(keys: readonly (readonly [number, number])[], s: number): 
   return keys[keys.length - 1][1];
 }
 
-/** how far right of centre the picture sits, as a share of the stage's width: it makes room for the headline at the
+/** how far right of centre the picture sits, as a share of the stage's width: it makes room for the captions at the
  *  start and comes back to the middle as the camera pulls out to the whole object */
 const SHIFT = [
   [REST, 0.24],
@@ -88,11 +91,10 @@ export function pointAt(set: FilmSet, key: PointKey, i: number, p: Placement): {
 export const windowed = (s: number, from: number, to: number, fade = 0.035) => clamp01((s - from) / fade) * clamp01((to - s) / fade);
 
 /**
- * The order frames are fetched in: the one the page rests on first (the only one first paint needs), then every 4th
- * frame of what scroll can reach, then (on a first visit) every 4th of the part that plays by itself, then the rest.
+ * The order frames are fetched in: the first (the only one first paint needs), then every 4th frame so the whole film
+ * can be scrubbed coarsely at once, the last, then the rest in film order.
  */
-export function loadOrder(set: FilmSet, intro: boolean): number[] {
-  const rest = frameAt(set, REST);
+export function loadOrder(set: FilmSet): number[] {
   const last = set.frames - 1;
   const out: number[] = [];
   const seen = new Set<number>();
@@ -102,12 +104,9 @@ export function loadOrder(set: FilmSet, intro: boolean): number[] {
       out.push(i);
     }
   };
-  add(rest);
-  for (let i = rest; i <= last; i += 4) add(i);
+  for (let i = 0; i <= last; i += 4) add(i);
   add(last);
-  if (intro) for (let i = 0; i < rest; i += 4) add(i);
-  for (let i = rest; i <= last; i += 1) add(i);
-  for (let i = rest - 1; i >= 0; i -= 1) add(i);
+  for (let i = 0; i <= last; i += 1) add(i);
   return out;
 }
 

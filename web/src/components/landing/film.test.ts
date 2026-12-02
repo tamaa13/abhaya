@@ -1,32 +1,42 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { DESKTOP, MOBILE, REST, along, filmProgress, frameAt, loadOrder, nearest, place, pointAt, srcOf, windowed } from "./film";
+import { DESKTOP, MOBILE, OPENING, REST, along, filmProgress, frameAt, loadOrder, nearest, place, pointAt, srcOf, windowed } from "./film";
 
-test("film: the page rests on a whole frame, and scroll runs from it to the last", () => {
+test("film: scroll plays the whole film, the opening in the first quarter of it", () => {
   assert.equal(DESKTOP.frames, 151);
   assert.equal(MOBILE.frames, 76);
   assert.equal(frameAt(DESKTOP, REST), 54);
   assert.equal(frameAt(MOBILE, REST), 27);
-  assert.equal(filmProgress(0), REST);
+  assert.equal(filmProgress(0), 0);
+  assert.equal(filmProgress(-1), 0);
+  assert.equal(filmProgress(OPENING), REST);
   assert.equal(filmProgress(1), 1);
+  assert.equal(filmProgress(2), 1);
+  // it never runs backwards, and the opening goes by faster than what follows
+  let prev = -1;
+  for (let k = 0; k <= 100; k += 1) {
+    const s = filmProgress(k / 100);
+    assert.ok(s >= prev);
+    prev = s;
+  }
+  assert.ok(REST / OPENING > (1 - REST) / (1 - OPENING));
   assert.equal(frameAt(DESKTOP, filmProgress(1)), 150);
   assert.equal(srcOf(DESKTOP, 7), "/hero/film/d/007.webp");
   assert.equal(srcOf(MOBILE, 27), "/hero/film/m/027.webp");
 });
 
-test("film: first paint needs one frame; then every 4th of the scroll range; the part that plays by itself only on a first visit", () => {
-  const o = loadOrder(DESKTOP, false);
-  assert.equal(o[0], 54);
-  assert.deepEqual(o.slice(1, 5), [58, 62, 66, 70]);
+test("film: first paint needs the first frame; then every 4th of the whole film; then the rest in order", () => {
+  const o = loadOrder(DESKTOP);
+  assert.equal(o[0], 0);
+  assert.deepEqual(o.slice(1, 5), [4, 8, 12, 16]);
   assert.equal(new Set(o).size, 151, "every frame once");
   assert.equal(o.length, 151);
-  // the coarse pass (25 frames, the last among them) comes before any in-between frame
-  const coarse = o.slice(0, 25);
-  assert.equal(o[25], 55);
-  assert.ok(coarse.every((i) => i === 150 || (i - 54) % 4 === 0));
-  assert.ok(o.indexOf(0) > o.indexOf(149), "without a loader the opening frames come last");
-  const first = loadOrder(DESKTOP, true);
-  assert.ok(first.indexOf(0) < first.indexOf(55), "on a first visit the opening is fetched (coarsely) before the in-between frames");
+  // the coarse pass (38 frames: 0, 4, ... 148) and the last come before any in-between frame
+  const coarse = o.slice(0, 39);
+  assert.ok(coarse.every((i) => i === 150 || i % 4 === 0));
+  assert.equal(o[39], 1);
+  assert.equal(loadOrder(MOBILE)[0], 0);
+  assert.equal(new Set(loadOrder(MOBILE)).size, 76);
 });
 
 test("film: a frame not fetched yet shows its nearest neighbour", () => {

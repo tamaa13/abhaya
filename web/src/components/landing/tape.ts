@@ -18,6 +18,9 @@ export type LandingTape = {
   low: number;
   lo: number;
   hi: number;
+  /** the tape's first and last minute (ms): x runs 0..1 between them */
+  from: number;
+  to: number;
   source: string;
   /** what the hero's film says in words, from the same evidence */
   film: {
@@ -70,6 +73,8 @@ export function landingTape(n: Night): LandingTape {
     low: lowBar.low,
     lo: Math.min(covered, lowBar.low) - 3,
     hi: Math.max(...bars.map((b) => b.high)) + 2,
+    from,
+    to,
     source: SOURCE,
   };
 }

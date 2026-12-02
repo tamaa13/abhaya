@@ -7,7 +7,9 @@ export function Odometer({ value, className }: { value: string; className?: stri
   // (keyed from the right, so the units column stays the units column when the number gains a digit)
   const chars = value.split("");
   return (
-    <span className={cx("tabular inline-flex overflow-clip leading-none", className)} aria-label={value} role="text">
+    // (text-left: a column of digits is as wide as the widest digit and is clipped to the one shown; in right-aligned
+    //  text a narrow digit would sit at the far side of that column, outside the clip)
+    <span className={cx("tabular inline-flex overflow-clip text-left leading-none", className)} aria-label={value} role="text">
       {chars.map((c, i) => {
         const key = chars.length - i;
         const d = DIGITS.indexOf(c);
