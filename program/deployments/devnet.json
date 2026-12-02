@@ -206,6 +206,37 @@
       "user": "55KJZL68hLwXcEs2RpgAzmYWY9Gn9KKF9SUUFZ8k3etq",
       "old": "HJy2kfUVzB7VyEpc4bDMmZZ4uCh6srabED3wkiTvBaNi",
       "new": "FmemcdL1baWdxnyTc3MV4fyvEfcoEu3Eb8zVd1FRVUxE"
+    },
+    {
+      "step": "close_refused_open_interest",
+      "sig": "2eDQxEsPWMEJNVutm5dpy7p83hxFCZV5Fz9zjgtepdQMuSuG8zdN4sKdSTdXBaaRzLZVHMU9VqDCZwEbjvr7F3FZ",
+      "explorer": "https://explorer.solana.com/tx/2eDQxEsPWMEJNVutm5dpy7p83hxFCZV5Fz9zjgtepdQMuSuG8zdN4sKdSTdXBaaRzLZVHMU9VqDCZwEbjvr7F3FZ?cluster=devnet",
+      "at": "2026-12-02T15:50:24.326Z",
+      "market": "1kwkpPR39GLaNfUDT4gxNifFha8e87RwC9AWMkwrWzY",
+      "outcome": "refused: MarketHasHolders"
+    },
+    {
+      "step": "close_refused_resting_orders",
+      "sig": "3MQ6s2YVNUrSrKMxZ3YyxLiZevx5fWreNSmqy43U1L6nwEw3ZPaLZvkuLPQ41nnZUGKZzKxqLjrVq8WhEMPUQ5km",
+      "explorer": "https://explorer.solana.com/tx/3MQ6s2YVNUrSrKMxZ3YyxLiZevx5fWreNSmqy43U1L6nwEw3ZPaLZvkuLPQ41nnZUGKZzKxqLjrVq8WhEMPUQ5km?cluster=devnet",
+      "at": "2026-12-02T15:50:25.275Z",
+      "market": "YMVX3hbkXpyXCewPccAB3dakYDhkhixLpzR3nBrut1U",
+      "outcome": "refused: MarketHasHolders"
+    },
+    {
+      "step": "close_demo_list_empty_market",
+      "sig": "5Vse8DCRoozWMALwsP1T72ZHuVP8XydZg2RVeZGemrrntzZ6ZF14iUmo4vK1EDTL3Hp7g1LxpSfLWvNjE661prXZ",
+      "explorer": "https://explorer.solana.com/tx/5Vse8DCRoozWMALwsP1T72ZHuVP8XydZg2RVeZGemrrntzZ6ZF14iUmo4vK1EDTL3Hp7g1LxpSfLWvNjE661prXZ?cluster=devnet",
+      "at": "2026-12-02T15:50:26.142Z",
+      "market": "5wk9BZzYYBJtY47wGCCyNfyQ1YuZVszbECgkmeDFo96V"
+    },
+    {
+      "step": "close_empty_market",
+      "sig": "k3YGoviXtvrTeqR8UnR8tH64RhdwgHzDMYySY1rGw2ri4KFjZyEgQknuYcZxV4uSGt6i14xVCVxDE4hGyJHM4ZW",
+      "explorer": "https://explorer.solana.com/tx/k3YGoviXtvrTeqR8UnR8tH64RhdwgHzDMYySY1rGw2ri4KFjZyEgQknuYcZxV4uSGt6i14xVCVxDE4hGyJHM4ZW?cluster=devnet",
+      "at": "2026-12-02T15:50:27.219Z",
+      "market": "5wk9BZzYYBJtY47wGCCyNfyQ1YuZVszbECgkmeDFo96V",
+      "outcome": "closed"
     }
   ]
 }

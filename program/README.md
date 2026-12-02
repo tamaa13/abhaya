@@ -1,7 +1,7 @@
 # Abhaya program
 
 Solana program (Anchor) for Abhaya: perps and outcome contracts in one margin account.
-Status: **live on devnet** (commit `178f1fe`, INTERFACE v0.2). Interface: [`INTERFACE.md`](INTERFACE.md) (v0.1).
+Status: **live on devnet** (commit `17abd27`, INTERFACE v0.2.1). Interface: [`INTERFACE.md`](INTERFACE.md) (v0.1).
 
 - Devnet program ID: `VfmiYzf4agsZeQeSLtCNpjyubV7Qbe6fxaiiMkdLxRK`
   ([deploy tx](https://explorer.solana.com/tx/3aq7L8ekX5zNgibw3mzkXATX9AaUc9M4mgPj6rB6cu9aANauMAHrwUd9AzQZLrxxkHZraZt6UtcNUJU4ebYA3pd9?cluster=devnet))
@@ -131,6 +131,21 @@ Commit `178f1fe`; `.so` is 516,504 bytes, sha256 `a591b4af8874cd45165faa2657fa64
 | `roll_user_buy_protection` | [NBvrqy…](https://explorer.solana.com/tx/NBvrqyjAe4PXeoLpwojDoNik1v1cVs2KUkUfh1HMCv42AADP2c4TxcJDSiz4TpVLxaJ1UicmYaXy85tMeJxp49c?cluster=devnet) |
 | `roll_user_set_auto_roll` | [4QoN2K…](https://explorer.solana.com/tx/4QoN2KgHbtyAK1dCH83eKNmKpGEmMbG6U3G4fNv3VjUdySj5EbKPx6RHongWcPaCJhnyS1EJK2koBv6pP5z9x5to?cluster=devnet) |
 | `roll_protection` | [5UhnNo…](https://explorer.solana.com/tx/5UhnNoFeZzF57LyYDfHGfm8FuCANUDBTgN1B1zMg9zX9GVzXUrtVDJKuxPQ43c1gcaegnyy19VjeYdwyYtmYSWiM?cluster=devnet) |
+
+### Upgrade to v0.2.1 (close empty markets), 2 Dec 2026 22:5x WIB
+
+Commit `17abd27`; `.so` is 517,560 bytes, sha256 `93ea4449d4926b0b11ccca1c437f7a9ce12245a3513bfe68ef98228107a3a964`.
+- Upgrade: [4Mj6Bp…](https://explorer.solana.com/tx/4Mj6BpssEBMQJmZnqF9HbYQqeZwDzM7m1S7V1LWgCq9upQfomqyGw4cxyx4PAkpaSvNkUZZrHcNTaGkXcTuY5MPs?cluster=devnet). No buffers left. On-chain IDL updated (byte-identical, includes `MarketClosed`).
+- Proof run with `scripts/devnet/close_demo.ts`, signed and paid by the ab-bots keeper. The refusals were sent with `skipPreflight`, so the failed transactions are on-chain:
+
+| Step | Outcome | Transaction |
+|---|---|---|
+| `close_refused_open_interest` | refused: MarketHasHolders | [2eDQxE…](https://explorer.solana.com/tx/2eDQxEsPWMEJNVutm5dpy7p83hxFCZV5Fz9zjgtepdQMuSuG8zdN4sKdSTdXBaaRzLZVHMU9VqDCZwEbjvr7F3FZ?cluster=devnet) |
+| `close_refused_resting_orders` | refused: MarketHasHolders | [3MQ6s2…](https://explorer.solana.com/tx/3MQ6s2YVNUrSrKMxZ3YyxLiZevx5fWreNSmqy43U1L6nwEw3ZPaLZvkuLPQ41nnZUGKZzKxqLjrVq8WhEMPUQ5km?cluster=devnet) |
+| `close_demo_list_empty_market` | listed | [5Vse8D…](https://explorer.solana.com/tx/5Vse8DCRoozWMALwsP1T72ZHuVP8XydZg2RVeZGemrrntzZ6ZF14iUmo4vK1EDTL3Hp7g1LxpSfLWvNjE661prXZ?cluster=devnet) |
+| `close_empty_market` | closed | [k3YGov…](https://explorer.solana.com/tx/k3YGoviXtvrTeqR8UnR8tH64RhdwgHzDMYySY1rGw2ri4KFjZyEgQknuYcZxV4uSGt6i14xVCVxDE4hGyJHM4ZW?cluster=devnet) |
+
+Closing the empty market returned its 22,000,800 lamports of rent to the keeper; the keeper's net cost was 5,000 lamports in fees.
 
 ### Disclosures (mocks and fallbacks)
 
