@@ -49,6 +49,24 @@ pnpm fixture:oct10            # re-fetch the 10–11 Oct 2025 fixtures + cross-c
 
 Every service refuses to run unless the RPC's genesis hash is devnet or a local validator; mainnet and testnet are rejected (`src/lib/cluster.ts:18`). Logs are one JSON object per line.
 
+## RPC and credit budget (devnet)
+
+- **Reads and confirmations** go to the public `api.devnet.solana.com` (`SOLANA_RPC_URL`), with retries. They cost no Helius credits.
+- **Transactions are sent** through a separate Helius RPC.
+  - The URL holds an API key. It is read from `SOLANA_SEND_RPC_URL` or `~/.config/abhaya/helius-devnet-rpc-url`, never logged or committed, and scrubbed from every log line and error (`src/lib/log.ts`, `redact`).
+  - If Helius returns 429, the transaction falls back to the public RPC (`src/chain/anchor.ts`, `sendRaw`).
+- **Helius free plan:** 1M credits/month, 1 `sendTransaction`/s, shared with web and program. Standard calls cost 1 credit and `getProgramAccounts` 10 ([credits](https://www.helius.dev/docs/billing/credits), [pricing](https://www.helius.dev/pricing)).
+- **PM budget for the bots:** ~80k credits/day.
+
+| service | send pacing (`SEND_TPS`) | worst case / day | expected / day |
+|---|---|---|---|
+| mm | 0.4 tx/s | 34,560 | ~10–25k (requotes only on change; outcome ≥30 s, perp ≥10 s apart) |
+| keeper | 0.2 tx/s | 17,280 | ~300 (listing, settle, claim, close, funding, liquidations) |
+| vol | 0.05 tx/s | 4,320 | ~50 |
+| **total** | 0.65 tx/s | **56k** | **~10–25k** |
+
+Leaving ~0.35 tx/s of the shared 1/s for ab-web's relay. Public-RPC load from the bots is kept low with batched reads (`getMultipleAccounts` prefetch), a keeper tick of 30 s and an MM tick of 20 s.
+
 ## Localnet end-to-end
 
 The bots run against ab-program's real build on `solana-test-validator`. The Agave 4.1.2 binaries are pinned by `program/scripts/env.sh`.
@@ -73,13 +91,20 @@ node scripts/localnet/crash.ts SOL                     # admin repoints SOL to t
 
 **Command:** `pnpm keeper [--dry-run]`. The tick runs every `KEEPER_TICK_MS` (default 5000). The logic is in `src/keeper/tick.ts`.
 
-**1. Listing** (`src/keeper/plan.ts:64`)
-- Each ladder has 5 strikes per asset per expiry, centered on spot at listing time.
-- Strike steps are 0.5σ√τ (Predict) or 0.75σ√τ (Protect).
-- Strikes never move after listing.
-- There is one market per strike:
-  - In the merged YES/NO book, "above K" YES is "below K" NO, so listing both would split liquidity.
-  - Protect ladders use "below K" at or under the center (protects longs) and "above K" over it (protects shorts).
+**1. Listing** (`src/keeper/plan.ts`, `planNewMarkets`)
+- **Predict (hourly):** 5 near-the-money "above K" strikes per asset, spaced 0.5σ√τ apart.
+- **Protect (daily + weekly):** 8 strikes per asset at fixed distances from spot, on both sides (PM, 2 Dec 2026).
+  - SOL ±5 / 7.5 / 10 / 15%; BTC ±2.5 / 3.75 / 5 / 7.5%.
+  - Strikes are rounded to ~0.25% of spot (SOL $0.2, BTC $200).
+  - "Below K" rungs protect longs; "above K" rungs protect shorts.
+  - Why: the earlier near-the-money protect ladder offered "below 70" with spot at 71.87. That cost ~10% of the position per day. Now the cheapest strike that moves a $100 10x SOL long's liquidation ≥15% away costs **0.12%/day** (weekly below 61) or **0.16%/day** (daily below 64.6); BTC 20x costs **0.20%/day**.
+  - Run `scripts/protection-audit.ts` (add `--live` for on-chain asks).
+- **Strikes never move once listed.** Re-centring is **off by default**.
+  - The program only closes *settled* markets, so a re-laid ladder holds ~0.18 SOL of rent until expiry.
+  - A simulated week (20 random paths) puts the peak rent float at 1.53 SOL without re-centring, against 2.9 SOL (1–2 steps) or 5.6 SOL (half a step).
+  - Each new daily expiry is listed fresh at the current spot anyway.
+  - `PROTECT_RECENTER=1` enables re-centring (daily: 1 step, weekly: 2 steps). It becomes cheap once the program can close unsettled markets that are empty.
+- There is one market per strike: in the merged YES/NO book, "above K" YES is "below K" NO, so listing both would split liquidity.
 - The listing unit is (asset, expiry). Friday 08:00 UTC is both a daily and a weekly expiry; their ladders are merged and labelled `protect-weekly`. Without this, identical market PDAs would collide. The keeper dry run found exactly that collision.
 - Expiries (`shared/src/schedule.ts`):
 
@@ -113,16 +138,50 @@ node scripts/localnet/crash.ts SOL                     # admin repoints SOL to t
 
 **Command:** `pnpm mm [--dry-run]`. The tick runs every `MM_TICK_MS` (default 3000). The logic is in `src/mm/tick.ts` and `src/mm/quotes.ts`.
 
-**Perps**
-- 3 levels per side around the Pyth price.
-- The half-spread is the larger of 5 bps (SOL) / 3 bps (BTC) and 1.5× the Pyth confidence.
-- Quotes skew against inventory, and the side that grows inventory is switched off at the limit.
+**Perps** (depth, PM 2 Dec 2026: a single ~$10k order fills within the ladder)
+- 4 levels per side around the Pyth price, all 8 orders in one `place_orders`.
+  - SOL: 25 / 35 / 40 / 50 SOL (150 SOL ≈ $10.8k), 5 bps apart.
+  - BTC: 0.03 / 0.04 / 0.05 / 0.06 BTC (0.18 BTC ≈ $10.7k), 4 bps apart.
+- The half-spread is the larger of 5 bps (SOL) / 3 bps (BTC) and 1.5× the Pyth confidence (~11 bps for BTC on devnet).
+- Quotes skew against inventory. The side that grows inventory shrinks and switches off at the limit (1,500 SOL / 2 BTC).
+- Sub-accounts are topped up in place with devnet test USDC (targets: perp 100k, outcome 2.5k). This adds no new accounts and no extra rent.
 
-**Outcomes**
-- 2 levels per side around `yesFairValue`, at the 0.01 tick, clamped to [0.01, 0.99].
-- The spread widens with |Δ|·S·0.2% (near the strike, near expiry).
-- Deep out-of-the-money contracts get one-sided quotes.
-- All quotes are pulled 30 s before expiry.
+**Outcomes: quote rule** (`src/mm/quotes.ts`, `DEFAULT_OUTCOME_QUOTES`, PM spec 2 Dec 2026). The model value is v = `yesFairValue`, the YES price in [0, 1].
+
+```
+edge = minEdge + edgeSigmas · |Δ| · S · σ · √(horizonSec / year) + confMult · |Δ| · conf
+ask  = max(v + edge, v · (1 + k))         rounded UP to the 0.01 tick; floor 1 tick ($0.01)
+bid  = min(v − edge, v − k · (1 − v))     rounded DOWN; no bid below 1 tick
+```
+
+- **Terms:** Δ = dv/dS (`yesDelta`), S = Pyth spot, conf = Pyth confidence.
+- **Why the bid mirrors the ask.** In the merged book a YES bid is a NO ask, so the bid term gives NO buyers the same relative markup k.
+- **The edge** is the contract's value move over one oracle update.
+  - It scales with σ and with time to expiry through |Δ|: large near the strike close to expiry, ~0 far from it.
+  - So deep out-of-the-money contracts are asked at the **1-tick floor**, the program's minimum price, not cents above model.
+
+| constant | value | meaning |
+|---|---|---|
+| `minEdge` | 0.005 | minimum edge, probability units |
+| `relEdge` (k) | 0.05 | 5% relative markup on the cheap side |
+| `edgeSigmas` | 1.5 | standard deviations of the value move |
+| `horizonSec` | 45 | one oracle update + requote (devnet feed: SOL ~32 s, BTC ~65 s) |
+| `confMult` | 1 | edge per unit of Pyth confidence |
+| `levelSpacing` | 0.01 | 1 tick between levels |
+| `sizes` | 150 / 250 / 400 | contracts per level per side (800 total) |
+| `stopBeforeExpiry` | 30 s | all quotes pulled before expiry |
+
+Example quotes at SOL 72.31, σ 73.7%, conf 0.026 (`node` + `outcomeQuotes`):
+
+| contract | to expiry | model | bid | ask |
+|---|---|---|---|---|
+| SOL below 64 | 1 day | 0.0008 | — | 0.01 (tick floor) |
+| SOL below 68.5 | 1 day | 0.0832 | 0.03 | 0.10 |
+| SOL below 70.5 | 1 day | 0.2618 | 0.22 | 0.29 |
+| SOL below 68.5 | 7 days | 0.3159 | 0.28 | 0.34 |
+| SOL above 72.5 | 1 hour | 0.3680 | 0.28 | 0.46 |
+
+The 1-hour at-the-money spread is the widest because Δ is largest there. A one-standard-deviation price move over 45 s (~$0.064) changes that contract's value by ~4 cents (Δ ≈ 0.66 per $), which is genuine pick-off risk with a 32–65 s oracle.
 
 **Requoting**
 - A market is requoted only when its quote set changed, and no sooner than every 3 s (perps) or 10 s (outcomes).

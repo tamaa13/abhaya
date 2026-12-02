@@ -37,6 +37,8 @@ export interface OutcomeMarket {
   holders?: number;
   /** settle_outcome used an update later than T + 120 s. */
   settledLate?: boolean;
+  /** Market creation time (unix s): the program's roll window depends on it. */
+  createdTs?: number;
 }
 
 export type Market = PerpMarket | OutcomeMarket;
@@ -77,6 +79,8 @@ export interface OutcomePosition {
   marketId: string;
   yes: number;
   no: number;
+  /** Per-leg auto-roll opt-in: max net premium per roll (USDC); 0/undefined = off. */
+  rollCap?: number;
 }
 
 export interface PerpHolding {
@@ -98,8 +102,6 @@ export interface AccountSnapshot {
   /** Other perp positions in the same sub-account (margin is summed across assets). */
   extraPerps?: PerpHolding[];
   outcomes: OutcomePosition[];
-  /** On-chain auto-roll opt-in: max net premium per roll (USDC), 0 = off. */
-  autoRoll?: { enabled: boolean; maxPremiumPerRoll: number };
 }
 
 /** A price the program will accept for settling outcomes of `asset` expiring at `expiry`. */
@@ -137,6 +139,8 @@ export interface Engine {
   crankFunding(perpMarketId: string): Promise<string>;
 
   getBook(marketId: string): Promise<BookSnapshot>;
+  /** Optional: batch-read everything a tick will touch for these markets (rate-limited RPCs). */
+  prefetch?(marketIds: string[]): Promise<void>;
   /** Cancel all of this bot's orders on the market and place `orders`, atomically. */
   replaceQuotes(marketId: string, orders: QuoteOrder[]): Promise<string>;
   cancelAll(marketId: string): Promise<string>;

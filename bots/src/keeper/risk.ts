@@ -95,37 +95,42 @@ export interface RollAction {
   contracts: number;
 }
 
-/** Rolls stay within a family: daily/weekly protection, or the 10-minute demo series. */
-function rollFamily(series: OutcomeMarket['series']): string | null {
+/** Rolls stay within a family: Predict hourly, daily/weekly protection, or the 10-minute demo series. */
+function rollFamily(series: OutcomeMarket['series']): string {
   if (series === 'protect-daily' || series === 'protect-weekly') return 'protect';
-  if (series === 'demo-10m') return 'demo';
-  return null;
+  return series;
 }
 
 /**
- * For accounts that opted in on-chain, roll protection that expires within the roll
- * window into the NEAREST next expiry of the same family and side (continuous cover at
- * the lowest premium; a weekly position may roll into a daily one), choosing the listed
- * strike closest to the original (ties: the more protective one: lower for "below",
- * higher for "above"). Window: 10% of the series period, at least 2 minutes. The
- * program enforces the user's max premium per contract.
+ * The program's roll window (INTERFACE v0.2 §5.1): [T − min(1 h, life / 4), T), with
+ * life = T − created_ts. Without created_ts the series period stands in for life.
  */
-export function planRolls(accounts: readonly AccountSnapshot[], markets: readonly Market[], now: number): RollAction[] {
+export function rollWindow(m: Pick<OutcomeMarket, 'expiry' | 'createdTs' | 'series'>): [number, number] {
+  const life = m.createdTs !== undefined ? m.expiry - m.createdTs : seriesPeriodSeconds(m.series);
+  return [m.expiry - Math.min(3600, life / 4), m.expiry];
+}
+
+/**
+ * Legs whose owner opted in (per-leg roll cap > 0) and whose market is inside the program's
+ * roll window are rolled into the NEAREST next expiry of the same family, asset and side
+ * (a weekly position may roll into a daily one: continuous cover at the lowest premium), at
+ * the listed strike closest to the original (ties: the more protective one: lower for
+ * "below", higher for "above"). The program enforces the cap; over-cap or unfillable rolls
+ * succeed without trading and emit RollSkipped. The last `marginSec` before T is left out
+ * so the transaction lands inside the window.
+ */
+export function planRolls(accounts: readonly AccountSnapshot[], markets: readonly Market[], now: number, marginSec = 20): RollAction[] {
   const outcomes = markets.filter((m): m is OutcomeMarket => m.kind === 'outcome' && !m.settled);
   const actions: RollAction[] = [];
   for (const a of accounts) {
-    if (!a.autoRoll?.enabled) continue;
     for (const pos of a.outcomes) {
-      if (pos.yes <= 0) continue;
+      const qty = pos.yes - pos.no;
+      if (!(pos.rollCap && pos.rollCap > 0) || qty === 0) continue;
       const m = outcomes.find((x) => x.id === pos.marketId);
-      const family = m ? rollFamily(m.series) : null;
-      if (!m || family === null) continue;
-      // Only roll while the perp it protects is still open (long ↔ below, short ↔ above).
-      const perp = a.perp;
-      if (!perp || perp.asset !== m.asset || perp.size === 0) continue;
-      if ((perp.size > 0 ? 'below' : 'above') !== m.side) continue;
-      const window = Math.max(120, 0.1 * seriesPeriodSeconds(m.series));
-      if (m.expiry - now > window || m.expiry <= now) continue;
+      if (!m) continue;
+      const [start, end] = rollWindow(m);
+      if (now < start || now >= end - marginSec) continue;
+      const family = rollFamily(m.series);
       const next = outcomes
         .filter((x) => x.asset === m.asset && x.side === m.side && rollFamily(x.series) === family && x.expiry > m.expiry)
         .sort((x, y) => x.expiry - y.expiry);
@@ -138,7 +143,7 @@ export function planRolls(accounts: readonly AccountSnapshot[], markets: readonl
         return m.side === 'below' ? x.strike - y.strike : y.strike - x.strike;
       });
       const to = candidates[0];
-      if (to) actions.push({ account: a.address, from: m.id, to: to.id, contracts: pos.yes });
+      if (to) actions.push({ account: a.address, from: m.id, to: to.id, contracts: Math.abs(qty) });
     }
   }
   return actions;

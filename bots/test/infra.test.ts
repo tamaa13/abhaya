@@ -27,3 +27,12 @@ test('vol updater posts on first run, on ≥2% moves, or once the on-chain σ is
   assert.equal(clampSigma(9), 3);
   assert.equal(clampSigma(0.65), 0.65);
 });
+
+test('secrets (RPC URLs with API keys) are redacted from logs and error messages', async () => {
+  const { registerSecret, redact, errMsg } = await import('../src/lib/log.ts');
+  const url = 'https://devnet.example-rpc.test/?api-key=00000000-1111-2222-3333-444444444444';
+  registerSecret(url);
+  assert.equal(redact(`failed via ${url} ok`), 'failed via <redacted> ok');
+  assert.equal(errMsg(new Error(`429 from ${url}`)), '429 from <redacted>');
+  assert.equal(redact('https://other.test/?api_key=abc123&x=1'), 'https://other.test/?api_key=<redacted>&x=1');
+});

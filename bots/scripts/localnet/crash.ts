@@ -4,7 +4,8 @@
  *   SOLANA_RPC_URL=http://127.0.0.1:8899 node scripts/localnet/crash.ts SOL [--restore]
  */
 import { AnchorProvider, BN, Program, Wallet } from '@anchor-lang/core';
-import { ComputeBudgetProgram, Transaction, sendAndConfirmTransaction } from '@solana/web3.js';
+import { ComputeBudgetProgram, Transaction } from '@solana/web3.js';
+import { signAndSendIdempotent } from '../../src/lib/send.ts';
 import type { Asset } from '@abhaya/shared';
 import { PYTH_FEED_IDS } from '@abhaya/shared';
 import idlJson from '../../src/chain/idl/abhaya.json' with { type: 'json' };
@@ -45,6 +46,6 @@ const ix = await program.methods
   .instruction();
 const tx = new Transaction().add(ComputeBudgetProgram.setComputeUnitLimit({ units: 400_000 }), ix);
 tx.feePayer = admin.publicKey;
-const sig = await sendAndConfirmTransaction(conn, tx, [admin], { commitment: 'confirmed' });
+const sig = await signAndSendIdempotent(tx, [admin], conn);
 const px = (await readPriceUpdate(conn, asset, oracle)).price;
 console.log(`${asset} oracle -> ${oracle.toBase58()} (price ${px})`, sig);

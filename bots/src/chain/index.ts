@@ -22,7 +22,7 @@ function maybeKey(role: 'keeper' | 'mm'): Keypair | undefined {
   return existsSync(p) ? loadKeypair(p) : undefined;
 }
 
-export async function makeEngine(role: 'keeper' | 'mm' | 'vol', conn: Connection, cluster: 'devnet' | 'localnet', log?: Logger): Promise<Engine> {
+export async function makeEngine(role: 'keeper' | 'mm' | 'vol', conn: Connection, cluster: 'devnet' | 'localnet', log?: Logger, sendConn?: Connection): Promise<Engine> {
   if (engineKind() === 'sim') return simEngine();
   // keeper and vol sign as Config.keeper; mm signs as the market-maker owner.
   const keeper = role === 'mm' ? undefined : maybeKey('keeper');
@@ -31,11 +31,12 @@ export async function makeEngine(role: 'keeper' | 'mm' | 'vol', conn: Connection
   return anchorEngine({
     conn,
     cluster,
+    ...(sendConn ? { sendConn, sendTps: Number(process.env.SEND_TPS ?? (role === 'mm' ? 0.5 : 0.3)) } : {}),
     ...(keeper ? { keeper } : {}),
     ...(mm ? { mm } : {}),
     ...(log ? { log } : {}),
-    mmOutcomeUsdc: Number(process.env.MM_OUTCOME_USDC ?? 500),
-    mmPerpUsdc: Number(process.env.MM_PERP_USDC ?? 20_000),
+    mmOutcomeUsdc: Number(process.env.MM_OUTCOME_USDC ?? 2_500),
+    mmPerpUsdc: Number(process.env.MM_PERP_USDC ?? 100_000),
     liquidatorUsdc: Number(process.env.LIQUIDATOR_USDC ?? 20_000),
   });
 }

@@ -63,13 +63,13 @@ test('UserAccount decoder reads the INTERFACE v0.1 layout', () => {
   d.writeUInt8(1, USER_OFFSETS.legCount);
   d.writeBigInt64LE(1_000_000_000n, USER_OFFSETS.collateral);
   d.writeBigUInt64LE(25_000_000n, USER_OFFSETS.locked);
-  d.writeBigUInt64LE(300_000n, USER_OFFSETS.rollMaxPremium);
   // SOL perp: long 5 SOL (5000 lots) at 72.31 → quote = −361.55 USDC
   d.writeBigInt64LE(5000n, USER_OFFSETS.perps);
   d.writeBigInt64LE(-361_550_000n, USER_OFFSETS.perps + 8);
   // leg 0: 120 YES below 69
   mkt.toBuffer().copy(d, USER_OFFSETS.legs);
   d.writeBigInt64LE(120n, USER_OFFSETS.legs + 32);
+  d.writeBigUInt64LE(300_000n, USER_OFFSETS.legs + 40); // per-leg roll cap (v0.2)
   d.writeBigUInt64LE(69_000_000n, USER_OFFSETS.legs + 56);
   d.writeUInt8(0, USER_OFFSETS.legs + 88);
   d.writeUInt8(2, USER_OFFSETS.legs + 89);
@@ -79,11 +79,11 @@ test('UserAccount decoder reads the INTERFACE v0.1 layout', () => {
   assert.equal(u.hasPerp, true);
   assert.equal(u.collateralE6, 1_000_000_000n);
   assert.equal(u.lockedE6, 25_000_000n);
-  assert.equal(u.rollMaxPremiumE6, 300_000n);
   assert.equal(u.perps[0]!.baseLots, 5000n);
   assert.ok(Math.abs(perpEntry(u.perps[0]!, PERP_UNITS.SOL) - 72.31) < 1e-9);
   assert.equal(u.legs.length, 1, 'zeroed slots skipped');
   assert.ok(u.legs[0]!.market.equals(mkt));
   assert.equal(u.legs[0]!.qty, 120n);
+  assert.equal(u.legs[0]!.rollMaxPremiumE6, 300_000n);
   assert.equal(u.legs[0]!.side, 2);
 });
