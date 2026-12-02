@@ -327,7 +327,7 @@ function ctx(): { c: Ctx; risk: Record<Asset, AssetRisk> } {
 /** plain words for the program's errors a user can run into (by name, from the IDL) */
 const EXPLAIN: Record<string, string> = {
   InsufficientMargin: "The margin check did not pass in the block: the price moved against the order. Lower the leverage a little, or try again.",
-  InsufficientCollateral: "The account does not hold enough USDC for that.",
+  InsufficientCollateral: "The margin account's cash does not cover this order (contracts it holds do not count as cash). Deposit from your wallet in Portfolio, then try again.",
   SigmaStale: "The volatility the engine prices protection with has not been refreshed for six hours, so new protected risk is paused. Try again shortly.",
   MakerAccountMissing: "The book changed while the order was on its way. Try again.",
   BadOracle: "The oracle price is too old right now. Try again in a minute.",
@@ -437,6 +437,13 @@ async function close(asset: Asset): Promise<Receipt> {
       });
       const makers = [...po.makers, ...sells.flatMap((s) => s.args.makers)];
       const margin = marginFor(risk, [perp.address], [asset], makers);
+      // nothing is left to protect, so its protection stops renewing: whatever the book does not take back is kept
+      // until it settles and pays if the price ends there, but the keeper will not buy the next one. (Set before the
+      // sales, while the legs are certainly still there.)
+      for (const l of covering) {
+        const m = l.roll ? marketNow(l.market.id) : undefined;
+        if (m) ixs.push(await setAutoRoll(c, m.address, 0));
+      }
       ixs.push(await placeOrder(c, perp.address, po.args, margin));
       for (const s of sells) ixs.push(await placeOrder(c, s.m.address, s.args.args, margin));
       return ixs;

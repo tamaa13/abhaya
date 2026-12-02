@@ -210,3 +210,21 @@ test("ticket: a strike nobody is quoting has no price; with every book empty, pr
   assert.equal(q1.dry, false);
   assert.equal(q1.best?.market.id, only.id);
 });
+
+test("ticket: the deposit never leaves the account short of cash, whatever the contracts it already holds are worth", () => {
+  const v = venue(72.4);
+  const first = quote({ asset: "SOL", side: "long", notional: 500, leverage: 10, expiry: null, strike: null }, EMPTY_ACCOUNT, v)!;
+  // (the strike nearest the price: the one with a bid, so holding it is worth something)
+  const w = first.options[0];
+  // an empty account: the deposit is what the order takes
+  assert.ok(close(first.deposit.without, first.need.without));
+  // an account with no cash that still holds contracts worth something (protection left after a close)
+  const held: AccountState = { ...EMPTY_ACCOUNT, collateral: 0, legs: [{ market: w.market, qty: 400, cost: 20, openedAt: 0 }] };
+  assert.ok(summarize(held, v).free > 1, "the contracts count towards free margin");
+  const q = quote({ asset: "SOL", side: "long", notional: 500, leverage: 2, expiry: w.market.expiry, strike: w.market.strike }, held, v)!;
+  // the fee and the protection's price leave the account in cash: the deposit covers them even where free margin would
+  assert.ok(q.deposit.without >= q.fee - 1e-9);
+  if (q.with) assert.ok(q.deposit.with >= q.fee + q.with.cost - 1e-9, "the fee and the protection's price are covered in cash");
+  // and it is never less than what the order takes less what is free
+  assert.ok(q.deposit.without >= q.need.without - summarize(held, v).free - 1e-9);
+});

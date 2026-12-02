@@ -1,7 +1,7 @@
 "use client";
 import { useMemo, useState, useRef } from "react";
 import { Button, Label, Rule, Segmented, Status } from "@/components/ui";
-import { client, summarize, useAccount, useVenue, settleState } from "@/lib/client";
+import { client, outcomeDeposit, settleState, summarize, useAccount, useVenue } from "@/lib/client";
 import { cx } from "@/lib/cx";
 import type { Asset } from "@/lib/engine/params";
 import { clock, left, price as fmtPrice, usd } from "@/lib/format";
@@ -61,8 +61,8 @@ export function PredictView() {
   const budget = Math.max(0, Number(amount) || 0);
   const buy = afford(levels, budget);
   const s = summarize(account, venue);
-  const free = Math.max(0, s.free);
-  const deposit = Math.max(0, buy.cost - free);
+  // (paid in cash: contracts already held do not count towards it, see outcomeDeposit)
+  const deposit = buy.limit !== null && buy.contracts > 0 ? outcomeDeposit(s.withdrawable, buy.contracts, buy.limit) : 0;
   const mine = account.legs.filter((l) => l.market.series === "predict-hourly");
 
   const submit = async (m: OutcomeMarket) => {

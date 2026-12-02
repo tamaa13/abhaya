@@ -153,8 +153,14 @@ export function quote(t: TicketInput, account: AccountState, v: Venue): Quote | 
   const other: Asset = t.asset === "SOL" ? "BTC" : "SOL";
   const rest = before.perAsset[other];
   const imBefore = before.perAsset[t.asset]?.initialMargin ?? 0;
+  /**
+   * what the order brings from the wallet: what it takes, less what is already free in the margin account. And never
+   * less than what leaves the account in cash (the fee and the protection's price): the program requires the account's
+   * cash to stay at zero or above, whatever the contracts it holds are worth
+   */
+  const depositFor = (cost: number) => Math.max(0, posted + buffer + fee + spread + cost - freeBefore, fee + cost - Math.max(0, account.collateral));
   /** collateral after the order: what is there, plus the deposit, less the fee and the protection's cost */
-  const collateralAfter = (cost: number) => account.collateral + Math.max(0, posted + buffer + fee + spread + cost - freeBefore) - fee - cost;
+  const collateralAfter = (cost: number) => account.collateral + depositFor(cost) - fee - cost;
 
   /** the order's asset after the order, holding `n` contracts of `m` on top of the legs already there */
   const after = (m: OutcomeMarket | null, n: number): Portfolio => {
@@ -319,7 +325,7 @@ export function quote(t: TicketInput, account: AccountState, v: Venue): Quote | 
     best,
     dry: options.length > 0 && offered.length === 0,
     need: { without: needWithout, with: needWith },
-    deposit: { without: Math.max(0, needWithout - freeBefore), with: Math.max(0, needWith - freeBefore) },
+    deposit: { without: depositFor(0), with: depositFor(chosen?.cost ?? 0) },
   };
 }
 

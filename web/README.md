@@ -126,8 +126,14 @@ node --import tsx scripts/devnet-smoke.ts http://localhost:3201   # a 0-SOL owne
   - The account's equity subtracts what its perps owe and the program has not yet taken: funding since the position's
     snapshot and, since program v0.3, its side's share of any socialized loss (`owed` in `src/lib/chain/read.ts`).
   - What the ticket shows before signing is the shared engine's preview with the program's own parameters and books;
-    the program's margin check decides. Every order deposits a 0.5% buffer so a price move before the block does not
-    fail it; the buffer stays free in the account.
+    the program's margin check decides. A perp order deposits a 0.5% buffer so a price move before the block does not
+    fail it; the buffer stays free in the account. A purchase of contracts on their own (Predict) deposits what the
+    order can cost at its limit price, in cash: the program requires the account's cash to stay at zero or above, and
+    contracts already held do not count as cash (`outcomeDeposit` in `src/lib/client/view.ts`; the Trade ticket's
+    deposit has the same floor for its fee and its protection's price).
+  - Close turns auto-renew off on the position's protection in the same transaction, before it sells it: what the
+    book does not take back stays until it settles, and does not renew. Portfolio lists such a contract under
+    Contracts as "Protection, its position is closed", with its renew state and, while it is still on, the switch.
 
 ## What is mocked today
 

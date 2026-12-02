@@ -172,6 +172,8 @@ async function close(asset: Asset): Promise<Receipt> {
     }
     if (f.filled < l.qty) kept += 1;
   }
+  // (as on devnet: nothing is left to protect, so what is kept stops renewing)
+  legs = legs.map((l) => (covering.some((c) => c.market.id === l.market.id) ? { ...l, roll: undefined, skipped: undefined } : l));
   const perps = { ...state.perps };
   delete perps[asset];
   let next: AccountState = { ...state, collateral: state.collateral + pnl - fee + sold, perps, legs };
@@ -179,7 +181,7 @@ async function close(asset: Asset): Promise<Receipt> {
   next = { ...next, collateral: next.collateral - back, wallet: next.wallet + back };
   const sig = mockSig();
   const events = [ev("close", `${asset} ${long ? "long" : "short"} closed at ${fmtPrice(asset, exit)}. Result ${usd(pnl - fee, true)} after fees.`, sig)];
-  if (covering.length) events.push(ev("close", kept ? `Its protection had no buyer on the book and stays until it ends.` : `Its protection was sold for ${usd(sold, true)}.`, sig));
+  if (covering.length) events.push(ev("close", kept ? `Its protection had no buyer on the book. It stays until it ends and will not renew.` : `Its protection was sold for ${usd(sold, true)}.`, sig));
   if (back > 0.005) events.push(ev("withdraw", `${usd(back, true)} returned to your wallet.`, sig));
   set(withEvents(next, events));
   return { sig, text: "Position closed" };
@@ -197,6 +199,8 @@ async function buyOutcome(o: OutcomeOrder): Promise<Receipt> {
   if (!state.legs.some((l) => l.market.id === o.market.id) && state.legs.length >= MAX_LEGS) throw new Error(`An account holds at most ${MAX_LEGS} outcome positions. Wait for one to settle.`);
   const r = addLeg(state.legs, o.market, o.pick === "yes" ? o.contracts : -o.contracts, f.cost);
   const next: AccountState = { ...state, wallet: state.wallet - o.deposit, collateral: state.collateral + o.deposit - r.cash, legs: r.legs };
+  // (as the program: the price is paid in cash, and contracts already held do not count as cash)
+  if (next.collateral < -1e-6) throw new Error("The margin account's cash does not cover this order (contracts it holds do not count as cash). Deposit from your wallet in Portfolio, then try again.");
   if (summarize(next, v).free < -1e-6) throw new Error("Not enough margin for this order.");
   const sig = mockSig();
   set(withEvents(next, [ev("predict", `Bought ${o.contracts} ${o.pick === "yes" ? "Yes" : "No"} on ${o.market.asset} above ${fmtPrice(o.market.asset, o.market.strike)} at ${clock(o.market.expiry * 1000)} for ${usd(f.cost, true)}.`, sig)]));

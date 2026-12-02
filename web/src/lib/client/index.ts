@@ -66,4 +66,4 @@ export function useHealth(): Health | null {
 }
 
 export * from "./types";
-export { summarize, protectionOf, protectiveSide, type Summary, skippedLine, settleState, type Health } from "./view";
+export { summarize, protectionOf, protectiveSide, outcomeDeposit, type Summary, skippedLine, settleState, type Health } from "./view";
