@@ -1,10 +1,11 @@
 /**
- * Program layout per program/INTERFACE.md v0 (2 Dec 2026): PDAs, enum codes, units, and
- * the UserAccount decoder (fixed offsets, used with getProgramAccounts memcmp filters).
- * The Market header decoder waits for the committed IDL (offsets "will be in the IDL").
+ * Program layout per program/INTERFACE.md v0.1 (2 Dec 2026): PDAs, enum codes, units, and
+ * the UserAccount decoder. Offsets come from the vendored IDL (src/chain/zc.ts); the tests pin
+ * them to the values INTERFACE.md publishes for getProgramAccounts memcmp filters.
  */
 import { PublicKey } from '@solana/web3.js';
 import type { Asset, ExpirySeries, OutcomeSide } from '@abhaya/shared';
+import { accountSize, decodeAccount, fieldOffset, sizeOfType } from './zc.ts';
 
 export const PROGRAM_ID = new PublicKey(process.env.ABHAYA_PROGRAM_ID ?? 'VfmiYzf4agsZeQeSLtCNpjyubV7Qbe6fxaiiMkdLxRK');
 
@@ -106,24 +107,20 @@ export function perpMarketPda(asset: Asset): PublicKey {
   return marketPda(asset, 'perp', 0n, 0n);
 }
 
-// ---------- UserAccount (1_120 bytes) ----------
-export const USER_ACCOUNT_SIZE = 1120;
+// ---------- UserAccount (offsets from the IDL; INTERFACE v0.1: 1_024 bytes) ----------
+export const USER_ACCOUNT_SIZE = accountSize('UserAccount');
 export const USER_OFFSETS = {
-  owner: 8,
-  subId: 40,
-  hasPerp: 42,
-  bump: 44,
-  legCount: 45,
-  collateral: 48,
-  locked: 56,
-  totalDeposited: 64,
-  totalWithdrawn: 72,
-  rollMaxPremium: 80,
-  perps: 96,
-  legs: 288,
+  owner: fieldOffset('UserAccount', 'owner'),
+  subId: fieldOffset('UserAccount', 'sub_id'),
+  hasPerp: fieldOffset('UserAccount', 'has_perp'),
+  legCount: fieldOffset('UserAccount', 'leg_count'),
+  collateral: fieldOffset('UserAccount', 'collateral_e6'),
+  locked: fieldOffset('UserAccount', 'locked_e6'),
+  rollMaxPremium: fieldOffset('UserAccount', 'roll_max_premium_e6'),
+  perps: fieldOffset('UserAccount', 'perps'),
+  legs: fieldOffset('UserAccount', 'legs'),
 } as const;
-const PERP_SIZE = 48;
-const LEG_SIZE = 96;
+export const LEG_SIZE = sizeOfType('OutcomePosition');
 
 export interface PerpPositionRaw {
   assetId: number;
@@ -160,50 +157,43 @@ export interface UserAccountRaw {
   legs: OutcomePositionRaw[];
 }
 
+type Rec = Record<string, unknown>;
+
 export function decodeUserAccount(d: Buffer): UserAccountRaw {
-  if (d.length < USER_ACCOUNT_SIZE) throw new RangeError(`UserAccount too short: ${d.length}`);
-  const O = USER_OFFSETS;
-  const perps: PerpPositionRaw[] = [];
-  for (let i = 0; i < 4; i++) {
-    const o = O.perps + i * PERP_SIZE;
-    perps.push({
-      assetId: i,
-      baseLots: d.readBigInt64LE(o),
-      quoteE6: d.readBigInt64LE(o + 8),
-      fundingSnapshot: d.readBigInt64LE(o + 16),
-      openBidLots: d.readBigUInt64LE(o + 24),
-      openAskLots: d.readBigUInt64LE(o + 32),
-      realizedPnlE6: d.readBigInt64LE(o + 40),
-    });
-  }
-  const legs: OutcomePositionRaw[] = [];
-  for (let i = 0; i < 8; i++) {
-    const o = O.legs + i * LEG_SIZE;
-    const market = new PublicKey(d.subarray(o, o + 32));
-    if (market.equals(PublicKey.default)) continue; // unused slots are zeroed
-    legs.push({
-      market,
-      qty: d.readBigInt64LE(o + 32),
-      lockedQty: d.readBigUInt64LE(o + 40),
-      costE6: d.readBigInt64LE(o + 48),
-      strikeE6: d.readBigUInt64LE(o + 56),
-      expiryTs: d.readBigInt64LE(o + 64),
-      openBidLots: d.readBigUInt64LE(o + 72),
-      openAskLots: d.readBigUInt64LE(o + 80),
-      assetId: d.readUInt8(o + 88),
-      side: d.readUInt8(o + 89),
-    });
-  }
+  const u = decodeAccount<Rec>('UserAccount', d);
+  const perps = (u.perps as Rec[]).map((p, i) => ({
+    assetId: i,
+    baseLots: p.base_lots as bigint,
+    quoteE6: p.quote_e6 as bigint,
+    fundingSnapshot: p.funding_snapshot as bigint,
+    openBidLots: p.open_bid_lots as bigint,
+    openAskLots: p.open_ask_lots as bigint,
+    realizedPnlE6: p.realized_pnl_e6 as bigint,
+  }));
+  const legs = (u.legs as Rec[])
+    .filter((l) => !(l.market as PublicKey).equals(PublicKey.default)) // unused slots are zeroed
+    .map((l) => ({
+      market: l.market as PublicKey,
+      qty: l.qty as bigint,
+      lockedQty: l.locked_qty as bigint,
+      costE6: l.cost_e6 as bigint,
+      strikeE6: l.strike_e6 as bigint,
+      expiryTs: l.expiry_ts as bigint,
+      openBidLots: l.open_bid_lots as bigint,
+      openAskLots: l.open_ask_lots as bigint,
+      assetId: l.asset as number,
+      side: l.side as number,
+    }));
   return {
-    owner: new PublicKey(d.subarray(O.owner, O.owner + 32)),
-    subId: d.readUInt16LE(O.subId),
-    hasPerp: d.readUInt8(O.hasPerp) === 1,
-    legCount: d.readUInt8(O.legCount),
-    collateralE6: d.readBigInt64LE(O.collateral),
-    lockedE6: d.readBigUInt64LE(O.locked),
-    totalDepositedE6: d.readBigUInt64LE(O.totalDeposited),
-    totalWithdrawnE6: d.readBigUInt64LE(O.totalWithdrawn),
-    rollMaxPremiumE6: d.readBigUInt64LE(O.rollMaxPremium),
+    owner: u.owner as PublicKey,
+    subId: u.sub_id as number,
+    hasPerp: (u.has_perp as number) === 1,
+    legCount: u.leg_count as number,
+    collateralE6: u.collateral_e6 as bigint,
+    lockedE6: u.locked_e6 as bigint,
+    totalDepositedE6: u.total_deposited_e6 as bigint,
+    totalWithdrawnE6: u.total_withdrawn_e6 as bigint,
+    rollMaxPremiumE6: u.roll_max_premium_e6 as bigint,
     perps,
     legs,
   };

@@ -18,6 +18,7 @@ import {
   toE6,
   userPda,
 } from '../src/chain/layout.ts';
+import { discriminator } from '../src/chain/zc.ts';
 
 test('asset ids and round trips', () => {
   assert.equal(assetId('SOL'), 0);
@@ -51,8 +52,9 @@ test('PDAs are deterministic and distinct per seed', () => {
   assert.equal(PROGRAM_ID.toBase58(), 'VfmiYzf4agsZeQeSLtCNpjyubV7Qbe6fxaiiMkdLxRK');
 });
 
-test('UserAccount decoder reads the INTERFACE v0 offsets', () => {
+test('UserAccount decoder reads the INTERFACE v0.1 layout', () => {
   const d = Buffer.alloc(USER_ACCOUNT_SIZE);
+  discriminator('UserAccount').copy(d, 0);
   const owner = Keypair.generate().publicKey;
   const mkt = Keypair.generate().publicKey;
   owner.toBuffer().copy(d, USER_OFFSETS.owner);

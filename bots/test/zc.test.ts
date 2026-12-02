@@ -4,23 +4,25 @@ import { Keypair } from '@solana/web3.js';
 import { accountSize, decodeAccount, discriminator, fieldOffset, sizeOfType } from '../src/chain/zc.ts';
 import { USER_ACCOUNT_SIZE, USER_OFFSETS } from '../src/chain/layout.ts';
 
-test('IDL-derived sizes match program/INTERFACE.md (UserAccount 1120, Market 8416, Order 64)', () => {
-  assert.equal(accountSize('UserAccount'), USER_ACCOUNT_SIZE);
+test('IDL-derived sizes match program/INTERFACE.md v0.1 (UserAccount 1024, Market 8416, Order 64)', () => {
+  assert.equal(accountSize('UserAccount'), 1024);
+  assert.equal(USER_ACCOUNT_SIZE, 1024);
   assert.equal(accountSize('Market'), 8 + 216 + 64 * 2 * 64);
   assert.equal(sizeOfType('Order'), 64);
   assert.equal(sizeOfType('PerpPosition'), 48);
   assert.equal(sizeOfType('OutcomePosition'), 96);
 });
 
-test('IDL-derived UserAccount offsets equal the published memcmp offsets', () => {
-  assert.equal(fieldOffset('UserAccount', 'owner'), USER_OFFSETS.owner);
-  assert.equal(fieldOffset('UserAccount', 'sub_id'), USER_OFFSETS.subId);
-  assert.equal(fieldOffset('UserAccount', 'has_perp'), USER_OFFSETS.hasPerp);
-  assert.equal(fieldOffset('UserAccount', 'collateral_e6'), USER_OFFSETS.collateral);
-  assert.equal(fieldOffset('UserAccount', 'locked_e6'), USER_OFFSETS.locked);
-  assert.equal(fieldOffset('UserAccount', 'roll_max_premium_e6'), USER_OFFSETS.rollMaxPremium);
-  assert.equal(fieldOffset('UserAccount', 'perps'), USER_OFFSETS.perps);
-  assert.equal(fieldOffset('UserAccount', 'legs'), USER_OFFSETS.legs);
+test('IDL-derived UserAccount offsets equal the values INTERFACE.md v0.1 publishes', () => {
+  assert.equal(USER_OFFSETS.owner, 8);
+  assert.equal(USER_OFFSETS.subId, 40);
+  assert.equal(USER_OFFSETS.hasPerp, 42);
+  assert.equal(USER_OFFSETS.collateral, 48);
+  assert.equal(USER_OFFSETS.locked, 56);
+  assert.equal(USER_OFFSETS.rollMaxPremium, 80);
+  assert.equal(USER_OFFSETS.perps, 96);
+  assert.equal(USER_OFFSETS.legs, 192);
+  assert.equal(fieldOffset('Market', 'bids'), 224);
 });
 
 test('Market decode round-trip: header fields and book orders at IDL offsets', () => {
