@@ -118,11 +118,42 @@ node scripts/localnet/crash.ts SOL                     # admin repoints SOL to t
 - The half-spread is the larger of 5 bps (SOL) / 3 bps (BTC) and 1.5× the Pyth confidence.
 - Quotes skew against inventory, and the side that grows inventory is switched off at the limit.
 
-**Outcomes**
-- 2 levels per side around `yesFairValue`, at the 0.01 tick, clamped to [0.01, 0.99].
-- The spread widens with |Δ|·S·0.2% (near the strike, near expiry).
-- Deep out-of-the-money contracts get one-sided quotes.
-- All quotes are pulled 30 s before expiry.
+**Outcomes: quote rule** (`src/mm/quotes.ts`, `DEFAULT_OUTCOME_QUOTES`, PM spec 2 Dec 2026). The model value is v = `yesFairValue`, the YES price in [0, 1].
+
+```
+edge = minEdge + edgeSigmas · |Δ| · S · σ · √(horizonSec / year) + confMult · |Δ| · conf
+ask  = max(v + edge, v · (1 + k))         rounded UP to the 0.01 tick; floor 1 tick ($0.01)
+bid  = min(v − edge, v − k · (1 − v))     rounded DOWN; no bid below 1 tick
+```
+
+- **Terms:** Δ = dv/dS (`yesDelta`), S = Pyth spot, conf = Pyth confidence.
+- **Why the bid mirrors the ask.** In the merged book a YES bid is a NO ask, so the bid term gives NO buyers the same relative markup k.
+- **The edge** is the contract's value move over one oracle update.
+  - It scales with σ and with time to expiry through |Δ|: large near the strike close to expiry, ~0 far from it.
+  - So deep out-of-the-money contracts are asked at the **1-tick floor**, the program's minimum price, not cents above model.
+
+| constant | value | meaning |
+|---|---|---|
+| `minEdge` | 0.005 | minimum edge, probability units |
+| `relEdge` (k) | 0.05 | 5% relative markup on the cheap side |
+| `edgeSigmas` | 1.5 | standard deviations of the value move |
+| `horizonSec` | 45 | one oracle update + requote (devnet feed: SOL ~32 s, BTC ~65 s) |
+| `confMult` | 1 | edge per unit of Pyth confidence |
+| `levelSpacing` | 0.01 | 1 tick between levels |
+| `sizes` | 150 / 250 / 400 | contracts per level per side (800 total) |
+| `stopBeforeExpiry` | 30 s | all quotes pulled before expiry |
+
+Example quotes at SOL 72.31, σ 73.7%, conf 0.026 (`node` + `outcomeQuotes`):
+
+| contract | to expiry | model | bid | ask |
+|---|---|---|---|---|
+| SOL below 64 | 1 day | 0.0008 | — | 0.01 (tick floor) |
+| SOL below 68.5 | 1 day | 0.0832 | 0.03 | 0.10 |
+| SOL below 70.5 | 1 day | 0.2618 | 0.22 | 0.29 |
+| SOL below 68.5 | 7 days | 0.3159 | 0.28 | 0.34 |
+| SOL above 72.5 | 1 hour | 0.3680 | 0.28 | 0.46 |
+
+The 1-hour at-the-money spread is the widest because Δ is largest there. A one-standard-deviation price move over 45 s (~$0.064) changes that contract's value by ~4 cents (Δ ≈ 0.66 per $), which is genuine pick-off risk with a 32–65 s oracle.
 
 **Requoting**
 - A market is requoted only when its quote set changed, and no sooner than every 3 s (perps) or 10 s (outcomes).

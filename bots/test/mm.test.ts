@@ -50,6 +50,32 @@ test('depth: one ~$10k order per side fits inside the perp ladder; 800 contracts
   assert.equal(o.orders.filter((x) => x.side === 'ask').reduce((s, x) => s + x.size, 0), 800);
 });
 
+test('outcome rule: ask = max(v + edge, v(1+k)) with a 1-tick floor; bid mirrors on the NO side', async () => {
+  const { outcomeEdge } = await import('../src/mm/quotes.ts');
+  const cfg = DEFAULT_OUTCOME_QUOTES;
+  // Deep OTM: model ~0.0004 → ask at the 1-tick floor ($0.01), never cents above it; no bid.
+  const otm = outcomeQuotes({ spot: 72.31, conf: 0.026, strike: 64, side: 'below', sigma: 0.737, tauSeconds: 86400, inventory: 0 }, cfg);
+  assert.ok(otm.fair < 0.005, `${otm.fair}`);
+  assert.equal(Math.min(...otm.orders.filter((o) => o.side === 'ask').map((o) => o.price)), 0.01);
+  assert.equal(otm.orders.filter((o) => o.side === 'bid').length, 0);
+  // Mid-value contracts: best ask is the rule rounded up to the tick, best bid rounded down.
+  for (const [strike, tau] of [[70.5, 86400], [68.5, 7 * 86400], [72.5, 3600]] as const) {
+    const input = { spot: 72.31, conf: 0.026, strike, side: 'below' as const, sigma: 0.737, tauSeconds: tau, inventory: 0 };
+    const q = outcomeQuotes(input, cfg);
+    const e = outcomeEdge(input, cfg);
+    const ask = Math.min(...q.orders.filter((o) => o.side === 'ask').map((o) => o.price));
+    const bid = Math.max(...q.orders.filter((o) => o.side === 'bid').map((o) => o.price));
+    const wantAsk = ceilTo(Math.max(q.fair + e, q.fair * (1 + cfg.relEdge)), cfg.tick);
+    const wantBid = floorTo(Math.min(q.fair - e, q.fair - cfg.relEdge * (1 - q.fair)), cfg.tick);
+    assert.equal(ask, Math.max(0.01, wantAsk));
+    assert.equal(bid, wantBid);
+    assert.ok(bid < q.fair && q.fair < ask);
+  }
+  // NO side mirrors YES: a deep ITM contract (model ~0.9996) is bid at 0.99 (NO asked at the 1-tick floor).
+  const itm = outcomeQuotes({ spot: 72.31, conf: 0.026, strike: 64, side: 'above', sigma: 0.737, tauSeconds: 86400, inventory: 0 }, cfg);
+  assert.equal(Math.max(...itm.orders.filter((o) => o.side === 'bid').map((o) => o.price)), 0.99);
+});
+
 test('wide Pyth confidence widens the perp spread', () => {
   const tight = perpQuotes(72.31, 0.001, 0, DEFAULT_PERP_QUOTES.SOL);
   const wide = perpQuotes(72.31, 0.5, 0, DEFAULT_PERP_QUOTES.SOL);
