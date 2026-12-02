@@ -1,18 +1,16 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { Button, Label, Status } from "@/components/ui";
-import { faucet, summarize, useAccount } from "@/lib/account/mock";
+import { client, useAccount } from "@/lib/client";
 import { shortAddr, usd } from "@/lib/format";
-import { useNow } from "@/lib/now";
 import { usePrices } from "@/lib/prices/store";
 import { SIGN_IN_EVENT, signIn, signOut, useSession } from "@/lib/session";
 
-/** The header's right side: the network, your free USDC, the faucet, and who you are. */
+/** The header's right side: the network, the USDC in your wallet, the faucet, and who you are. */
 export function AccountCluster() {
   const session = useSession();
   const account = useAccount();
   const prices = usePrices();
-  const now = useNow();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const box = useRef<HTMLDivElement>(null);
@@ -37,11 +35,10 @@ export function AccountCluster() {
     };
   }, [open]);
 
-  const s = summarize(account, { SOL: prices.SOL?.price, BTC: prices.BTC?.price }, now);
   const drip = async () => {
     setBusy(true);
     try {
-      await faucet();
+      await client.faucet();
     } finally {
       setBusy(false);
     }
@@ -55,7 +52,7 @@ export function AccountCluster() {
       {session.status === "in" && (
         <>
           <span className="tabular text-[14px] text-fg max-sm:hidden">
-            {usd(Math.max(0, s.free), true)} <span className="text-fg-2">free</span>
+            {usd(account.wallet, true)} <span className="text-fg-2">in wallet</span>
           </span>
           <button type="button" onClick={drip} disabled={busy} className="ulink text-[14px] text-fg disabled:opacity-50">
             {busy ? "Sending…" : "Faucet"}

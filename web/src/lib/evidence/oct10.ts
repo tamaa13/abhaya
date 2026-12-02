@@ -1,95 +1,104 @@
-// The evidence the landing quotes: the same 10x long, opened at 20:00 UTC on 10 Oct 2025, run twice through that
-// night's real one-minute prices with the engine: once bare, once with protection bought in the same order.
+// The evidence the landing quotes: the app's own ticket, asked at 20:00 UTC on 10 Oct 2025, and then that night's
+// real one-minute prices run past the two accounts it would have opened (the long alone, and the long with the
+// protection the ticket picks by default). Nothing is tuned to the outcome:
+//   prices      Coinbase 1-minute candles, cut from ab-bots' fixture (src/content/oct10-2025.json)
+//   σ           the fixture's 30-day realized volatility up to the event (what the keeper would have posted)
+//   markets     the Protect ladder the keeper's rules list at that price and σ (lib/venue/sim)
+//   prices paid the market maker's quote function at that price (lib/venue/sim)
+//   margin      the shared engine (lib/engine/margin = @abhaya/shared), through the same quote() the ticket uses
+// It is an engine preview of that night, not a record of on-chain transactions.
 
 import tape from "@/content/oct10-2025.json";
-import { DAY_MS, MARKETS, type Asset } from "@/lib/engine/params";
-import { equity, health, type Book } from "@/lib/engine/margin";
-import { defaultStrike, quote, strikeLadder } from "@/lib/engine/quote";
+import { EMPTY_ACCOUNT, type AccountState, type Venue } from "@/lib/client/types";
+import { summarize } from "@/lib/client/view";
+import { marginParams, plainCap, type Asset } from "@/lib/engine/params";
+import { quote, type Protection, type Quote } from "@/lib/engine/quote";
+import { mockVenue } from "@/lib/venue/mock";
 
 export type Bar = { t: number; open: number; high: number; low: number; close: number };
 export const SOURCE: string = tape.source;
+export const SIGMA_NOTE: string = `${tape.sigma.method}; ${tape.sigma.window}`;
+/** 20:00 UTC: about fifty minutes before the fall starts */
 export const START = Date.UTC(2025, 9, 10, 20, 0);
-export const NOTIONAL = 1000;
+export const NOTIONAL = 500;
 
-const bars = (asset: Asset): Bar[] => (tape[asset] as number[][]).map(([t, open, high, low, close]) => ({ t: t * 1000, open, high, low, close }));
+const barsOf = (asset: Asset): Bar[] => (tape[asset] as number[][]).map(([t, open, high, low, close]) => ({ t: t * 1000, open, high, low, close }));
 
-export type Leg = {
-  margin: number;
-  /** where it is liquidated as the order is placed */
-  liquidation: number | null;
-  /** index of the bar in which it was liquidated, and the price */
+export type Fate = {
+  /** index of the bar in which it was liquidated, and the price the keeper would have closed it at */
   liquidated: { i: number; price: number } | null;
-  /** equity at each bar's close (after liquidation: what was left) */
-  equity: number[];
+  /** the least maintenance equity above maintenance margin seen over the night (negative: liquidated) */
+  minHealth: number;
 };
 
-export type Run = {
+export type Night = {
   asset: Asset;
   bars: Bar[];
   /** index of the bar the position opens on */
   open: number;
-  entry: number;
+  /** oracle price at the open, leverage, and the volatility in force */
+  price: number;
   leverage: number;
-  strike: number;
-  contracts: number;
-  cost: number;
-  /** the least margin the engine asks for this order: without / with protection */
-  minMargin: { bare: number; covered: number };
-  bare: Leg;
-  covered: Leg;
+  sigma: number;
+  /** the ticket's own answer at 20:00 UTC */
+  quote: Quote;
+  protection: Protection;
+  bare: Fate;
+  covered: Fate;
+  /** every strike listed that evening, priced by the same rule, and how each would have fared */
+  alternatives: { protection: Protection; fate: Fate }[];
   low: { i: number; price: number };
 };
 
-export function run(asset: Asset): Run {
-  const m = MARKETS[asset];
-  const all = bars(asset);
-  const open = all.findIndex((b) => b.t >= START);
-  const entry = all[open].close;
-  const now = all[open].t;
-  const leverage = m.maxLeverage;
-  const base = { asset, side: "long" as const, notional: NOTIONAL, leverage, price: entry, now, expiry: now + DAY_MS };
-  const ladder = strikeLadder(asset, "long", entry);
-  const strike = defaultStrike(ladder, quote({ ...base, strike: ladder[0] }).without.liquidation);
-  const q = quote({ ...base, strike });
-  const perp = { side: "long" as const, size: NOTIONAL / entry, entry };
-  const margin = NOTIONAL / leverage;
+export function night(asset: Asset = "SOL"): Night {
+  const bars = barsOf(asset);
+  const open = bars.findIndex((b) => b.t >= START);
+  const price = bars[open].close;
+  const sigma = { SOL: tape.sigma.SOL, BTC: tape.sigma.BTC };
+  const venueAt = (px: number, ms: number): Venue => mockVenue({ SOL: asset === "SOL" ? px : null, BTC: asset === "BTC" ? px : null }, sigma, Math.floor(ms / 1000), false);
+  const v0 = venueAt(price, bars[open].t);
+  const leverage = plainCap(marginParams(asset));
+  const q = quote({ asset, side: "long", notional: NOTIONAL, leverage, expiry: null, strike: null }, EMPTY_ACCOUNT, v0);
+  if (!q || !q.with) throw new Error("no protection listed for the 10 Oct 2025 open");
+  const protection = q.with;
 
-  const play = (book: Book, liquidation: number | null): Leg => {
-    const leg: Leg = { margin, liquidation, liquidated: null, equity: [] };
-    let left = 0;
-    for (let i = 0; i < all.length; i++) {
-      const b = all[i];
-      if (i < open) {
-        leg.equity.push(margin);
-        continue;
+  // the two accounts as they stand right after the order: the fee and the protection's cost have left the deposit
+  const perp = { asset, size: q.size, entry: q.entry, openedAt: bars[open].t, bareLiquidation: q.without.liquidation };
+  const bareAccount: AccountState = { ...EMPTY_ACCOUNT, collateral: q.posted + q.spread, perps: { [asset]: perp } };
+  const withLegs = (p: Protection): AccountState => ({ ...bareAccount, legs: [{ market: p.market, qty: p.contracts, cost: p.cost, openedAt: bars[open].t }] });
+
+  const run = (account: AccountState, levelAtOpen: number | null): Fate => {
+    const fate: Fate = { liquidated: null, minHealth: Infinity };
+    for (let i = open + 1; i < bars.length; i += 1) {
+      const b = bars[i];
+      // the worst moment of the minute for a long is its low
+      const s = summarize(account, venueAt(b.low, b.t));
+      const health = s.maintenanceEquity - s.maintenance;
+      if (health < fate.minHealth) fate.minHealth = health;
+      if (health < 0 && !fate.liquidated) {
+        // the keeper closes it where maintenance margin was crossed, or at the open of the minute if that is already past it
+        const at = levelAtOpen === null ? b.low : Math.min(b.open, levelAtOpen);
+        fate.liquidated = { i, price: Math.max(b.low, Math.min(at, b.high)) };
       }
-      if (!leg.liquidated && i > open && health(book, b.low, m, b.t) < 0) {
-        // the keeper closes the perp where maintenance margin was crossed; protection, if any, stays with the account
-        const at = Math.min(b.open, liquidation ?? b.low);
-        const price = Math.max(b.low, Math.min(at, b.high));
-        leg.liquidated = { i, price };
-        left = Math.max(0, equity(book, price, m, b.t));
-      }
-      leg.equity.push(leg.liquidated ? left : equity(book, b.close, m, b.t));
     }
-    return leg;
+    return fate;
   };
 
-  let low = { i: open, price: all[open].low };
-  for (let i = open; i < all.length; i++) if (all[i].low < low.price) low = { i, price: all[i].low };
+  let low = { i: open, price: bars[open].low };
+  for (let i = open; i < bars.length; i += 1) if (bars[i].low < low.price) low = { i, price: bars[i].low };
 
   return {
     asset,
-    bars: all,
+    bars,
     open,
-    entry,
+    price,
     leverage,
-    strike,
-    contracts: q.with.contracts,
-    cost: q.with.cost,
-    minMargin: { bare: q.without.minMargin, covered: q.with.minMargin },
-    bare: play({ collateral: margin, perp, covers: [] }, q.without.liquidation),
-    covered: play({ collateral: margin, perp, covers: [{ kind: "below", strike, expiry: now + DAY_MS, contracts: q.with.contracts }] }, q.with.liquidation),
+    sigma: sigma[asset],
+    quote: q,
+    protection,
+    bare: run(bareAccount, q.without.liquidation),
+    covered: run(withLegs(protection), protection.liquidation),
+    alternatives: q.options.map((p) => ({ protection: p, fate: run(withLegs(p), p.liquidation) })),
     low,
   };
 }

@@ -63,7 +63,9 @@ export function Hero({ tape }: { tape: LandingTape }) {
           <Cap k="The line">SOL, 10 Oct 2025</Cap>
           <Cap k="Dark plate">Liquidated at {price("SOL", tape.bare)}</Cap>
           <Cap k="Brass rail">With protection: {price("SOL", tape.covered)}</Cap>
-          <Cap k="The low">{price("SOL", tape.low)}. It held.</Cap>
+          <Cap k="The low">
+            {price("SOL", tape.low)}.{tape.held ? " It held." : ""}
+          </Cap>
         </dl>
       </div>
     </section>

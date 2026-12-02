@@ -1,0 +1,114 @@
+// The one interface the pages talk to. Two implementations sit behind it:
+//   mock    (./mock.ts)   a browser stand-in, state in localStorage, priced by the shared engine
+//   devnet  (./chain.ts)  the Abhaya program on Solana devnet, through @abhaya/program
+// Which one runs is a single setting (NEXT_PUBLIC_ABHAYA_CLIENT, see ./index.ts). The shapes below follow the
+// program's accounts (program/INTERFACE.md): one margin account holding USDC collateral, at most one perp per asset,
+// and up to eight outcome positions ("legs") that the margin engine counts.
+
+import type { Asset } from "@/lib/engine/params";
+import type { Book, OutcomeMarket } from "@/lib/venue/sim";
+
+export type PerpPosition = {
+  asset: Asset;
+  /** signed, in the asset: positive long, negative short */
+  size: number;
+  /** average entry price */
+  entry: number;
+  openedAt: number;
+  /** where it would be liquidated with no protection, fixed when it was opened or last changed */
+  bareLiquidation: number | null;
+  /** when protection first kept it open past that price */
+  savedAt?: number;
+};
+
+export type Leg = {
+  market: OutcomeMarket;
+  /** signed contracts: positive holds YES, negative holds NO */
+  qty: number;
+  /** net USDC paid for it */
+  cost: number;
+  openedAt: number;
+};
+
+export type EventKind = "faucet" | "open" | "close" | "protect" | "paid" | "expired" | "rolled" | "saved" | "liquidated" | "predict" | "won" | "lost" | "withdraw";
+
+export type AccountEvent = {
+  id: string;
+  /** ms */
+  at: number;
+  kind: EventKind;
+  /** one plain sentence */
+  text: string;
+  /** a transaction signature, when there is one ("mock:…" from the mock) */
+  sig?: string;
+};
+
+export type AccountState = {
+  /** USDC in the owner's wallet (the faucet pays in here) */
+  wallet: number;
+  /** USDC in the margin account */
+  collateral: number;
+  perps: Partial<Record<Asset, PerpPosition>>;
+  legs: Leg[];
+  /** auto-renew: the most the keeper may pay per contract when it renews protection. 0 = off. */
+  rollMaxPremium: number;
+  events: AccountEvent[];
+};
+
+/** What the venue looks like right now: prices, volatility, which outcome markets exist and what is on their books. */
+export type Venue = {
+  /** "mock": simulated from the keeper's and market maker's rules · "devnet": read from the program */
+  source: "mock" | "devnet";
+  /** unix seconds */
+  now: number;
+  price: Record<Asset, number | null>;
+  /** annualised volatility the engine values outcome contracts with */
+  sigma: Record<Asset, number>;
+  /** listed, unsettled outcome markets per asset, by expiry then strike */
+  markets: Record<Asset, OutcomeMarket[]>;
+  book(m: OutcomeMarket): Book;
+  perpBook(asset: Asset): Book;
+};
+
+export type OpenOrder = {
+  asset: Asset;
+  side: "long" | "short";
+  /** size in the asset */
+  size: number;
+  /** the worst price the perp may fill at */
+  limit: number;
+  /** USDC to move from the wallet into the margin account first */
+  deposit: number;
+  /** protection bought in the same transaction */
+  protect: { market: OutcomeMarket; contracts: number; limit: number } | null;
+};
+
+export type OutcomeOrder = {
+  market: OutcomeMarket;
+  pick: "yes" | "no";
+  contracts: number;
+  /** the worst price per contract, in the terms of the side being bought */
+  limit: number;
+  deposit: number;
+};
+
+export type Receipt = { sig: string; text: string };
+
+export interface AbhayaClient {
+  readonly source: "mock" | "devnet";
+  subscribe(onChange: () => void): () => void;
+  account(): AccountState;
+  /** test USDC into the wallet */
+  faucet(): Promise<Receipt>;
+  /** deposit, then the perp and (if asked) its protection: one signature */
+  open(order: OpenOrder): Promise<Receipt>;
+  /** close the perp, sell the protection that covered it, and withdraw what is then free: one signature */
+  close(asset: Asset): Promise<Receipt>;
+  /** buy YES or NO on an outcome market */
+  buyOutcome(order: OutcomeOrder): Promise<Receipt>;
+  /** move free collateral back to the wallet */
+  withdraw(amount: number): Promise<Receipt>;
+  setAutoRoll(maxPremium: number): Promise<Receipt>;
+}
+
+export const EMPTY_ACCOUNT: AccountState = { wallet: 0, collateral: 0, perps: {}, legs: [], rollMaxPremium: 0, events: [] };

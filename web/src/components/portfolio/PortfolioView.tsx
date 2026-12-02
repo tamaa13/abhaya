@@ -3,37 +3,34 @@ import Link from "next/link";
 import { useState } from "react";
 import { Arrow, Button, Label, Rule, Status, Switch } from "@/components/ui";
 import { Odometer } from "@/components/ui/Odometer";
-import { close, setAutoRoll, summarize, useAccount } from "@/lib/account/mock";
-import type { AccountEvent } from "@/lib/account/types";
+import { client, protectionOf, summarize, useAccount, useVenue, type AccountEvent, type Leg } from "@/lib/client";
+import { DEFAULT_ROLL_PREMIUM } from "@/lib/client/mock";
 import { cx } from "@/lib/cx";
-import type { Asset } from "@/lib/engine/params";
-import { clock, left, pct, price as fmtPrice, size as fmtSize, usd, usdSigned } from "@/lib/format";
-import { useNow } from "@/lib/now";
-import { usePrices } from "@/lib/prices/store";
+import { ASSETS, type Asset } from "@/lib/engine/params";
+import { rollWindow } from "@/lib/engine/quote";
+import { cents, clock, left, pct, price as fmtPrice, size as fmtSize, usd, usdSigned, when } from "@/lib/format";
 import { requestSignIn, useSession } from "@/lib/session";
-
-const ASSETS: Asset[] = ["SOL", "BTC"];
 
 export function PortfolioView() {
   const session = useSession();
   const account = useAccount();
-  const prices = usePrices();
-  const now = useNow();
-  const px: Partial<Record<Asset, number>> = { SOL: prices.SOL?.price, BTC: prices.BTC?.price };
-  const s = summarize(account, px, now);
-  const positions = ASSETS.flatMap((a) => (account.positions[a] ? [account.positions[a]!] : []));
-  const [closing, setClosing] = useState<Asset | null>(null);
+  const venue = useVenue();
+  const s = summarize(account, venue);
+  const positions = ASSETS.flatMap((a) => (account.perps[a] ? [account.perps[a]!] : []));
+  const protecting = ASSETS.flatMap((a) => protectionOf(account, a));
+  const others = account.legs.filter((l) => !protecting.includes(l));
+  const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const shut = async (asset: Asset) => {
-    setClosing(asset);
+  const run = async (key: string, f: () => Promise<unknown>) => {
+    setBusy(key);
     setError(null);
     try {
-      await close(asset);
+      await f();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not close.");
+      setError(e instanceof Error ? e.message : "That did not go through.");
     } finally {
-      setClosing(null);
+      setBusy(null);
     }
   };
 
@@ -49,8 +46,8 @@ export function PortfolioView() {
   // how close the nearest liquidation is, in one word
   const rooms = positions.flatMap((p) => {
     const liq = s.liquidation[p.asset];
-    const cur = px[p.asset];
-    return liq !== null && liq !== undefined && cur ? [Math.abs(cur - liq) / cur] : [];
+    const cur = venue.price[p.asset];
+    return liq != null && cur ? [Math.abs(cur - liq) / cur] : [];
   });
   const nearest = rooms.length ? Math.min(...rooms) : null;
   const state = !positions.length ? { tone: "idle" as const, word: "No position" } : nearest !== null && nearest < 0.02 ? { tone: "bad" as const, word: "Close to liquidation" } : { tone: "ok" as const, word: "Safe" };
@@ -58,7 +55,7 @@ export function PortfolioView() {
   return (
     <div className="wrap pb-24 pt-8 lg:pt-10">
       <div className="flex items-baseline justify-between gap-6">
-        <Label>Equity</Label>
+        <Label>Equity in your margin account</Label>
         <Status tone={state.tone}>{state.word}</Status>
       </div>
       <h1 className="mt-4 text-[clamp(3.5rem,1.6rem+7.4vw,8rem)] font-bold leading-[0.86] tracking-[-0.055em] text-fg">
@@ -66,10 +63,20 @@ export function PortfolioView() {
       </h1>
       <dl className="mt-8 grid grid-cols-2 gap-x-8 gap-y-6 border-t border-rule-strong pt-5 sm:grid-cols-4">
         <Fig k="Margin used">{usd(s.marginUsed, true)}</Fig>
-        <Fig k="Free to use">{usd(Math.max(0, s.free), true)}</Fig>
-        <Fig k="USDC in account">{usd(account.usdc, true)}</Fig>
+        <Fig k="Free">{usd(Math.max(0, s.free), true)}</Fig>
+        <Fig k="In your wallet">{usd(account.wallet, true)}</Fig>
         <Fig k="Nearest liquidation">{nearest !== null ? `${pct(nearest)} away` : "—"}</Fig>
       </dl>
+      {s.withdrawable > 0.005 && (
+        <div className="mt-5 flex flex-wrap items-baseline justify-between gap-x-8 gap-y-2 border-t border-rule pt-4">
+          <span className="text-[14px] text-fg-2">
+            {usd(s.withdrawable, true)} is more than your positions require.{positions.length ? " Taking it out brings liquidation closer." : ""}
+          </span>
+          <button type="button" className="ulink text-[14px] text-fg disabled:opacity-50" disabled={busy === "withdraw"} onClick={() => run("withdraw", () => client.withdraw(s.withdrawable))}>
+            {busy === "withdraw" ? "Withdrawing…" : "Withdraw to wallet"}
+          </button>
+        </div>
+      )}
 
       {/* positions */}
       <SectionHead title="Positions" />
@@ -93,31 +100,30 @@ export function PortfolioView() {
             </thead>
             <tbody>
               {positions.map((p) => {
-                const cur = px[p.asset];
+                const cur = venue.price[p.asset];
                 const liq = s.liquidation[p.asset];
-                const pnl = s.pnl[p.asset] ?? 0;
-                const covered = account.protections.some((c) => c.asset === p.asset);
+                const covered = protectionOf(account, p.asset).length > 0;
                 return (
                   <tr key={p.asset} className="border-b border-rule align-baseline">
                     <td className="py-4 pr-6">
                       <span className="text-[17px] font-medium tracking-[-0.02em] text-fg">
-                        {p.asset} {p.side}
+                        {p.asset} {p.size > 0 ? "long" : "short"}
                       </span>
                       <span className="mt-1 block text-[13px] text-fg-2">{covered ? "Protected" : "No protection"}</span>
                     </td>
                     <td className="tabular py-4 pr-6 text-[15px] text-fg">
-                      {fmtSize(p.asset, p.size)} {p.asset}
+                      {fmtSize(p.asset, Math.abs(p.size))} {p.asset}
                     </td>
                     <td className="tabular py-4 pr-6 text-[15px] text-fg">{fmtPrice(p.asset, p.entry)}</td>
                     <td className="tabular py-4 pr-6 text-[15px] text-fg">{cur ? fmtPrice(p.asset, cur) : "—"}</td>
-                    <td className="tabular py-4 pr-6 text-[15px] text-fg">{usdSigned(pnl)}</td>
+                    <td className="tabular py-4 pr-6 text-[15px] text-fg">{usdSigned(s.pnl[p.asset] ?? 0)}</td>
                     <td className="tabular py-4 pr-6 text-[15px] text-fg">
-                      {liq !== null && liq !== undefined ? fmtPrice(p.asset, liq) : "none in range"}
+                      {liq != null ? fmtPrice(p.asset, liq) : "none in range"}
                       {p.bareLiquidation !== null && covered && <span className="mt-1 block text-[13px] text-fg-2">{fmtPrice(p.asset, p.bareLiquidation)} without protection</span>}
                     </td>
                     <td className="py-4 text-right">
-                      <Button variant="line" small onClick={() => shut(p.asset)} disabled={closing === p.asset}>
-                        {closing === p.asset ? "Closing…" : "Close"}
+                      <Button variant="line" small onClick={() => run(p.asset, () => client.close(p.asset))} disabled={busy === p.asset}>
+                        {busy === p.asset ? "Closing…" : "Close"}
                       </Button>
                     </td>
                   </tr>
@@ -130,36 +136,53 @@ export function PortfolioView() {
       {error && <p className="mt-3 text-[14px] text-fg">{error}</p>}
 
       {/* protection */}
-      <SectionHead title="Protection" />
-      {account.protections.length === 0 ? (
+      <div className="mt-16 flex flex-wrap items-end justify-between gap-x-8 gap-y-3">
+        <h2 className="text-title font-medium text-fg">Protection</h2>
+        <label className="flex items-center gap-3">
+          <span className={cx("text-[14px]", account.rollMaxPremium > 0 ? "text-fg" : "text-fg-2")}>
+            {account.rollMaxPremium > 0 ? `Renews by itself, up to ${cents(account.rollMaxPremium)} a contract` : "Does not renew"}
+          </span>
+          <Switch label="Renew protection automatically" checked={account.rollMaxPremium > 0} onChange={(v) => run("roll", () => client.setAutoRoll(v ? DEFAULT_ROLL_PREMIUM : 0))} />
+        </label>
+      </div>
+      <Rule strong className="mt-4" />
+      {protecting.length === 0 ? (
         <Hint text={positions.length ? "Your position has no protection. Add it from the Trade ticket: switch Protect on and open more of the same position." : "Nothing protected yet. Protection is added on the Trade ticket, in the same signature as the position."} />
       ) : (
         <ul>
-          {account.protections.map((c) => {
-            const ms = c.expiry - now;
-            const soon = ms < Math.max(60_000, c.term * 0.1);
+          {protecting.map((l) => {
+            const ms = (l.market.expiry - venue.now) * 1000;
+            const soon = l.market.expiry - venue.now < rollWindow(l.market.series);
             return (
-              <li key={c.id} className="grid items-center gap-x-8 gap-y-3 border-b border-rule py-4 sm:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_auto]">
+              <li key={l.market.id} className="grid items-center gap-x-8 gap-y-3 border-b border-rule py-4 sm:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
                 <div className="min-w-0">
                   <span className="text-[17px] font-medium tracking-[-0.02em] text-fg">
-                    Pays {usd(c.contracts)} if {c.asset} is {c.kind} {fmtPrice(c.asset, c.strike)}
+                    Pays {usd(l.qty)} if {l.market.asset} is {l.market.side} {fmtPrice(l.market.asset, l.market.strike)}
                   </span>
                   <span className="mt-1 block text-[13px] text-fg-2">
-                    Checked at {clock(c.expiry)} · cost {usd(c.cost, true)}
+                    Checked {when(l.market.expiry * 1000)} · {l.qty} contracts · cost {usd(l.cost, true)}
                   </span>
                 </div>
-                <div className="flex flex-col gap-1">
-                  <Status tone={soon ? "bad" : "ok"}>{soon ? "Ending soon" : "Active"}</Status>
-                  <span className="tabular text-[15px] text-fg">{now ? left(ms) : "—"} left</span>
+                <div className="flex flex-col gap-1 sm:items-end">
+                  <Status tone={soon ? "bad" : "ok"}>{soon ? (account.rollMaxPremium > 0 ? "Renewing" : "Ending soon") : "Active"}</Status>
+                  <span className="tabular text-[15px] text-fg">{venue.now ? left(ms) : "—"} left</span>
                 </div>
-                <label className="flex items-center gap-3 sm:justify-end">
-                  <span className={cx("text-[14px]", c.autoRoll ? "text-fg" : "text-fg-2")}>{c.autoRoll ? "Renews by itself" : "Ends, no renewal"}</span>
-                  <Switch label="Renew automatically" checked={c.autoRoll} onChange={(v) => setAutoRoll(c.id, v)} />
-                </label>
               </li>
             );
           })}
         </ul>
+      )}
+
+      {/* everything else held in outcome markets */}
+      {others.length > 0 && (
+        <>
+          <SectionHead title="Predictions" />
+          <ul>
+            {others.map((l) => (
+              <OtherLeg key={l.market.id} l={l} now={venue.now} />
+            ))}
+          </ul>
+        </>
       )}
 
       {/* history */}
@@ -174,6 +197,22 @@ export function PortfolioView() {
         </ol>
       )}
     </div>
+  );
+}
+
+function OtherLeg({ l, now }: { l: Leg; now: number }) {
+  const n = Math.abs(l.qty);
+  return (
+    <li className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-6 border-b border-rule py-3.5">
+      <span className="text-[15px] text-fg">
+        {l.qty > 0 ? "Yes" : "No"}: {l.market.asset} {l.market.side} <span className="tabular">{fmtPrice(l.market.asset, l.market.strike)}</span> at {when(l.market.expiry * 1000)}
+        <span className="text-fg-2">
+          {" "}
+          · {n} contracts · paid {usd(l.cost, true)} · pays {usd(n)} if right
+        </span>
+      </span>
+      <span className="tabular font-mono text-[12px] text-fg-2">{now ? left((l.market.expiry - now) * 1000) : ""}</span>
+    </li>
   );
 }
 

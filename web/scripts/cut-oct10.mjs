@@ -13,6 +13,13 @@ const out = {
   source: `${d.provider} (${d.source}), 1-minute candles, fetched ${d.fetchedAt}`,
   note: "Cut from ab-bots' fixture bots/fixtures/replay-2025-10-10.coinbase.json by web/scripts/cut-oct10.mjs",
   columns: ["t", "open", "high", "low", "close"],
+  // the volatility the engine would have valued outcome contracts with that evening: 30-day realized, up to the event
+  sigma: {
+    window: d.assets.SOL.realizedVol30d.preEvent.window,
+    method: d.assets.SOL.realizedVol30d.preEvent.method,
+    SOL: d.assets.SOL.realizedVol30d.preEvent.sigma,
+    BTC: d.assets.BTC.realizedVol30d.preEvent.sigma,
+  },
   SOL: cut("SOL"),
   BTC: cut("BTC"),
 };
