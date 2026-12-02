@@ -164,7 +164,10 @@ export interface Engine {
   /** Optional: batch-read everything a tick will touch for these markets (rate-limited RPCs). */
   prefetch?(marketIds: string[]): Promise<void>;
   /** Cancel all of this bot's orders on the market and place `orders`, atomically. */
-  replaceQuotes(marketId: string, orders: QuoteOrder[]): Promise<string>;
+  /** `expiresAt` (unix s, program v0.5): the quotes stop filling after it. */
+  replaceQuotes(marketId: string, orders: QuoteOrder[], opts?: { expiresAt?: number }): Promise<string>;
+  /** v0.5: cancel expired orders (permissionless); returns the market ids pruned. */
+  pruneExpired?(marketIds?: string[]): Promise<string[]>;
   cancelAll(marketId: string): Promise<string>;
   /**
    * The bot's own (sub-)account for this market: collateral and inventory. The MM uses

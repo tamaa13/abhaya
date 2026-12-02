@@ -31,6 +31,8 @@ export interface MmDeps {
   minRequoteSec?: { perp: number; outcome: number };
   /** Re-place perp quotes at least this often even when unchanged (failover heartbeat; primary only). */
   heartbeatSec?: number;
+  /** Program v0.5: quotes expire this long after placement and are re-placed shortly before. */
+  quoteTtlSec?: { perp: number; outcome: number };
   /** Markets requoted in parallel (default 4). */
   concurrency?: number;
 }
@@ -85,11 +87,14 @@ export async function mmTick(d: MmDeps, s: MmState, wallNow: number, markets: re
   const pinned = () => (pinnedP ??= accounts().then((a) => (a ? pinnedRollTargets(a, markets) : null)));
   let rollLegsP: Promise<ReturnType<typeof openRollLegs>> | undefined;
   const rollLegs = () => (rollLegsP ??= accounts().then((a) => (a ? openRollLegs(a, markets) : [])));
-  const apply = async (id: string, want: QuoteOrder[], minGap: number, heartbeatSec?: number) => {
+  const apply = async (id: string, want: QuoteOrder[], minGap: number, heartbeatSec?: number, ttlSec?: number) => {
     const prev = s.placed.get(id);
     // Heartbeat (MM failover): perps are re-placed at least every heartbeatSec even when unchanged,
     // so a standby MM can see the primary is alive from its changing order ids.
-    const beat = heartbeatSec !== undefined && prev !== undefined && want.length > 0 && wallNow - prev.at >= heartbeatSec;
+    // Expiry (program v0.5): quotes carry expires_at = now + ttl and are re-placed before it.
+    const age = prev ? wallNow - prev.at : 0;
+    const refreshAt = ttlSec !== undefined ? ttlSec - Math.min(60, ttlSec / 3) : undefined;
+    const beat = prev !== undefined && want.length > 0 && ((heartbeatSec !== undefined && age >= heartbeatSec) || (refreshAt !== undefined && age >= refreshAt));
     if (prev && sameQuotes(prev.orders, want) && !beat) {
       r.skipped++;
       return;
@@ -105,7 +110,7 @@ export async function mmTick(d: MmDeps, s: MmState, wallNow: number, markets: re
       r.skipped++;
       return;
     }
-    await d.engine.replaceQuotes(id, want);
+    await d.engine.replaceQuotes(id, want, ttlSec !== undefined ? { expiresAt: Math.floor(wallNow + ttlSec) } : undefined);
     s.placed.set(id, { orders: want, at: wallNow });
     r.requoted++;
   };
@@ -123,7 +128,7 @@ export async function mmTick(d: MmDeps, s: MmState, wallNow: number, markets: re
         const own = await d.engine.ownAccount(m.id);
         const inv = own.perp?.marketId === m.id ? own.perp.size : 0;
         const cfg = d.perpCfg?.[m.asset] ?? DEFAULT_PERP_QUOTES[m.asset];
-        await apply(m.id, q ? perpQuotes(q.price, q.conf, inv, cfg) : [], minReq.perp, d.heartbeatSec);
+        await apply(m.id, q ? perpQuotes(q.price, q.conf, inv, cfg) : [], minReq.perp, d.heartbeatSec, d.quoteTtlSec?.perp);
         return;
       }
       const om = m as OutcomeMarket;
@@ -168,7 +173,7 @@ export async function mmTick(d: MmDeps, s: MmState, wallNow: number, markets: re
         const roll = rollCloseQuotes({ spot: q.price, strike: om.strike, sigma: sg, tauSeconds: om.expiry - now, side: om.side }, yes, no);
         want = withRollClose(orders, roll);
       }
-      await apply(om.id, want, minReq.outcome);
+      await apply(om.id, want, minReq.outcome, undefined, d.quoteTtlSec?.outcome);
     } catch (e) {
       r.errors.push(`${m.id}: ${errMsg(e)}`);
     }

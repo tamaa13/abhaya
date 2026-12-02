@@ -10,6 +10,7 @@
  */
 import { svcStarted, svcState } from '../lib/svcState.ts';
 import { HEARTBEAT_SEC, newStandbyState, standbyStep } from './standby.ts';
+import { ifaceAtLeast } from '../chain/idl/select.ts';
 import type { Asset } from '@abhaya/shared';
 import type { Market } from '../chain/engine.ts';
 import { makeEngine } from '../chain/index.ts';
@@ -39,7 +40,7 @@ const state = newMmState();
 // A standby defaults to perps only: its own outcome sub-accounts would cost ~0.008 SOL rent each.
 const scope = (process.env.MM_SCOPE ?? (ROLE === 'standby' ? 'perps' : 'all')).trim();
 const inScope = (m: Market) => scope === 'all' || (scope === 'perps' ? m.kind === 'perp' : scope.split(',').map((x) => x.trim()).includes(m.id));
-log.info('mm up', { role: ROLE, sendRpc: sendConn ? 'separate (redacted)' : 'same', cluster, engine: engine.cluster, tickMs: TICK_MS, scope });
+log.info('mm up', { role: ROLE, quoteTtlSec: ifaceAtLeast('0.5') ? { perp: Number(process.env.MM_QUOTE_TTL_PERP_SEC ?? 180), outcome: Number(process.env.MM_QUOTE_TTL_OUTCOME_SEC ?? 600) } : null, sendRpc: sendConn ? 'separate (redacted)' : 'same', cluster, engine: engine.cluster, tickMs: TICK_MS, scope });
 
 // A long-running bot must survive transient RPC errors (e.g. a 429 inside web3.js confirmation).
 process.on('unhandledRejection', (e) => log.error('unhandled rejection (continuing)', { err: errMsg(e) }));
@@ -52,6 +53,10 @@ let marketsAt = 0;
 // heartbeat (its perp order ids, re-placed at least every HEARTBEAT_SEC) has been silent for
 // STALE_SEC, and steps down (cancels its quotes) when the primary is back.
 const standby = ROLE === 'standby' ? newStandbyState(Math.floor(Date.now() / 1000)) : null;
+// Program v0.5 order expiry (PM): a dead MM's quotes stop filling on their own. Perps 180 s
+// (re-placed every 60 s anyway), outcome books 600 s: refreshing ~70 books every 2 min would need
+// ~0.6 tx/s, above the MM's send budget.
+const QUOTE_TTL = ifaceAtLeast('0.5') ? { perp: Number(process.env.MM_QUOTE_TTL_PERP_SEC ?? 180), outcome: Number(process.env.MM_QUOTE_TTL_OUTCOME_SEC ?? 600) } : null;
 async function stepDown(): Promise<void> {
   for (const id of [...state.placed.keys()]) {
     if (!state.placed.get(id)?.orders.length) continue;
@@ -82,7 +87,7 @@ while (!stop) {
       }
     }
     const r = await mmTick(
-      { engine, prices, log, assets: ASSETS, clock: () => Math.floor(Date.now() / 1000), minRequoteSec: MIN_REQUOTE, ...(standby ? {} : { heartbeatSec: HEARTBEAT_SEC }) },
+      { engine, prices, log, assets: ASSETS, clock: () => Math.floor(Date.now() / 1000), minRequoteSec: MIN_REQUOTE, ...(standby ? {} : { heartbeatSec: HEARTBEAT_SEC }), ...(QUOTE_TTL ? { quoteTtlSec: QUOTE_TTL } : {}) },
       state,
       wall,
       markets,

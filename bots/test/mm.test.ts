@@ -279,3 +279,29 @@ test('failover heartbeat: with heartbeatSec the primary re-places unchanged perp
   assert.deepEqual(await run(60), [0, 2], 'unchanged at +30 s; heartbeat at +61 s for both perps');
   assert.deepEqual(await run(undefined), [0, 0]);
 });
+
+test('v0.5 order expiry: quotes carry expires_at = now + ttl and are re-placed 60 s before it, unchanged or not', async () => {
+  const { simEngine } = await import('../src/chain/sim.ts');
+  const { mmTick, newMmState } = await import('../src/mm/tick.ts');
+  const quiet = { debug() {}, info() {}, warn() {}, error() {} };
+  const t0 = Date.UTC(2026, 11, 2, 18) / 1000;
+  const engine = simEngine({ now: () => t0 });
+  await engine.createOutcomeMarkets([{ asset: 'SOL', side: 'below', strike: 68.4, expiry: t0 + 2 * 86400, series: 'protect-weekly' }]);
+  let wall = t0;
+  const prices = { get: async (a: 'SOL' | 'BTC') => ({ price: a === 'SOL' ? 72 : 59750, conf: 0.02, publishTime: wall, source: 'sponsored' as const }) };
+  const ms = await engine.listMarkets();
+  const out = ms.find((m) => m.kind === 'outcome')!;
+  const perp = ms.find((m) => m.kind === 'perp' && m.asset === 'SOL')!;
+  const st = newMmState();
+  const deps = { engine, prices, log: quiet, assets: ['SOL'] as const, clock: () => t0, minRequoteSec: { perp: 10, outcome: 30 }, quoteTtlSec: { perp: 180, outcome: 600 }, heartbeatSec: 60 };
+  await mmTick(deps, st, t0, [perp, out]);
+  assert.equal(engine.quoteExpiry(out.id), t0 + 600);
+  assert.equal(engine.quoteExpiry(perp.id), t0 + 180);
+  wall = t0 + 500;
+  const a = await mmTick(deps, st, t0 + 500, [perp, out]);
+  assert.equal(engine.quoteExpiry(out.id), t0 + 600, 'outcome quotes not yet due at 500 s');
+  assert.ok(a.requoted >= 1, 'the perp heartbeat');
+  wall = t0 + 541;
+  await mmTick(deps, st, t0 + 541, [perp, out]);
+  assert.equal(engine.quoteExpiry(out.id), t0 + 541 + 600, 're-placed 59 s before expiry');
+});

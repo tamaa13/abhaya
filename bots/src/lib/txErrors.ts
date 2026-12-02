@@ -11,6 +11,7 @@ export const ALREADY_DONE: Readonly<Record<number, string>> = {
   6029: 'RollNotAllowed', // the leg already moved (rolled) or the opt-in is gone
   6033: 'NotBankrupt',
   6034: 'AccountHealthy',
+  6020: 'OrderNotFound', // v0.5 prune_expired: nothing left to prune (another keeper pruned it)
   3012: 'AccountNotInitialized', // Anchor: the market was already closed
   3007: 'AccountClosed', // Anchor AccountOwnedByWrongProgram: a closed account reverts to the System Program (seen live, 2 Dec)
 };

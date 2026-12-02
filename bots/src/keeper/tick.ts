@@ -36,6 +36,8 @@ export interface KeeperDeps {
    */
   settleGraceSec?: number;
   settling?: Set<string>;
+  /** v0.5 prune_expired cadence (mutable lastAt). */
+  prune?: { everySec: number; lastAt: number };
   /** Steps that hit an "already done" error (another keeper) are skipped until this time (s). */
   backoff?: Map<string, number>;
   alreadyDoneBackoffSec?: number;
@@ -201,6 +203,16 @@ export async function keeperTick(d: KeeperDeps, now: number): Promise<TickReport
       });
     }
   });
+
+  // Program v0.5: cancel expired orders every pruneEverySec (frees reservations; lets close_market
+  // work on books holding only dead quotes). Permissionless; a no-op before v0.5.
+  if (d.engine.pruneExpired && d.prune && now - d.prune.lastAt >= d.prune.everySec) {
+    d.prune.lastAt = now;
+    await step('prune expired orders', async () => {
+      const pruned = await d.engine.pruneExpired!();
+      if (pruned.length) d.log.info('expired orders pruned', { markets: pruned.length });
+    });
+  }
 
   await step('unwind liquidator inventory', async () => {
     const sigs = await d.engine.unwindLiquidatorInventory();

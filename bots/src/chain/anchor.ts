@@ -15,7 +15,7 @@ import { ComputeBudgetProgram, Connection, Keypair, PublicKey, Transaction, Tran
 import type { AccountInfo, AccountMeta, GetProgramAccountsFilter } from '@solana/web3.js';
 import type { Asset } from '@abhaya/shared';
 import { rollCloseTicks } from '../lib/rollPrice.ts';
-import { IFACE, idlJson } from './idl/select.ts';
+import { ifaceAtLeast, idlJson } from './idl/select.ts';
 import type { Abhaya } from './idl/abhaya.ts';
 import type { AccountSnapshot, BookSnapshot, Engine, Market, NewOutcomeMarket, PerpHolding, QuoteOrder, SettlementPrice, RollResult } from './engine.ts';
 import {
@@ -291,10 +291,20 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
     priceTicks: bigint;
     qtyLots: bigint;
     orderId: bigint;
+    /** v0.5: unix seconds after which the order can no longer fill (0 = good till cancelled). */
+    expiresAt: number;
   }
+  /** v0.5: an order the program no longer fills (its expiry has passed on the cluster clock). */
+  const expired = (x: BookOrder, now = Date.now() / 1000) => x.expiresAt !== 0 && x.expiresAt <= now;
   function bookOf(raw: Rec): { bids: BookOrder[]; asks: BookOrder[] } {
     const take = (arr: Rec[], n: number) =>
-      arr.slice(0, n).map((x) => ({ user: x.user as PublicKey, priceTicks: x.price_ticks as bigint, qtyLots: x.qty_lots as bigint, orderId: BigInt((x.order_id as bigint | undefined) ?? 0n) }));
+      arr.slice(0, n).map((x) => ({
+        user: x.user as PublicKey,
+        priceTicks: x.price_ticks as bigint,
+        qtyLots: x.qty_lots as bigint,
+        orderId: BigInt((x.order_id as bigint | number | undefined) ?? 0n),
+        expiresAt: Number((x.expires_at as number | undefined) ?? 0),
+      }));
     return { bids: take(raw.bids as Rec[], raw.bid_count as number), asks: take(raw.asks as Rec[], raw.ask_count as number) };
   }
 
@@ -721,11 +731,13 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
         return [...lv.entries()].map(([t, size]) => ({ price: ticksToPrice(t, u), size }));
       };
       const b = bookOf(m.raw);
-      const snap: BookSnapshot = { marketId: id, bids: agg(b.bids), asks: agg(b.asks) };
+      // v0.5: expired orders don't count for the live book (the program skips them too).
+      const live = (os: BookOrder[]) => os.filter((x) => !expired(x));
+      const snap: BookSnapshot = { marketId: id, bids: agg(live(b.bids)), asks: agg(live(b.asks)) };
       return snap;
     },
 
-    async replaceQuotes(id, orders: QuoteOrder[]) {
+    async replaceQuotes(id, orders: QuoteOrder[], opts?: { expiresAt?: number }) {
       const mm = need(o.mm, 'mm');
       const m = await loadMarket(id);
       const { user } = await mmSubFor(m.bot);
@@ -733,7 +745,7 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
       // PostOnly that would cross is rejected (and would revert the whole tx): drop orders
       // that cross other makers' resting orders (ours are cancelled in the same tx).
       const b = bookOf(m.raw);
-      const others = (os: BookOrder[]) => os.filter((x) => !x.user.equals(user));
+      const others = (os: BookOrder[]) => os.filter((x) => !x.user.equals(user) && !expired(x));
       const bestOtherBid = others(b.bids)[0]?.priceTicks ?? null;
       const bestOtherAsk = others(b.asks)[0]?.priceTicks ?? null;
       const maxTicks = m.bot.kind === 'outcome' ? 99n : null;
@@ -750,7 +762,18 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
       const remaining = await marginAccounts(await fetchUser(user), [assetId(m.bot.asset)]);
       const ixs = [await program.methods.cancelAll().accountsPartial({ owner: mm.publicKey, user, market: m.pk }).instruction()];
       if (args.length) {
-        ixs.push(await program.methods.placeOrders(args.slice(0, 8)).accountsPartial({ owner: mm.publicKey, config, user, market: m.pk }).remainingAccounts(remaining).instruction());
+        if (ifaceAtLeast('0.5') && opts?.expiresAt) {
+          // v0.5 time in force: if the MM dies, these quotes stop filling on their own.
+          const methods = program.methods as unknown as Record<string, (...a: unknown[]) => { accountsPartial(a: Record<string, PublicKey>): { remainingAccounts(r: AccountMeta[]): { instruction(): Promise<TransactionInstruction> } } }>;
+          ixs.push(
+            await methods.placeOrdersWithExpiry!(args.slice(0, 8), bn(opts.expiresAt))
+              .accountsPartial({ owner: mm.publicKey, config, user, market: m.pk })
+              .remainingAccounts(remaining)
+              .instruction(),
+          );
+        } else {
+          ixs.push(await program.methods.placeOrders(args.slice(0, 8)).accountsPartial({ owner: mm.publicKey, config, user, market: m.pk }).remainingAccounts(remaining).instruction());
+        }
       }
       const sig = await sendFast(ixs, [mm]);
       invalidate(m.pk, user);
@@ -818,7 +841,7 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
         const remaining = new Map<string, AccountMeta>();
         for (const meta of [...(await marginAccounts(tu)), ...(await marginAccounts(lu, [p.assetId]))]) remaining.set(meta.pubkey.toBase58(), meta);
         const ix =
-          IFACE === '0.4'
+          ifaceAtLeast('0.4')
             ? // v0.4: no vault/insurance (deficits go through resolve_bankruptcy); the target's resting
               // orders are cancelled on BOTH perps, so both perp markets are passed writable.
               await program.methods
@@ -842,8 +865,41 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
       }
       if (!sigs.length) throw new Error(`target ${address} has no perp`);
       if (sigs.length > 1) o.log?.info('liquidation: several perps closed', { target: address, sigs });
-      if (IFACE === '0.4') await resolveBankruptcyIfShort(target);
+      if (ifaceAtLeast('0.4')) await resolveBankruptcyIfShort(target);
       return sigs[0]!;
+    },
+
+    async pruneExpired(ids?: string[]) {
+      // v0.5 prune_expired (permissionless): cancel expired orders so their reservations are freed
+      // and close_market works on books holding only dead orders. One instruction per market,
+      // the owners of its expired orders passed writable. Returns the markets pruned.
+      if (!ifaceAtLeast('0.5')) return [];
+      const payer = need(o.keeper ?? o.mm, 'keeper');
+      const pks = (ids ?? [...markets.values()].filter((e) => (e.bot.kind === 'perp' || (e.bot.bookOrders ?? 0) > 0)).map((e) => e.pk.toBase58())).map((x) => new PublicKey(x));
+      const now = Date.now() / 1000 - 5; // a few seconds of margin for the cluster clock
+      const ixs: Array<{ market: string; ix: TransactionInstruction }> = [];
+      for (const c of chunks(pks, 50)) {
+        const infos = await conn.getMultipleAccountsInfo(c, 'confirmed');
+        for (let i = 0; i < c.length; i++) {
+          const inf = infos[i];
+          if (!inf) continue;
+          const b = bookOf(decodeAccount<Rec>('Market', inf.data));
+          const owners = new Map<string, AccountMeta>();
+          for (const x of [...b.bids, ...b.asks]) if (expired(x, now)) owners.set(x.user.toBase58(), { pubkey: x.user, isSigner: false, isWritable: true });
+          if (!owners.size) continue;
+          const methods = program.methods as unknown as Record<string, () => { accountsPartial(a: Record<string, PublicKey>): { remainingAccounts(r: AccountMeta[]): { instruction(): Promise<TransactionInstruction> } } }>;
+          ixs.push({ market: c[i]!.toBase58(), ix: await methods.pruneExpired!().accountsPartial({ market: c[i]! }).remainingAccounts([...owners.values()]).instruction() });
+        }
+      }
+      const done: string[] = [];
+      for (const c of chunks(ixs, 4)) {
+        await send(c.map((x) => x.ix), [payer], 400_000);
+        for (const x of c) {
+          done.push(x.market);
+          invalidate(new PublicKey(x.market));
+        }
+      }
+      return done;
     },
 
     async primaryHeartbeat() {

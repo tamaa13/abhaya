@@ -32,6 +32,7 @@ const argRole = process.argv.includes('--role') ? process.argv[process.argv.inde
 const ROLE = (argRole ?? process.env.KEEPER_ROLE ?? 'primary') === 'standby' ? 'standby' : 'primary';
 const jitterMs = () => (ROLE === 'standby' ? 15_000 + Math.random() * 15_000 : 0);
 const backoff = new Map<string, number>();
+const prune = { everySec: Number(process.env.PRUNE_EVERY_SEC ?? 300), lastAt: 0 };
 const ASSETS: Asset[] = ['SOL', 'BTC'];
 const TICK_MS = Number(process.env.KEEPER_TICK_MS ?? 5000);
 const demo = process.env.DEMO_MODE === '1';
@@ -117,7 +118,7 @@ while (!stop) {
   const started = Date.now();
   try {
     await checkBalance().catch((e) => log.warn('balance check failed', { err: errMsg(e) }));
-    const r = await keeperTick({ engine, prices, settlement, log, assets: ASSETS, series, autoRoll: process.env.AUTO_ROLL !== '0', closeSuperseded: !recenterOff, rollStats, backoff, ...(watch ? { settleGraceSec: SETTLE_FALLBACK_SEC, settling: settleState.inflight } : {}) }, Math.floor(started / 1000));
+    const r = await keeperTick({ engine, prices, settlement, log, assets: ASSETS, series, autoRoll: process.env.AUTO_ROLL !== '0', closeSuperseded: !recenterOff, rollStats, backoff, prune, ...(watch ? { settleGraceSec: SETTLE_FALLBACK_SEC, settling: settleState.inflight } : {}) }, Math.floor(started / 1000));
     svcState({ lastTickAt: Math.floor(Date.now() / 1000), lastTickMs: Date.now() - started, lastTickErrors: r.errors.length });
     if (Date.now() - lastRollStatsLog > 3600_000) {
       lastRollStatsLog = Date.now();

@@ -17,6 +17,8 @@ export interface SimEvent {
 export interface SimEngine extends Engine {
   readonly events: SimEvent[];
   seedAccount(a: AccountSnapshot): void;
+  /** expires_at of the last quotes placed on a market (null = good till cancelled). */
+  quoteExpiry(id: string): number | null | undefined;
 }
 
 export function simEngine(
@@ -31,6 +33,7 @@ export function simEngine(
   const now = opts.now ?? (() => Math.floor(Date.now() / 1000));
   const markets = new Map<string, Market>();
   const settledAt = new Map<string, { publishTime: number; price: number }>();
+  const lastQuoteExpiry = new Map<string, number | null>();
   const books = new Map<string, BookSnapshot>();
   const sigma = new Map<Asset, number>(Object.entries(opts.sigma ?? { SOL: 0.7, BTC: 0.55 }) as Array<[Asset, number]>);
   const sigmaTs = new Map<Asset, number>();
@@ -102,6 +105,9 @@ export function simEngine(
       }
       return sig('settleOutcomes', { ids, price: price.price, publishTime: price.publishTime, late: price.late, priceAccount: price.priceAccount, priority: opts?.priority === true });
     },
+    quoteExpiry(id: string) {
+      return lastQuoteExpiry.get(id);
+    },
     async settlementOf(id: string) {
       return settledAt.get(id) ?? null;
     },
@@ -123,7 +129,8 @@ export function simEngine(
     async getBook(id) {
       return books.get(id) ?? { marketId: id, bids: [], asks: [] };
     },
-    async replaceQuotes(id, orders: QuoteOrder[]) {
+    async replaceQuotes(id, orders: QuoteOrder[], qopts?: { expiresAt?: number }) {
+      lastQuoteExpiry.set(id, qopts?.expiresAt ?? null);
       const bids = orders.filter((o) => o.side === 'bid').map(({ price, size }) => ({ price, size })).sort((a, b) => b.price - a.price);
       const asks = orders.filter((o) => o.side === 'ask').map(({ price, size }) => ({ price, size })).sort((a, b) => a.price - b.price);
       books.set(id, { marketId: id, bids, asks });
