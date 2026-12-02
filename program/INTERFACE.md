@@ -1,4 +1,20 @@
-# Abhaya program interface (v0.2, 2 Dec 2026)
+# Abhaya program interface (v0.3, 2 Dec 2026)
+
+**v0.3 (security fixes, commit `d9fa6e2`; no account size changes, new fields come from reserved bytes):**
+- **Perp price band.** Every perp order must be priced within ±2× the asset's IM buffer of the oracle (SOL ±5%, BTC ±2.5%); otherwise it fails with `BadPrice`. During matching, a resting order outside the band of the current oracle is **cancelled** (`OrderCancelled`), not filled. Pass the oracle in `remaining_accounts` for every perp order.
+- **Resting perp orders carry a band charge in initial margin:** IM += band × (open_bid + open_ask lots) × oracle / lots_per_unit. Market makers need that much extra equity for their quotes.
+- **`settle_outcome`** must pass the asset's configured price account (`Config.assets[a].oracle`, the sponsored feed). Any other PriceUpdateV2 fails with `BadOracle`.
+- **`roll_protection`:** the new market must have the **same strike**; `contracts` ≤ the old size; a non-zero `close_price_ticks` must be ≥ 90% of the leg's model value in held-side terms, else `BadPrice`.
+- **Liquidation:**
+  - Rewards are paid only out of the target's remaining equity.
+  - Insurance and socialized loss cover a deficit only when the target holds no perp on any asset.
+  - Bad-debt waterfall: own collateral → insurance → socialized loss (one-sided per-lot index) → `Config.bad_debt_e6`.
+- **New fields:**
+  - `Market.cum_loss_long`, `Market.cum_loss_short` (i64, 1e-12 USDC per lot);
+  - `UserAccount.loss_snap_long[2]`, `UserAccount.loss_snap_short[2]`;
+  - `Config.total_socialized_e6`, `Config.bad_debt_e6`.
+- **New event** `SocializedLoss{market, bankrupt, paying_side (0 longs / 1 shorts), amount_e6, per_lot_e12, open_interest_lots}`.
+- **Equity** also subtracts unsettled socialized loss: |base| × (cum_loss_side − snapshot), rounded up.
 
 **v0.2.1 (additive):** `close_market` can also close an EMPTY unsettled outcome market before T − 300 s (`CLOSE_UNSETTLED_BEFORE_EXPIRY_SEC`), so the keeper can re-centre ladders without rent float. Rent now must go to the keeper. New event `MarketClosed`. No layout change.
 

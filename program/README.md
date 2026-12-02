@@ -1,7 +1,7 @@
 # Abhaya program
 
 Solana program (Anchor) for Abhaya: perps and outcome contracts in one margin account.
-Status: **live on devnet** (commit `17abd27`, INTERFACE v0.2.1). Interface: [`INTERFACE.md`](INTERFACE.md) (v0.1).
+Status: **live on devnet** (commit `d9fa6e2`, INTERFACE v0.3). Security notes: [SECURITY.md](SECURITY.md). Interface: [`INTERFACE.md`](INTERFACE.md) (v0.1).
 
 - Devnet program ID: `VfmiYzf4agsZeQeSLtCNpjyubV7Qbe6fxaiiMkdLxRK`
   ([deploy tx](https://explorer.solana.com/tx/3aq7L8ekX5zNgibw3mzkXATX9AaUc9M4mgPj6rB6cu9aANauMAHrwUd9AzQZLrxxkHZraZt6UtcNUJU4ebYA3pd9?cluster=devnet))
@@ -220,6 +220,22 @@ Commit `17abd27`; `.so` is 517,560 bytes, sha256 `93ea4449d4926b0b11ccca1c437f7a
 | `close_empty_market` | closed | [k3YGov…](https://explorer.solana.com/tx/k3YGoviXtvrTeqR8UnR8tH64RhdwgHzDMYySY1rGw2ri4KFjZyEgQknuYcZxV4uSGt6i14xVCVxDE4hGyJHM4ZW?cluster=devnet) |
 
 Closing the empty market returned its 22,000,800 lamports of rent to the keeper; the keeper's net cost was 5,000 lamports in fees.
+
+### Upgrade to v0.3 (security fixes), 2 Dec 2026 ~23:20 WIB
+
+Commit `d9fa6e2` fixes the independent review's C1 (critical), H1, H2 and M2 (see [SECURITY.md](SECURITY.md)). `.so` is 532,496 bytes, sha256 `8443bdc91442e75348bdc4d617e076bc25cc3160334e33aa371c8fe807941fe7`.
+- Upgrade: [wwGxcf…](https://explorer.solana.com/tx/wwGxcfVSwp8CPXkeqRdBCd3wiFRavsdHjVXC3LpAufHwGygTgNjzmVgjYfvvs17D6RaAvtNwRaqp6EJdSFePukv?cluster=devnet). No buffers left; on-chain IDL updated and byte-identical.
+- **Solvency right after the upgrade** (`scripts/devnet/check_solvency.ts`, 96 user accounts, 55 markets):
+  - vault 397,947.19 USDC = everything owed; surplus 0;
+  - this equals total deposits (402,863.88) minus withdrawals (4,916.69);
+  - no negative collateral; perps net to 0.
+  - **Nothing was drained before the fix.**
+- C1 path refused on devnet. A fresh account tries to rest perp bids outside the oracle band; the transactions were sent with `skipPreflight`, so the refusals are on-chain:
+
+| Step | Outcome | Transaction |
+|---|---|---|
+| `c1_refused_bid_u32max_ticks` | refused: badPrice (priceTicks 4294967295) | [5yvab5…](https://explorer.solana.com/tx/5yvab56bM1RfgGqYoaiAMe1WYg6eXY2hnhVwXB6wM4saGwwGybCxgJtw7QqsqEX3gyAUvRB4yUHjXg26o9mT2stp?cluster=devnet) |
+| `c1_refused_bid_10pct_above_oracle` | refused: badPrice (priceTicks 79326) | [2XiKgJ…](https://explorer.solana.com/tx/2XiKgJKfxHvxGShHHtHb4MLCmtdQvMUk8XbsZjDozVCuFCut583Q3sGZ5PPwHt6MuMkYewvjA5jzskbMAfhMydkz?cluster=devnet) |
 
 ### Disclosures (mocks and fallbacks)
 

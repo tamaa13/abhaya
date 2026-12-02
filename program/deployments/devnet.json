@@ -237,6 +237,22 @@
       "at": "2026-12-02T15:50:27.219Z",
       "market": "5wk9BZzYYBJtY47wGCCyNfyQ1YuZVszbECgkmeDFo96V",
       "outcome": "closed"
+    },
+    {
+      "step": "c1_refused_bid_u32max_ticks",
+      "sig": "5yvab56bM1RfgGqYoaiAMe1WYg6eXY2hnhVwXB6wM4saGwwGybCxgJtw7QqsqEX3gyAUvRB4yUHjXg26o9mT2stp",
+      "explorer": "https://explorer.solana.com/tx/5yvab56bM1RfgGqYoaiAMe1WYg6eXY2hnhVwXB6wM4saGwwGybCxgJtw7QqsqEX3gyAUvRB4yUHjXg26o9mT2stp?cluster=devnet",
+      "at": "2026-12-02T16:19:23.538Z",
+      "priceTicks": 4294967295,
+      "outcome": "refused: badPrice"
+    },
+    {
+      "step": "c1_refused_bid_10pct_above_oracle",
+      "sig": "2XiKgJKfxHvxGShHHtHb4MLCmtdQvMUk8XbsZjDozVCuFCut583Q3sGZ5PPwHt6MuMkYewvjA5jzskbMAfhMydkz",
+      "explorer": "https://explorer.solana.com/tx/2XiKgJKfxHvxGShHHtHb4MLCmtdQvMUk8XbsZjDozVCuFCut583Q3sGZ5PPwHt6MuMkYewvjA5jzskbMAfhMydkz?cluster=devnet",
+      "at": "2026-12-02T16:19:25.445Z",
+      "priceTicks": 79326,
+      "outcome": "refused: badPrice"
     }
   ]
 }

@@ -1,6 +1,6 @@
 # Abhaya program: security notes
 
-Status: **hackathon devnet build. Not audited.** This file is the authors' self-review plus one independent review pass. It is not a professional audit. Do not deploy to mainnet or hold real funds with it.
+Status: **hackathon devnet build. Not audited.** This file is the authors' self-review plus one independent AI review pass (§8), which found a critical bug that has since been fixed. It is not a professional audit. Do not deploy to mainnet or hold real funds with it.
 
 - Program: `VfmiYzf4agsZeQeSLtCNpjyubV7Qbe6fxaiiMkdLxRK` (devnet). Commits are referenced inline.
 - Upgrade authority: a single devnet deployer key (`NoXPcq…`). On mainnet this would be a multisig with a timelock.
@@ -70,7 +70,7 @@ Every instruction that creates an account takes a separate `payer` signer, so a 
 
 ## 4. Invariants we test
 
-Every step of the randomized test (`tests/fuzz.rs`) checks the invariants below: 12 seeds × 400 random actions covering orders on 2 perps + 3 outcome markets, cancels, deposits, withdrawals, price random walks, funding, liquidations, and settle + claim. The end-to-end tests (`tests/e2e.rs`) check the conservation invariant (1) after every step as well.
+Every step of the randomized test (`tests/fuzz.rs`) checks the invariants below: 12 seeds × 400 random actions by default, and a 40 seeds × 600 steps run on commit `d9fa6e2`. The actions cover orders on 2 perps + 3 outcome markets, cancels, deposits, withdrawals, price random walks, funding, liquidations, and settle + claim. The end-to-end tests (`tests/e2e.rs`) check the conservation invariant (1) after every step as well.
 
 1. **No value created.** The vault always holds at least everything owed: Σ collateral + Σ perp quote (Σ base = 0, so this equals Σ uPnL) − unsettled funding − unsettled socialized loss + Σ outcome escrow + Σ fees. The difference is rounding dust ≥ 0.
 2. **Perp positions net to zero** per market, and `open_interest_lots` equals Σ longs.
@@ -98,6 +98,22 @@ Margin-engine properties (`src/math/margin.rs`, `tests/vectors.rs`):
 | A6 | With a book-capped credit, liquidation could be triggered by pulling bids from a thin outcome book | Maintenance values protection by the model only; initial checks keep min(bid, model) | `protection_opens_and_saves_the_position` |
 | A7 | Self-trade cancel freed the taker's leg slot mid-match (found by the fuzz test) | The slot is never freed while in use | `fuzz_invariants` |
 
+The following were found by the **independent review (§8)** and fixed in commit `d9fa6e2` (deployed to devnet in tx `wwGxcfVS…`):
+
+| # | Root cause (one line) | Fix | Test |
+|---|---|---|---|
+| **C1** critical | Perp order prices had no band around the oracle, and resting orders were margined at the oracle only, so a taker could sell into a bid at u32::MAX ticks and withdraw the vault (PoC: $102k → 0). | Perp orders must lie within ±2× the IM buffer of the oracle (SOL ±5%, BTC ±2.5%). Resting orders the oracle has left behind are cancelled at match time, never filled. Initial margin charges band × resting notional, so a fill at the band edge is pre-funded. | `c1_offmarket_order_cannot_drain_vault`, `c1_stale_out_of_band_order_is_cancelled_not_filled`, `c1_resting_orders_carry_band_charge` |
+| **H1** high | Insurance covered the whole account's mark-to-market deficit after a partial liquidation, so a 1-lot self-liquidation bought a free option on the insurance fund (PoC: deposit $80, withdraw $99.63). | Insurance and socialized loss cover a deficit only once the account holds no perp on any asset. Liquidator rewards are paid only from the target's remaining equity. | `h1_partial_liquidation_gets_no_insurance`, `bad_debt_gap_through_bankruptcy` |
+| **H2** high | `settle_outcome` accepted any receiver-owned PriceUpdateV2, so someone posting their own Hermes update could pick a favourable tick after T. | Only the asset's configured (sponsored) price account can settle. | `h2_settlement_only_from_configured_price_account` |
+| **M2** medium | `roll_protection` let the keeper (who also runs the MM) replace an in-the-money leg with far-OTM protection at near-zero premium. | Same strike only; contracts ≤ the old size; the close must be ≥ 90% of the leg's model value. | `m2_roll_constraints` |
+| L-a low | Fill notional cast `as i64` could wrap in theory | `i64::try_from` → `MathOverflow` | covered by existing fill tests |
+| L-b low | A Pyth `conf` that didn't convert counted as 0 (passed the check) | An unconvertible conf now counts as infinitely wide (fails) | `oracle` unit tests |
+
+Devnet state after the fix (`scripts/devnet/check_solvency.ts`, run right after the upgrade):
+- The vault held exactly what the program owes: 397,947.19 USDC, surplus 0. That equals total deposits minus total withdrawals.
+- No account had negative collateral, perps net to zero, and the largest quote was 7,303 USDC (MM inventory).
+- **No drain happened before the fix.** The off-band order path was refused on devnet with `BadPrice` (txs in the README).
+
 ## 6. Compute headroom
 
 From `cu_report_per_instruction` and `worst_case_compute_units`. All values are well under the 200k per-instruction default, so clients never need a compute-budget instruction.
@@ -112,13 +128,13 @@ From `cu_report_per_instruction` and `worst_case_compute_units`. All values are 
 ## 7. Known limitations (honest list)
 
 - **L1. Makers are not re-margined at fill.**
-  - Resting perp orders pass the initial check at their worst side when placed. A fill after a large price move can leave the maker below IM (but it is still subject to liquidation).
+  - Resting perp orders pass the initial check at their worst side when placed, including a band charge, and can only fill inside the oracle band (C1). The loss of a fill is therefore pre-funded at placement; a later price move is handled by liquidation.
   - Outcome makers reserve worst-case cash, so their fills are always funded.
 - **L2. Reserved outcome cash is not segregated from perp losses.** Realized perp losses can take collateral below `locked_e6`. A later outcome maker fill is then paid from an under-water account, and the deficit flows into the liquidation / bad-debt waterfall.
 - **L3. Funding uses the book mid,** which a thin book lets anyone move. Impact is capped at 500 ppm/hour (0.05%/h).
-- **L4. Settlement uses "the first valid update at or after T" that someone submits.**
-  - With Pyth sponsored feeds (SOL ~32 s, BTC ~65 s cadence), whoever settles first could choose among the few updates published before it lands.
-  - Our keeper settles immediately, and anything later than T + 120 s is flagged `settled_late`.
+- **L4. Settlement uses the configured sponsored feed** (after H2), with the first update at or after T that someone submits.
+  - If our keeper is slow, a settler can still choose among the few sponsored updates published since T (SOL ~32 s, BTC ~65 s cadence).
+  - Anything later than T + 120 s is flagged `settled_late`.
   - An exact-T proof (posting the Hermes update with prev_publish_time < T ≤ publish_time) needs a Pyth API key we don't have.
 - **L5. σ is a keeper parameter,** not an on-chain estimator. If σ is older than 6 h, new model-reliant risk pauses; liquidation keeps the last σ.
 - **L6. Bankrupt accounts keep their outcome legs.** If a leg later pays out, the account profits after insurance or the opposite side covered its deficit.
@@ -131,10 +147,40 @@ From `cu_report_per_instruction` and `worst_case_compute_units`. All values are 
   - The upgrade authority, admin and keeper are single devnet keys.
   - The faucet mints unlimited mock USDC (≤ 10k per call); it exists only in builds with the `devnet` feature.
   - USDC is a mock mint.
+- **L12. (review M1) The book cap on *initial* outcome credit can be spoofed.**
+  - A user can place a high YES bid from another sub-account and cancel it in the same transaction, so the cap effectively becomes "model" for withdrawals and new risk.
+  - The haircut and σ accuracy bound what can be extracted.
+  - Maintenance and liquidation never use the book (A6), so this cannot cause liquidations.
+  - A proper fix uses a size-weighted price for the held quantity, ignoring orders placed in the same slot.
+- **L13. (review, operational)**
+  - When σ is stale, accounts with a perp and legs can't withdraw until they reduce the perp (`SigmaStale`, by design: "pause new risk").
+  - An account exposed to both assets can't be liquidated while either feed is stale.
+  - An expired but unsettled leg is valued at its intrinsic value at the current price until someone settles it.
+  - Funding's book mid can be nudged with 1-lot orders (capped at 500 ppm/h).
+  - Many 1-lot top-of-book orders from distinct sub-accounts can make Limit orders fail (a maker account is missing) or stop IOC orders early.
+  - Socialized loss has no per-account cap, so it can cascade into further liquidations.
+  - Liquidation cancels the target's orders only on the liquidated market.
+- **L14. The devnet insurance fund is empty** (nobody has funded it), so any bad debt there goes straight to step 3 (socialized loss). `fund_insurance` is permissionless.
 - **L11. Not covered:** formal verification, economic attack simulation (for example oracle manipulation on mainnet liquidity), and audits of the off-chain keeper, market maker and web relay.
 
 ## 8. Independent review
 
-An independent reviewer read the program source cold (it was given the code and spec, not this file) and reported findings. They are listed below with the action taken.
+On 2 Dec 2026 a second, independent AI reviewer read the program source cold. It was given the code and INTERFACE.md, not this file or our conclusions. It reviewed commit `5085d45`, wrote LiteSVM proofs of concept in a scratch copy, and reported:
 
-_(pending; filled in when the review is complete)_
+| Finding | Severity | Status |
+|---|---|---|
+| C1: off-market resting perp order drains the vault | critical (PoC) | **fixed** `d9fa6e2` (§5) |
+| H1: insurance pays the deficit of a partially liquidated account | high (PoC) | **fixed** `d9fa6e2` |
+| H2: the settler can choose the settlement update | high | **fixed** `d9fa6e2` (residual: L4) |
+| M1: the initial-credit book cap can be spoofed | medium | documented (L12) |
+| M2: the roll premium cap doesn't bound a keeper-controlled roll | medium | **fixed** `d9fa6e2` |
+| fill notional cast; conf conversion | low | **fixed** `d9fa6e2` |
+| stale σ blocks withdraw; one stale feed blocks liquidation of dual-asset accounts; expired-unsettled valuation; funding mid nudging; book griefing; uncapped socialized loss; per-market cancel on liquidation | low / info | documented (L3, L13) |
+
+Its "checked and correct" list covered:
+- signer and authority checks; PDA and mint validation;
+- account aliasing; remaining_accounts filtering;
+- oracle validation; escrow algebra; claim/settle idempotence; close-market preconditions;
+- rounding direction; funding conservation; overflow settings.
+
+This review is **not a professional audit**. Our thanks to the reviewer: C1 was a vault-draining bug that our own self-audit and a 12-seed fuzz test had missed. The fuzz test generates prices near the oracle, which is exactly the blind spot C1 lived in.
