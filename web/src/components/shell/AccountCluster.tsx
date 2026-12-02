@@ -1,16 +1,17 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { Button, Label, Status } from "@/components/ui";
-import { client, useAccount } from "@/lib/client";
+import { CLIENT_MODE, client, useAccount, useChainStale } from "@/lib/client";
 import { shortAddr, usd } from "@/lib/format";
 import { usePrices } from "@/lib/prices/store";
-import { SIGN_IN_EVENT, signIn, signOut, useSession } from "@/lib/session";
+import { PRIVY, SIGN_IN_EVENT, signIn, signInTestWallet, signOut, useSession } from "@/lib/session";
 
 /** The header's right side: the network, the USDC in your wallet, the faucet, and who you are. */
 export function AccountCluster() {
   const session = useSession();
   const account = useAccount();
   const prices = usePrices();
+  const chainStale = useChainStale();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const box = useRef<HTMLDivElement>(null);
@@ -46,7 +47,7 @@ export function AccountCluster() {
 
   return (
     <div ref={box} className="relative flex shrink-0 items-center gap-4 sm:gap-6">
-      <Status tone={prices.stale ? "bad" : "ok"} className="max-md:hidden">
+      <Status tone={(CLIENT_MODE === "devnet" ? chainStale : prices.stale) ? "bad" : "ok"} className="max-md:hidden">
         Devnet
       </Status>
       {session.status === "in" && (
@@ -77,7 +78,13 @@ export function AccountCluster() {
                 <span className="text-[15px] text-fg">{session.label}</span>
                 <span className="break-all font-mono text-[12px] leading-relaxed text-fg-2">{session.address}</span>
               </div>
-              {session.demo && <p className="text-[13px] leading-snug text-fg-2">Demo session: this address is a placeholder kept in your browser, and nothing is sent to Solana yet.</p>}
+              <p className="text-[13px] leading-snug text-fg-2">
+                {session.kind === "demo"
+                  ? "Demo session: this address is a placeholder kept in your browser, and nothing is sent to Solana."
+                  : session.kind === "privy"
+                    ? "Your Solana wallet on devnet. It holds test funds only, and fees are paid for it."
+                    : "A devnet wallet made in this browser and kept in it. It holds test funds only; fees are paid for it."}
+              </p>
               <Button
                 variant="line"
                 full
@@ -100,12 +107,50 @@ export function AccountCluster() {
 
 function SignIn({ onDone }: { onDone: () => void }) {
   const [email, setEmail] = useState("");
+  const [busy, setBusy] = useState(false);
+  // devnet: Privy when it is configured (email, or Phantom / Solflare), and a test wallet made in this browser
+  if (CLIENT_MODE === "devnet") {
+    const testWallet = async () => {
+      setBusy(true);
+      await signInTestWallet();
+      onDone();
+    };
+    return (
+      <div className="flex flex-col gap-4">
+        {PRIVY ? (
+          <>
+            <Button
+              full
+              arrow
+              onClick={() => {
+                onDone();
+                void signIn();
+              }}
+            >
+              Continue with email or a wallet
+            </Button>
+            <p className="text-[13px] leading-snug text-fg-2">With an email you get a Solana wallet on devnet, made for you: no extension, no seed phrase, no SOL needed for fees. Phantom and Solflare connect here too.</p>
+            <button type="button" onClick={testWallet} disabled={busy} className="ulink self-start text-[13px] text-fg-2 hover:text-fg disabled:opacity-50">
+              {busy ? "Making a test wallet…" : "Or use a test wallet kept in this browser"}
+            </button>
+          </>
+        ) : (
+          <>
+            <Button full arrow disabled={busy} onClick={testWallet}>
+              {busy ? "Making your wallet…" : "Continue with a test wallet"}
+            </Button>
+            <p className="text-[13px] leading-snug text-fg-2">A Solana devnet wallet is made in this browser and kept in it. No extension, no seed phrase, no SOL: fees are paid for you. It only ever holds test funds.</p>
+          </>
+        )}
+      </div>
+    );
+  }
   return (
     <form
       className="flex flex-col gap-4"
       onSubmit={(e) => {
         e.preventDefault();
-        signIn(email.trim());
+        void signIn(email.trim());
         onDone();
       }}
     >

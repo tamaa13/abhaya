@@ -5,24 +5,23 @@ import { Arrow, Button, Choices, Label, Rule, Segmented, Status, Switch } from "
 import { Odometer } from "@/components/ui/Odometer";
 import { client, summarize, useAccount, useVenue } from "@/lib/client";
 import { cx } from "@/lib/cx";
-import { ASSETS, ASSET_INFO, marginParams, plainCap, protectedCap, type Asset } from "@/lib/engine/params";
+import { ASSETS, ASSET_INFO, plainCap, protectedCap, type Asset } from "@/lib/engine/params";
 import { payoff, quote, type Side } from "@/lib/engine/quote";
 import { cents, left, lev, pct, pctSigned, price as fmtPrice, size as fmtSize, usd, when } from "@/lib/format";
 import { usePrices } from "@/lib/prices/store";
 import { requestSignIn, useSession } from "@/lib/session";
+import { CandleChart, type Level } from "./CandleChart";
 import { PayoffChart } from "./PayoffChart";
-import { PriceChart, type Level } from "./PriceChart";
 
 export function TradeView({ asset }: { asset: Asset }) {
-  const P = marginParams(asset);
-  const plain = plainCap(P);
-  const cap = protectedCap(P);
   const prices = usePrices();
   const venue = useVenue();
+  const plain = plainCap(venue.params[asset]);
+  const cap = protectedCap(venue.params[asset]);
   const session = useSession();
   const account = useAccount();
   const tick = prices[asset];
-  const px = tick?.price ?? 0;
+  const px = venue.price[asset] ?? 0;
 
   const [side, setSide] = useState<Side>("long");
   const [amount, setAmount] = useState("500");
@@ -36,8 +35,10 @@ export function TradeView({ asset }: { asset: Asset }) {
 
   const notional = Math.max(0, Number(amount) || 0);
   const q = useMemo(() => quote({ asset, side, notional, leverage, expiry, strike }, account, venue), [asset, side, notional, leverage, expiry, strike, account, venue]);
-  const pay = useMemo(() => (q ? payoff(q) : []), [q]);
-  const w = q?.with ?? null;
+  // the column shows the protection in force; when none is pre-selected (too dear), what the cheapest would take
+  const w = q?.with ?? q?.best ?? null;
+  const shown = useMemo(() => (q && w ? { ...q, with: w } : q), [q, w]);
+  const pay = useMemo(() => (shown ? payoff(shown) : []), [shown]);
 
   // above the plain limit the order only exists with protection: switch it on, and say so
   useEffect(() => {
@@ -51,8 +52,10 @@ export function TradeView({ asset }: { asset: Asset }) {
   const held = account.perps[asset];
   const opposite = held && (held.size > 0 ? "long" : "short") !== side;
   // protection that has nothing to do (no liquidation in range at this leverage) is not bought
-  const buying = protect && !!w && w.contracts > 0;
-  const col = q ? (protect && w ? w : q.without) : null;
+  const buying = protect && !!q?.with && q.with.contracts > 0;
+  // Protect is on, but no strike is worth pre-selecting and none was picked
+  const tooDear = protect && !!q && !q.with && !!q.best;
+  const col = q ? (buying && w ? w : q.without) : null;
   const need = q ? (buying ? q.need.with : q.need.without) : 0;
   const deposit = q ? (buying ? q.deposit.with : q.deposit.without) : 0;
 
@@ -90,7 +93,7 @@ export function TradeView({ asset }: { asset: Asset }) {
     }
   };
 
-  const change = tick ? (tick.price - tick.open24h) / tick.open24h : 0;
+  const change = tick ? ((px || tick.price) - tick.open24h) / tick.open24h : 0;
   const hurt = side === "long" ? "below" : "above";
 
   // the one primary action, and what stands in its way (said plainly)
@@ -118,7 +121,7 @@ export function TradeView({ asset }: { asset: Asset }) {
       label: busy ? "Opening…" : buying ? `Open ${side} with protection` : `Open ${side}`,
       onClick: submit,
       disabled: busy,
-      hint: buying ? "One signature opens the position and its protection together." : protect && w ? "At this leverage the position is not liquidated within the engine's range, so there is nothing to protect." : undefined,
+      hint: buying ? "One signature opens the position and its protection together." : tooDear ? "This opens the position without protection." : protect && w ? "At this leverage the position is not liquidated within the engine's range, so there is nothing to protect." : undefined,
     };
 
   return (
@@ -147,10 +150,10 @@ export function TradeView({ asset }: { asset: Asset }) {
         <div className="max-lg:order-3">
           <Rule strong className="lg:mt-6" />
           <div className="mt-6">
-            <PriceChart asset={asset} trail={prices.trail[asset]} levels={levels} band={band} />
+            <CandleChart asset={asset} candles={prices.candles[asset]} levels={levels} band={band} />
           </div>
           <p className="mt-4 max-w-[58ch] text-[14px] leading-snug text-fg-2">
-            The two lines are where this order would be liquidated: without protection, and with it. The hatched band between them is the room protection buys.
+            The two lines are where this order would be liquidated: without protection, and with it. The hatched band between them is the room protection buys. An arrow marks a line that lies beyond the chart.
           </p>
 
           <Rule className="mt-10" />
@@ -227,6 +230,7 @@ export function TradeView({ asset }: { asset: Asset }) {
         <div className={cx("grid transition-[grid-template-rows,opacity] duration-500 ease-out", protect ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0")} inert={!protect}>
           <div className="min-h-0 overflow-hidden">
             <div className="flex flex-col gap-4 pb-5">
+              {tooDear && <p className="text-[15px] font-medium leading-snug text-fg">No protection worth its price right now at this leverage. The cheapest that moves liquidation {pct(q!.targetRoom, 0)} away costs {pct(q!.best!.costPerDay, 2)} of the position a day. Pick a strike to buy it anyway.</p>}
               {q && q.options.length > 0 ? (
                 <>
                   <div className="flex flex-col gap-2">
@@ -235,7 +239,7 @@ export function TradeView({ asset }: { asset: Asset }) {
                     </Label>
                     <Choices
                       label="Protection strike"
-                      value={w?.market.strike ?? 0}
+                      value={q.with?.market.strike ?? 0}
                       onChange={setStrike}
                       options={q.options.map((o) => ({ value: o.market.strike, label: fmtPrice(asset, o.market.strike), hint: o.contracts > 0 ? usd(o.cost, true) : "—" }))}
                     />
@@ -268,7 +272,7 @@ export function TradeView({ asset }: { asset: Asset }) {
             <Label className={cx("transition-colors duration-300", !protect && "text-fg")}>Without</Label>
             <Label className={cx("transition-colors duration-300", protect && "text-fg")}>With protection</Label>
           </div>
-          <Row k="Margin required" a={q ? usd(q.without.margin, true) : "—"} b={w ? usd(w.margin, true) : "—"} on={protect} />
+          <Row k="Minimum margin" a={q ? usd(q.without.margin, true) : "—"} b={w ? usd(w.margin, true) : "—"} on={protect} />
           <Row
             k="Liquidation price"
             a={q ? (q.without.allowed ? (q.without.liquidation !== null ? fmtPrice(asset, q.without.liquidation) : "none") : `max ${lev(plain)}`) : "—"}
@@ -284,7 +288,7 @@ export function TradeView({ asset }: { asset: Asset }) {
         {w && w.contracts > 0 && (
           <p className={cx("mt-3 font-mono text-[11px] leading-relaxed transition-colors duration-300", protect ? "text-fg-2" : "text-fg-3")}>
             {w.contracts} contracts of “{asset} {hurt} {fmtPrice(asset, w.market.strike)} at {when(w.market.expiry * 1000)}”, {cents(w.avgPrice)} each on the book (model value {cents(w.fair)}). Each pays $1 if that happens.{" "}
-            {w.sizedBy === "room" ? `Sized to add ${pct(q!.targetRoom, 0)} of room.` : w.sizedBy === "margin" ? `Sized to make ${lev(leverage)} possible.` : `The most this ticket buys at this strike.`}
+            {w.sizedBy === "room" ? `Protection sized to move your liquidation price at least ${pct(q!.targetRoom, 0)} away.` : w.sizedBy === "margin" ? `Protection sized to make ${lev(leverage)} possible.` : `The most this ticket buys at this strike.`}
           </p>
         )}
 
@@ -294,7 +298,7 @@ export function TradeView({ asset }: { asset: Asset }) {
         </div>
         {q && (
           <p className="tabular mt-1.5 text-right text-[12px] leading-snug text-fg-2">
-            {usd(q.posted, true)} margin{buying && w ? ` + ${usd(w.cost, true)} protection` : ""} + {usd(q.fee + q.spread, true)} fee and spread
+            {usd(q.posted, true)} margin{buying && w ? ` + ${usd(w.cost, true)} protection` : ""} + {usd(q.fee + q.spread, true)} fee and spread + {usd(q.buffer, true)} buffer against price moves (stays yours)
           </p>
         )}
         {q && s.free > 0.005 && need > deposit + 0.005 && <p className="mt-1 text-right text-[12px] text-fg-2">{usd(need - deposit, true)} of it from what is free in your account.</p>}

@@ -1,0 +1,160 @@
+// Reading the program: its accounts decoded (by Anchor, from the IDL) into the shapes the pages already use
+// (lib/client/types, lib/venue/sim). Pure functions over account data; the polling lives in lib/client/chain.ts.
+
+import { AnchorProvider, Program, type IdlAccounts } from "@anchor-lang/core";
+import { Keypair, type Connection, type PublicKey } from "@solana/web3.js";
+import type { ExpirySeries, MarginParams } from "@abhaya/shared";
+import type { Leg, PerpPosition } from "@/lib/client/types";
+import type { Asset } from "@/lib/engine/params";
+import type { Book, OutcomeMarket } from "@/lib/venue/sim";
+import { ASSET_OF, IDL, SERIES, SIDE, STATUS, USDC, type Abhaya } from "./program";
+
+export type ConfigData = IdlAccounts<Abhaya>["config"];
+export type MarketData = IdlAccounts<Abhaya>["market"];
+export type UserData = IdlAccounts<Abhaya>["userAccount"];
+
+/** numbers out of Anchor's BN / bigint / number fields (every amount here fits a double exactly) */
+const num = (v: unknown): number => (typeof v === "number" ? v : Number((v as { toString(): string }).toString()));
+
+/** an Anchor Program for reading and for building instructions. Its wallet never signs: transactions go to the relay. */
+export function programFor(connection: Connection): Program<Abhaya> {
+  const nobody = { publicKey: Keypair.generate().publicKey, signTransaction: async <T>(t: T) => t, signAllTransactions: async <T>(t: T[]) => t };
+  return new Program<Abhaya>(IDL, new AnchorProvider(connection, nobody as never, { commitment: "confirmed" }));
+}
+
+// ── oracle: a Pyth PriceUpdateV2 account with Full verification (the devnet sponsored feeds) ────────────────────────
+// discriminator 8 · write_authority 32 · verification_level 1 · feed_id 32 · price i64 · conf u64 · exponent i32 · publish_time i64
+export type OracleRead = { price: number; conf: number; publishTime: number };
+export function readOracle(data: Uint8Array): OracleRead | null {
+  if (data.length < 101) return null;
+  const v = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  const scale = 10 ** v.getInt32(89, true);
+  return { price: Number(v.getBigInt64(73, true)) * scale, conf: Number(v.getBigUint64(81, true)) * scale, publishTime: Number(v.getBigInt64(93, true)) };
+}
+
+// ── config: per-asset risk parameters, as the shared engine takes them ──────────────────────────────────────────────
+export type AssetRisk = {
+  asset: Asset;
+  enabled: boolean;
+  sigma: number;
+  /** unix seconds the keeper last posted σ; initial checks fail with SigmaStale once it is 6 h old */
+  sigmaUpdated: number;
+  params: MarginParams;
+  oracle: PublicKey;
+  perpMarket: PublicKey;
+  /** USD per price tick, and lots per whole unit, of the perp */
+  tick: number;
+  lotsPerUnit: number;
+  maxOracleAge: number;
+};
+export function assetRisk(cfg: ConfigData, id: number): AssetRisk {
+  const a = cfg.assets[id];
+  return {
+    asset: ASSET_OF[id],
+    enabled: num(a.enabled) !== 0,
+    sigma: num(a.sigmaBps) / 1e4,
+    sigmaUpdated: num(a.sigmaUpdatedTs),
+    // (model error 1e-5 and the interval bound are constants of the program, not Config fields: INTERFACE.md §4)
+    params: { scenarioRange: num(a.rangeBps) / 1e4, scenarioCount: num(a.gridN), strikeEps: num(a.strikeEpsBps) / 1e4, bufferFrac: num(a.bufferBps) / 1e4, floorFrac: num(a.floorBps) / 1e4, haircut: num(a.haircutBps) / 1e4, modelErr: 1e-5, scenarioMode: "interval" },
+    oracle: a.oracle,
+    perpMarket: a.perpMarket,
+    tick: num(a.tickE6) / USDC,
+    lotsPerUnit: num(a.lotsPerUnit),
+    maxOracleAge: num(a.maxOracleAgeSec),
+  };
+}
+export const fees = (cfg: ConfigData) => ({ taker: num(cfg.takerFeeBps) / 1e4, liquidation: num(cfg.liqFeeBps) / 1e4 });
+
+// ── markets ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+export type ChainOrder = { maker: PublicKey; price: number; size: number; ticks: number; lots: number };
+export type ChainMarket = {
+  address: PublicKey;
+  kind: "perp" | "outcome";
+  asset: Asset;
+  status: "active" | "paused" | "settled";
+  /** outcome markets only */
+  outcome?: OutcomeMarket;
+  tick: number;
+  lotsPerUnit: number;
+  /** resting orders, best first, with the maker's margin account (a taker must pass it to cross) */
+  bids: ChainOrder[];
+  asks: ChainOrder[];
+  /** perp: cumulative funding per lot (1e-12 USDC) */
+  cumFunding: number;
+};
+
+export function chainMarket(address: PublicKey, m: MarketData): ChainMarket {
+  const tick = num(m.tickE6) / USDC;
+  const lotsPerUnit = num(m.lotsPerUnit);
+  const side = num(m.side);
+  const asset = ASSET_OF[num(m.asset)];
+  const order = (o: MarketData["bids"][number]): ChainOrder => ({ maker: o.user, ticks: num(o.priceTicks), lots: num(o.qtyLots), price: num(o.priceTicks) * tick, size: num(o.qtyLots) / lotsPerUnit });
+  const status = num(m.status) === STATUS.settled ? "settled" : num(m.status) === STATUS.paused ? "paused" : "active";
+  const out: ChainMarket = {
+    address,
+    kind: side === SIDE.perp ? "perp" : "outcome",
+    asset,
+    status,
+    tick,
+    lotsPerUnit,
+    bids: m.bids.slice(0, num(m.bidCount)).map(order),
+    asks: m.asks.slice(0, num(m.askCount)).map(order),
+    cumFunding: num(m.cumFunding),
+  };
+  if (side !== SIDE.perp) {
+    const series = (SERIES[num(m.series)] ?? "protect-daily") as ExpirySeries;
+    out.outcome = { id: address.toBase58(), asset, side: side === SIDE.above ? "above" : "below", strike: num(m.strikeE6) / USDC, expiry: num(m.expiryTs), series };
+  }
+  return out;
+}
+
+/** a market's book as the pages read it: levels with orders at one price merged */
+export function bookOf(m: ChainMarket): Book {
+  const merge = (orders: ChainOrder[]) => {
+    const out: Book["bids"] = [];
+    for (const o of orders) {
+      const last = out[out.length - 1];
+      if (last && Math.abs(last.price - o.price) < 1e-9) last.size += o.size;
+      else out.push({ price: o.price, size: o.size });
+    }
+    return out;
+  };
+  return { bids: merge(m.bids), asks: merge(m.asks) };
+}
+
+// ── the margin account ──────────────────────────────────────────────────────────────────────────────────────────────
+export type ChainAccount = {
+  collateral: number;
+  locked: number;
+  perps: Partial<Record<Asset, PerpPosition>>;
+  legs: Leg[];
+  /** markets of the legs, by address (to pass as margin accounts) */
+  legMarkets: PublicKey[];
+  rollMaxPremium: number;
+};
+
+export function chainAccount(u: UserData, risk: Record<Asset, AssetRisk>, markets: Map<string, ChainMarket>): ChainAccount {
+  const perps: ChainAccount["perps"] = {};
+  u.perps.forEach((p, id) => {
+    const lots = num(p.baseLots);
+    if (!lots) return;
+    const asset = ASSET_OF[id];
+    const per = risk[asset].lotsPerUnit;
+    // quote_e6 is the signed cost basis: entry price = −quote / base
+    perps[asset] = { asset, size: lots / per, entry: (-num(p.quoteE6) / lots) * (per / USDC), openedAt: 0, bareLiquidation: null };
+  });
+  const legs: Leg[] = [];
+  const legMarkets: PublicKey[] = [];
+  for (const l of u.legs) {
+    const qty = num(l.qty);
+    const key = l.market.toBase58();
+    if (key === "11111111111111111111111111111111") continue;
+    legMarkets.push(l.market);
+    if (!qty) continue;
+    const known = markets.get(key)?.outcome;
+    const side = num(l.side) === SIDE.above ? "above" : "below";
+    const market: OutcomeMarket = known ?? { id: key, asset: ASSET_OF[num(l.asset)], side, strike: num(l.strikeE6) / USDC, expiry: num(l.expiryTs), series: "protect-daily" };
+    legs.push({ market, qty, cost: num(l.costE6) / USDC, openedAt: 0 });
+  }
+  return { collateral: num(u.collateralE6) / USDC, locked: num(u.lockedE6) / USDC, perps, legs, legMarkets, rollMaxPremium: num(u.rollMaxPremiumE6) / USDC };
+}

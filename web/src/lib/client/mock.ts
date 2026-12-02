@@ -8,7 +8,7 @@
 // The devnet client (./chain.ts) implements the same interface against the program.
 
 import { seriesPeriodSeconds } from "@abhaya/shared";
-import { ASSETS, LIQ_FEE, MAX_LEGS, TAKER_FEE, type Asset } from "@/lib/engine/params";
+import { ASSETS, LIQ_FEE, MAX_LEGS, TAKER_FEE, rollCeiling, type Asset } from "@/lib/engine/params";
 import { PROTECT_SERIES, rollWindow } from "@/lib/engine/quote";
 import { clock, price as fmtPrice, size as fmtSize, usd, when } from "@/lib/format";
 import { getPrices, subscribePrices } from "@/lib/prices/store";
@@ -20,8 +20,6 @@ import { protectionOf, summarize } from "./view";
 
 const KEY = "abhaya-mock-v2";
 export const FAUCET_AMOUNT = 1000;
-/** what the Portfolio switch sets as the most the keeper may pay per contract when it renews protection */
-export const DEFAULT_ROLL_PREMIUM = 0.25;
 
 let state: AccountState = EMPTY_ACCOUNT;
 let loaded = false;
@@ -127,7 +125,7 @@ async function open(o: OpenOrder): Promise<Receipt> {
 
   // one margin check at the end, as the program does
   // (protection renews by itself from the start: the same transaction switches auto-renew on if it was never set)
-  const rollMaxPremium = o.protect && o.protect.contracts > 0 && state.rollMaxPremium === 0 && !state.events.some((e) => e.kind === "protect") ? DEFAULT_ROLL_PREMIUM : state.rollMaxPremium;
+  const rollMaxPremium = o.protect && o.protect.contracts > 0 && state.rollMaxPremium === 0 && !state.events.some((e) => e.kind === "protect") ? rollCeiling(cost) : state.rollMaxPremium;
   let next: AccountState = { ...state, wallet: state.wallet - o.deposit, collateral, perps: { ...state.perps, [o.asset]: perp }, legs, rollMaxPremium };
   const s = summarize(next, v);
   if (s.free < -1e-6) throw new Error(`Not enough margin: this order is ${usd(-s.free + 0.01, true)} short. Lower the size or the leverage.`);
@@ -260,7 +258,7 @@ function tick() {
           .sort((x, y) => Math.abs(x.strike - l.market.strike) - Math.abs(y.strike - l.market.strike))[0];
         if (!next || a.legs.some((x) => x.market.id === next.id)) continue;
         const buy = take(v.book(next).asks, l.qty);
-        if (buy.filled < l.qty || buy.cost / l.qty > a.rollMaxPremium + 1e-9) continue;
+        if (buy.filled < l.qty || buy.cost > a.rollMaxPremium + 1e-9) continue;
         const sell = take(v.book(l.market).bids, l.qty);
         let legs = a.legs;
         if (sell.filled > 0) legs = addLeg(legs, l.market, -sell.filled, -sell.cost).legs;

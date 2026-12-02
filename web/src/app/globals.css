@@ -26,6 +26,14 @@
   --moss-night: #9fb78f;
   --brick: #9c3d2f;
   --brick-night: #d98e7f;
+  /* price direction on charts: up and down. Chart marks only, never text. Each pair was run through the dataviz
+     palette validator on every surface it sits on (OKLCH lightness band, chroma floor, contrast >= 3:1, and
+     separation under simulated deuteranopia / protanopia): light pair delta E 9.1, dark pair 11.7 (target 8).
+     Candles also differ without colour: up is hollow, down is filled. */
+  --up-paper: #2b885b;
+  --down-paper: #9b3225;
+  --up-night: #5bb384;
+  --down-night: #c05445;
 
   --gut: clamp(16px, 4.2vw, 64px);
   --wrap: 1440px;
@@ -51,6 +59,8 @@
   --rule-strong: rgb(23 23 26 / 0.36);
   --ok: var(--moss);
   --bad: var(--brick);
+  --up: var(--up-paper);
+  --down: var(--down-paper);
   --selection: rgb(23 23 26 / 0.12);
   --scrim: rgb(23 23 26 / 0.18);
   /* a clickable row or card under the pointer, and pressed: one step of ink over the ground */
@@ -71,6 +81,8 @@
   --rule-strong: rgb(242 240 234 / 0.34);
   --ok: var(--moss-night);
   --bad: var(--brick-night);
+  --up: var(--up-night);
+  --down: var(--down-night);
   --selection: rgb(242 240 234 / 0.2);
   --scrim: rgb(0 0 0 / 0.5);
   --hover: rgb(242 240 234 / 0.06);
@@ -93,6 +105,8 @@ html[data-theme="dark"] [data-ground="paper"] {
   --rule-strong: rgb(236 233 225 / 0.34);
   --ok: var(--moss-night);
   --bad: var(--brick-night);
+  --up: var(--up-night);
+  --down: var(--down-night);
   --selection: rgb(236 233 225 / 0.2);
   --scrim: rgb(0 0 0 / 0.5);
   --hover: rgb(236 233 225 / 0.06);

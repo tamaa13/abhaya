@@ -1,42 +1,50 @@
 "use client";
-// Live prices for the whole app: one poll loop, shared.
+// Live prices for the whole app: one poll loop, shared. It keeps one-minute candles per asset: three hours of history
+// from the price route, then each live tick folded into the current minute.
 
 import { useSyncExternalStore } from "react";
 import type { Asset } from "@/lib/engine/params";
 
 export type Tick = { price: number; open24h: number; high24h: number; low24h: number };
+/** [time ms (start of the minute), open, high, low, close] */
+export type Candle = [number, number, number, number, number];
 export type Prices = {
   /** "live": from the price route · "none": nothing read yet */
   mode: "live" | "none";
   at: number;
   SOL: Tick | null;
   BTC: Tick | null;
-  /** recent [time, price] points per asset, oldest first */
-  trail: Record<Asset, [number, number][]>;
+  /** one-minute candles per asset, oldest first */
+  candles: Record<Asset, Candle[]>;
   stale: boolean;
 };
 
-const EMPTY: Prices = { mode: "none", at: 0, SOL: null, BTC: null, trail: { SOL: [], BTC: [] }, stale: false };
+const EMPTY: Prices = { mode: "none", at: 0, SOL: null, BTC: null, candles: { SOL: [], BTC: [] }, stale: false };
 let state: Prices = EMPTY;
 const subs = new Set<() => void>();
 let timer: ReturnType<typeof setInterval> | null = null;
-const TRAIL_MAX = 720;
+const MAX = 360;
+const MINUTE = 60_000;
 
 const emit = () => subs.forEach((f) => f());
 
-function push(trail: [number, number][], at: number, p: number): [number, number][] {
-  const next = trail.length >= TRAIL_MAX ? trail.slice(trail.length - TRAIL_MAX + 1) : trail.slice();
-  next.push([at, p]);
-  return next;
+/** fold a tick into the minute it falls in */
+function fold(candles: Candle[], at: number, p: number): Candle[] {
+  const t = Math.floor(at / MINUTE) * MINUTE;
+  const last = candles[candles.length - 1];
+  if (last && last[0] === t) return [...candles.slice(0, -1), [t, last[1], Math.max(last[2], p), Math.min(last[3], p), p]];
+  const open = last ? last[4] : p;
+  const next: Candle[] = [...candles, [t, open, Math.max(open, p), Math.min(open, p), p]];
+  return next.length > MAX ? next.slice(next.length - MAX) : next;
 }
 
 async function seed(asset: Asset) {
   try {
     const r = await fetch(`/api/prices/history?asset=${asset}`);
-    const j = (await r.json()) as { points: [number, number][] };
-    if (!j.points.length) return;
-    const first = state.trail[asset][0]?.[0] ?? Infinity;
-    state = { ...state, trail: { ...state.trail, [asset]: [...j.points.filter((p) => p[0] < first), ...state.trail[asset]] } };
+    const j = (await r.json()) as { candles: Candle[] };
+    if (!j.candles?.length) return;
+    const first = state.candles[asset][0]?.[0] ?? Infinity;
+    state = { ...state, candles: { ...state.candles, [asset]: [...j.candles.filter((c) => c[0] < first), ...state.candles[asset]] } };
     emit();
   } catch {}
 }
@@ -47,14 +55,7 @@ async function poll() {
     if (!r.ok) throw new Error(String(r.status));
     const j = (await r.json()) as { at: number; SOL: Tick; BTC: Tick };
     const at = Date.now();
-    state = {
-      mode: "live",
-      at,
-      SOL: j.SOL,
-      BTC: j.BTC,
-      trail: { SOL: push(state.trail.SOL, at, j.SOL.price), BTC: push(state.trail.BTC, at, j.BTC.price) },
-      stale: false,
-    };
+    state = { mode: "live", at, SOL: j.SOL, BTC: j.BTC, candles: { SOL: fold(state.candles.SOL, at, j.SOL.price), BTC: fold(state.candles.BTC, at, j.BTC.price) }, stale: false };
   } catch {
     state = { ...state, stale: true };
   }

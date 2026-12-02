@@ -2,7 +2,7 @@
 // the shared engine (lib/engine/margin re-exports it); used by the pages, the ticket and the mock alike.
 
 import { liquidationPrice, margin, type MarginResult, type Portfolio } from "@/lib/engine/margin";
-import { ASSETS, marginParams, type Asset } from "@/lib/engine/params";
+import { ASSETS, type Asset } from "@/lib/engine/params";
 import { topOf } from "@/lib/venue/sim";
 import type { AccountState, Leg, PerpPosition, Venue } from "./types";
 
@@ -63,11 +63,11 @@ export function summarize(a: AccountState, v: Venue): Summary {
     const perp = a.perps[asset];
     if (!perp && !a.legs.some((l) => l.market.asset === asset)) continue;
     const pf = portfolioOf(perp, a.legs, asset, v);
-    const r = margin(pf, px, marginParams(asset));
+    const r = margin(pf, px, v.params[asset]);
     perAsset[asset] = r;
     equity += r.equity;
     // (model only = the same portfolio with no book tops; holds for either version of the shared engine)
-    model[asset] = margin({ ...pf, outcomes: pf.outcomes.map((o) => ({ ...o, top: undefined })) }, px, marginParams(asset)).equity;
+    model[asset] = margin({ ...pf, outcomes: pf.outcomes.map((o) => ({ ...o, top: undefined })) }, px, v.params[asset]).equity;
     maintenanceEquity += model[asset]!;
     marginUsed += r.initialMargin;
     maintenance += r.maintenanceMargin;
@@ -81,7 +81,7 @@ export function summarize(a: AccountState, v: Venue): Summary {
     // the rest of the account (the other market's equity above its maintenance margin) backs this perp too
     let rest = a.collateral;
     for (const other of ASSETS) if (other !== asset && perAsset[other]) rest += model[other]! - perAsset[other]!.maintenanceMargin;
-    liquidation[asset] = liquidationPrice(portfolioOf(perp, a.legs, asset, v, rest), px, marginParams(asset));
+    liquidation[asset] = liquidationPrice(portfolioOf(perp, a.legs, asset, v, rest), px, v.params[asset]);
   }
   const free = equity - marginUsed;
   return { equity, maintenanceEquity, marginUsed, maintenance, free, withdrawable: Math.max(0, Math.min(a.collateral, free)), liquidation, pnl, perAsset, modelEquity: model };

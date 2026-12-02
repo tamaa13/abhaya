@@ -81,7 +81,7 @@ export function Sections({ n }: { n: Night }) {
             <Label>Without</Label>
             <Label className="text-fg">With protection</Label>
           </div>
-          <Line k="Margin required" a={usd(q.without.margin, true)} b={usd(p.margin, true)} />
+          <Line k="Minimum margin" a={usd(q.without.margin, true)} b={usd(p.margin, true)} />
           <Line k="Liquidation price" a={price(a, q.without.liquidation!)} b={p.liquidation !== null ? price(a, p.liquidation) : "none"} />
           <Line k="Room before liquidation" a={pct(q.without.room!)} b={p.room !== null ? pct(p.room) : "—"} />
           <Line k={`Protection, for ${hours} hours`} a="—" b={`${usd(p.cost, true)} (${pct(p.cost / q.notional, 2)})`} />
@@ -92,7 +92,10 @@ export function Sections({ n }: { n: Night }) {
         <div className="mt-12 grid gap-x-[clamp(32px,6vw,96px)] gap-y-8 lg:grid-cols-[minmax(0,0.42fr)_minmax(0,1fr)]">
           <div>
             <h3 className="text-title font-medium text-fg">What that {usd(p.cost, true)} bought</h3>
-            <p className="mt-3 max-w-[36ch] text-[14px] leading-snug text-fg-2">The ticket picks the cheapest listed strike that moves liquidation {pct(q.targetRoom, 0)} further away, and buys the fewest contracts that do it.</p>
+            <p className="mt-3 max-w-[36ch] text-[14px] leading-snug text-fg-2">
+              The ticket picks the cheapest listed strike that moves liquidation {pct(q.targetRoom, 0)} further away, and buys the fewest contracts that do it.
+              {n.overCap ? " At that evening's quote this one costs more than the 1% a day the ticket pre-selects, so it would have been picked by hand." : ""}
+            </p>
           </div>
           <dl className="border-t border-rule">
             <Audit k="Contract">
@@ -117,7 +120,7 @@ export function Sections({ n }: { n: Night }) {
               <caption className="label pb-3 text-left text-fg-2">Every strike listed that evening, priced by the same rule</caption>
               <thead>
                 <tr className="border-y border-rule">
-                  {["Strike", "Contracts", "Cost", "Margin required", "Liquidation", "After that night"].map((h) => (
+                  {["Strike", "Contracts", "Cost", "Minimum margin", "Liquidation", "After that night"].map((h) => (
                     <th key={h} className="label py-2.5 pr-6 font-normal text-fg-2">
                       {h}
                     </th>

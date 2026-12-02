@@ -5,6 +5,7 @@
 // program's accounts (program/INTERFACE.md): one margin account holding USDC collateral, at most one perp per asset,
 // and up to eight outcome positions ("legs") that the margin engine counts.
 
+import type { MarginParams } from "@/lib/engine/margin";
 import type { Asset } from "@/lib/engine/params";
 import type { Book, OutcomeMarket } from "@/lib/venue/sim";
 
@@ -50,7 +51,7 @@ export type AccountState = {
   collateral: number;
   perps: Partial<Record<Asset, PerpPosition>>;
   legs: Leg[];
-  /** auto-renew: the most the keeper may pay per contract when it renews protection. 0 = off. */
+  /** auto-renew: the most one renewal of protection may spend in total. 0 = off. */
   rollMaxPremium: number;
   events: AccountEvent[];
 };
@@ -64,6 +65,9 @@ export type Venue = {
   price: Record<Asset, number | null>;
   /** annualised volatility the engine values outcome contracts with */
   sigma: Record<Asset, number>;
+  /** the margin engine's parameters per asset, and the fees, as shares (mock: the shared defaults; devnet: Config) */
+  params: Record<Asset, MarginParams>;
+  fees: { taker: number; liquidation: number };
   /** listed, unsettled outcome markets per asset, by expiry then strike */
   markets: Record<Asset, OutcomeMarket[]>;
   book(m: OutcomeMarket): Book;

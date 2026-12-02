@@ -6,7 +6,7 @@ margin and moves your liquidation price away. Next.js 16 (App Router), React 19,
 ```bash
 pnpm install
 pnpm dev        # http://localhost:3200
-pnpm test       # engine mirror: 8 tests
+pnpm test       # 22 tests: one-engine identity, ticket, evidence, program PDAs, relay rules
 pnpm typecheck
 ```
 
@@ -37,9 +37,57 @@ What `web/` decides itself, in `src/lib/engine/quote.ts`, is only what to price:
 at the margin posted and move liquidation twice the engine's scenario range further away (SOL 15%, BTC 7.5%), capped
 at four times that range in payout; the default strike is the cheapest listed one that manages both.
 
+## Two clients, one interface
+
+The pages talk to one interface, `AbhayaClient` (`src/lib/client/types.ts`). Which implementation runs is one setting:
+
+| `NEXT_PUBLIC_ABHAYA_CLIENT` | client | what it is |
+|---|---|---|
+| unset / `mock` (default) | `src/lib/client/mock.ts` | a browser stand-in (see "What is mocked" below) |
+| `devnet` | `src/lib/client/chain.ts` | the Abhaya program on Solana devnet (`VfmiYzf4agsZeQeSLtCNpjyubV7Qbe6fxaiiMkdLxRK`) |
+
+```bash
+cp .env.example .env.local      # fill in ABHAYA_RPC_URL and ABHAYA_FEE_PAYER_PATH
+NEXT_PUBLIC_ABHAYA_CLIENT=devnet ABHAYA_DIST_DIR=.next-devnet pnpm exec next dev -p 3201
+node --import tsx scripts/devnet-smoke.ts http://localhost:3201   # a 0-SOL owner through the relay, on devnet
+```
+
+### The devnet client
+
+- **Reads** go through `/api/rpc`, a proxy to the server's RPC endpoint (its URL can hold an API key, so it never
+  reaches the browser). It forwards a short list of read methods and refuses the rest (`requestAirdrop`,
+  `sendTransaction`, program-account scans of other programs): `src/app/api/rpc/route.ts`.
+  Config (σ, margin parameters, fees), the Pyth oracle accounts, every Market with its book, the owner's margin account
+  and USDC token account are decoded in `src/lib/chain/read.ts` with the program's IDL.
+- **Writes** are built in `src/lib/chain/tx.ts` with the relay as fee payer, signed by the owner, and posted to
+  `/api/relay`, which co-signs and sends. The owner never needs SOL. The relay co-signs only this program's user
+  instructions, with its key as fee payer and rent payer and nowhere else; the rule and its tests are
+  `src/lib/server/relay.ts` and `relay.test.ts` (a transfer of the relay's own SOL is refused, as are keeper and admin
+  instructions, a forged signature, a second owner). Account-creating transactions are rate-limited per caller.
+- **What was run on devnet from this app** (2 Dec 2026, relay `BY9KfSQvm2EUqJJFotW5F8qKEy2rsMbsCfBdCtkyech6`, owners with 0 SOL):
+  - script: init_user + faucet + deposit in one transaction [`42oAU2Zc…`](https://explorer.solana.com/tx/42oAU2ZcQdCqdSPdoeZKxFxT1qHEMrefHiPKPd8AR5jcMFGAp9nCrHGff9mnbY7uumXdJfRwwfvjAqhuJgUhoys2?cluster=devnet), withdraw [`rSXSPaCR…`](https://explorer.solana.com/tx/rSXSPaCRkEyuaDswYNbRm4CKrqQXhcZnKP547YKBLrd8rzLY8BEcnXCygRDnqSg3s2WM4h7aCVLAfGqGh8tzKoc?cluster=devnet)
+  - browser: deposit + `place_protected` + `set_auto_roll` in one transaction, one owner signature (1.391 SOL long with
+    16 contracts of "SOL below 68"), 41,730 compute units [`4UVMLPMd…`](https://explorer.solana.com/tx/4UVMLPMdHK2V5oR5VkH9i3fhXzTTVbi4icZJ8QBiMBkRmqCUPVbhuU1jVBiVVMd7iek537ydPCkbbyt6eqSZujSr?cluster=devnet);
+    reduce-only close [`3DD39XLe…`](https://explorer.solana.com/tx/3DD39XLe9UTcFWaNwShXzgLzAnLBdzGSHHanukQvTxQwZKTVuJHiYwSbiUdJDLfvvEuYNHaeD4PJBfEM2LqgRovS?cluster=devnet); withdraw [`j87pFWFi…`](https://explorer.solana.com/tx/j87pFWFiTVSmVK6nFQPHsYYhCgTcZBvkcUWCdGkL3rMZqhjvHuyE3tjArghoEbzQ8B8BaiH2tNHQSv8JhzNqy1z?cluster=devnet)
+- **Still a stand-in in devnet mode:**
+  - Sign-in. With `NEXT_PUBLIC_PRIVY_APP_ID` set, the devnet build signs in through **Privy**
+    (`src/components/shell/PrivySession.tsx`, `@privy-io/react-auth` 3.52.2): email login creates an embedded Solana
+    wallet configured to sign without a popup; Phantom and Solflare connect as external wallets on devnet. Its dialog
+    opens and the app builds and loads with it; **a real email login and a transaction signed by the embedded wallet
+    have not been run yet** (it needs a person with an inbox). What has been run end to end is the fallback offered
+    beside it: a **test wallet**, a devnet keypair made in the browser and kept in its localStorage
+    (`src/lib/session.ts`). The relay does not verify a Privy token yet.
+  - The chart's history and the 24h figures still come from Coinbase; the price the ticket trades on is the oracle's.
+  - History is this browser's own log of what it sent, plus what it sees change (a settlement, a liquidation). The
+    program keeps events in transaction logs, not in an account.
+  - Closing is two transactions: the close, then a withdraw of what is free (the amount is only known after the close).
+  - What the ticket shows before signing is the shared engine's preview with the program's own parameters and books;
+    the program's margin check decides. Every order deposits a 0.5% buffer so a price move before the block does not
+    fail it; the buffer stays free in the account.
+
 ## What is mocked today
 
-Nothing in this app talks to Solana yet. Every item below is a stand-in, and each file says so at its top.
+In the default (mock) client nothing talks to Solana. Every item below is a stand-in, and each file says so at its top.
 
 | what | stand-in | file | replaced by |
 |---|---|---|---|
@@ -48,7 +96,7 @@ Nothing in this app talks to Solana yet. Every item below is a stand-in, and eac
 | order books | the market maker's quote function at zero inventory and zero oracle confidence | `src/lib/venue/sim.ts` | the books inside the Market accounts |
 | σ per asset | 30-day realized vol of Coinbase hourly closes, computed like the bots' vol service (`/api/sigma`); 0.737 / 0.582 if that route is down | `src/app/api/sigma/route.ts`, `src/lib/engine/params.ts` | the program's Config (`sigma_bps`) |
 | live prices | Coinbase public market data through `/api/prices` | `src/app/api/prices/*` | the program's oracle (Pyth) |
-| sign-in and wallet | a demo session with a placeholder address; no Privy, no wallet, no signing | `src/lib/session.ts` | Privy (email, embedded Solana wallet, Solflare/Phantom) |
+| sign-in and wallet | a demo session with a placeholder address; no wallet, no signing (Privy is only loaded in the devnet build) | `src/lib/session.ts` | the devnet build |
 | faucet | adds $1,000 to the mock wallet | `src/lib/client/mock.ts` | the program's `faucet` instruction through a server relay |
 
 Known differences between the mock and the program, beyond the above: auto-renew rolls into the next expiry of the same
@@ -76,7 +124,17 @@ To do before submission.
 Tokens, type scale, rules and motion come from the Canary Court site (same owner). Fonts: Apfel Grotezk (SIL OFL,
 `src/fonts/OFL.txt`) and Erode (served by Fontshare).
 
-The hero photograph (`public/hero/wick.webp`) is rendered by `assets/blender/hero.py` (Blender 5.2, Cycles): the real
-SOL tape of 10 Oct 2025 as a machined strip, a dark plate at the unprotected liquidation level and a brass rail at the
-protected one. The script reads ab-bots' fixture and imports materials and lights from the Canary Court repo, so it
-does not run from this repo alone yet. `concepts*.py` are earlier, rejected rounds.
+The hero photograph (`public/hero/wick.webp`) is rendered by `assets/blender/hero.py` (Blender 5.2, Cycles; variant B,
+picked by Tama): the real SOL tape of 10 Oct 2025 milled as a block of anodised aluminium, in slabs coloured by the
+direction of each swing (green rose, red fell; muted oxide tones), cut by a smoked-glass plate at the unprotected
+liquidation level and standing on a brass rail at the protected one. Studio light only: no emissive material, no glow,
+no compositing. The two levels are read from `assets/blender/levels.json`, which `scripts/hero-levels.ts` writes from
+the same evidence the landing quotes, so the picture and the page cannot disagree; re-run both when the engine's or the
+bots' rules change. The script imports materials and lights from the Canary Court repo and reads the fixture from
+`bots/fixtures`, so it does not run from `web/` alone yet. `concepts*.py` are earlier, rejected rounds.
+
+Charts: price direction is the only thing colour encodes (tokens `--up` / `--down` in `globals.css`). Both pairs passed
+the palette validator on every ground they sit on (lightness band, chroma floor, 3:1 contrast, separation under
+simulated deuteranopia and protanopia: 9.1 light, 11.7 dark, target 8). It is never colour alone: up candles are
+hollow, down candles are filled. Levels, labels and numbers stay in ink. Charts have a hover and keyboard readout and
+a table of the same data.

@@ -7,7 +7,8 @@
 //   - how many contracts: the fewest that (1) make the order admissible at the margin you post and (2) move
 //     liquidation at least twice the engine's scenario range further away than without protection
 //     (SOL 15%, BTC 7.5%), never more than a ceiling of four times that range in payout;
-//   - which strike by default: the cheapest listed one that manages both.
+//   - which strike by default: the cheapest listed one that manages both, if it costs no more than 1% of the
+//     position per day. If none does, nothing is pre-selected (the strikes can still be picked by hand).
 
 import { seriesPeriodSeconds, type ExpirySeries } from "@abhaya/shared";
 import type { AccountState, PerpPosition, Venue } from "@/lib/client/types";
@@ -15,7 +16,7 @@ import { portfolioOf, protectiveSide, summarize } from "@/lib/client/view";
 import { depth, take, topOf, walk, type Level, type OutcomeMarket } from "@/lib/venue/sim";
 import { liquidationPrice, margin, type Portfolio } from "./margin";
 import { yesFairValue } from "./model";
-import { ASSET_INFO, DAY_S, TAKER_FEE, marginParams, plainCap, protectedCap, type Asset } from "./params";
+import { ASSET_INFO, BUFFER, COST_CAP, DAY_S, plainCap, protectedCap, type Asset } from "./params";
 
 export type Side = "long" | "short";
 
@@ -88,16 +89,21 @@ export type Quote = {
   spread: number;
   /** margin you post for this order: notional / leverage */
   posted: number;
+  /** extra collateral deposited against a price move before the block (params.BUFFER): stays free in the account */
+  buffer: number;
   /** the extra room protection is sized for, as a share of the price (twice the scenario range) */
   targetRoom: number;
   without: Column;
   /** protection terms on offer, nearest first, and the one in force */
   terms: Term[];
   term: Term | null;
-  /** every listed strike of that term, priced; and the one in force */
+  /** every listed strike of that term, priced */
   options: Protection[];
+  /** the protection in force: the one picked, else the default (null when no strike is worth pre-selecting) */
   with: Protection | null;
-  /** USDC this order takes: posted margin + fee + spread (+ protection) */
+  /** the cheapest strike that reaches the room target, whatever it costs: what protection would take right now */
+  best: Protection | null;
+  /** USDC this order takes: posted margin + buffer + fee + spread (+ protection) */
   need: { without: number; with: number };
   /** of which from the wallet, after what is already free in the margin account */
   deposit: { without: number; with: number };
@@ -112,7 +118,7 @@ export const rollWindow = (series: ExpirySeries) => Math.max(120, 0.1 * seriesPe
 export function quote(t: TicketInput, account: AccountState, v: Venue): Quote | null {
   const price = v.price[t.asset];
   if (!price || !(t.notional > 0) || !(t.leverage > 0)) return null;
-  const P = marginParams(t.asset);
+  const P = v.params[t.asset];
   const dir = t.side === "long" ? 1 : -1;
   const info = ASSET_INFO[t.asset];
   const size = Number((Math.floor(t.notional / price / info.lot + EPS) * info.lot).toFixed(info.sizeDecimals));
@@ -125,8 +131,9 @@ export function quote(t: TicketInput, account: AccountState, v: Venue): Quote | 
   const pf = take(levels, size);
   const entry = pf.filled > 0 ? pf.cost / pf.filled : price;
   const spread = Math.abs(entry - price) * size;
-  const fee = TAKER_FEE * entry * size;
+  const fee = v.fees.taker * entry * size;
   const posted = notional / t.leverage;
+  const buffer = BUFFER * notional;
 
   // the account as it is, and the perp as it will be (an order the other way is refused by the ticket, not netted here)
   const before = summarize(account, v);
@@ -144,7 +151,7 @@ export function quote(t: TicketInput, account: AccountState, v: Venue): Quote | 
   const rest = before.perAsset[other];
   const imBefore = before.perAsset[t.asset]?.initialMargin ?? 0;
   /** collateral after the order: what is there, plus the deposit, less the fee and the protection's cost */
-  const collateralAfter = (cost: number) => account.collateral + Math.max(0, posted + fee + spread + cost - freeBefore) - fee - cost;
+  const collateralAfter = (cost: number) => account.collateral + Math.max(0, posted + buffer + fee + spread + cost - freeBefore) - fee - cost;
 
   /** the order's asset after the order, holding `n` contracts of `m` on top of the legs already there */
   const after = (m: OutcomeMarket | null, n: number): Portfolio => {
@@ -152,9 +159,10 @@ export function quote(t: TicketInput, account: AccountState, v: Venue): Quote | 
     if (!m || n <= 0) return base;
     return { ...base, outcomes: [...base.outcomes, { side: m.side, strike: m.strike, tauSeconds: Math.max(0, m.expiry - v.now), sigma: v.sigma[t.asset], yes: n, no: 0, top: topOf(v.book(m)) }] };
   };
+  // (admissible on the margin posted alone: the buffer is there to survive a price move before the block, not to add leverage)
   const admissible = (p: Portfolio, cost: number) => {
     const r = margin(p, price, P);
-    return collateralAfter(cost) + r.equity + (rest?.equity ?? 0) >= r.initialMargin + (rest?.initialMargin ?? 0) - 1e-6;
+    return collateralAfter(cost) - buffer + r.equity + (rest?.equity ?? 0) >= r.initialMargin + (rest?.initialMargin ?? 0) - 1e-6;
   };
   // (liquidation is judged on model values: the other market backs this one with its maintenance equity above its maintenance margin)
   const restBacking = rest ? (before.modelEquity[other] ?? 0) - rest.maintenanceMargin : 0;
@@ -273,16 +281,12 @@ export function quote(t: TicketInput, account: AccountState, v: Venue): Quote | 
     : [];
   const usable = options.filter((o) => o.allowed && o.fillable && o.contracts > 0);
   const byCost = (x: Protection, y: Protection) => x.cost - y.cost;
-  const chosen =
-    options.find((o) => o.market.strike === t.strike) ??
-    // by default the cheapest that reaches the room target; failing that, the one that leaves the most room
-    usable.filter((o) => o.reached).sort(byCost)[0] ??
-    [...usable].sort((x, y) => (y.room ?? 0) - (x.room ?? 0))[0] ??
-    options.filter((o) => o.allowed).sort(byCost)[0] ??
-    options[0] ??
-    null;
+  // the cheapest that reaches the room target; failing that, the one that leaves the most room
+  const best = usable.filter((o) => o.reached).sort(byCost)[0] ?? [...usable].sort((x, y) => (y.room ?? 0) - (x.room ?? 0))[0] ?? options.filter((o) => o.allowed).sort(byCost)[0] ?? options[0] ?? null;
+  // in force: the strike picked by hand, else the best one if it reaches the target at no more than the cost cap
+  const chosen = options.find((o) => o.market.strike === t.strike) ?? (best && best.reached && best.fillable && best.costPerDay <= COST_CAP + 1e-12 ? best : null);
 
-  const needWithout = posted + fee + spread;
+  const needWithout = posted + buffer + fee + spread;
   const needWith = needWithout + (chosen?.cost ?? 0);
   return {
     asset: t.asset,
@@ -297,12 +301,14 @@ export function quote(t: TicketInput, account: AccountState, v: Venue): Quote | 
     fee,
     spread,
     posted,
+    buffer,
     targetRoom,
     without,
     terms,
     term,
     options,
     with: chosen,
+    best,
     need: { without: needWithout, with: needWith },
     deposit: { without: Math.max(0, needWithout - freeBefore), with: Math.max(0, needWith - freeBefore) },
   };
@@ -312,8 +318,7 @@ export type PayoffPoint = { price: number; without: number; with: number };
 
 /** profit or loss when the protection ends, across prices: the perp alone, and with protection (its cost included) */
 export function payoff(q: Quote, points = 97): PayoffPoint[] {
-  const P = marginParams(q.asset);
-  const span = Math.max(P.scenarioRange * 2.4, q.with ? Math.abs(q.with.market.strike / q.price - 1) * 1.6 : 0);
+  const span = Math.max(q.targetRoom * 1.2, q.with ? Math.abs(q.with.market.strike / q.price - 1) * 1.6 : 0);
   const dir = q.side === "long" ? 1 : -1;
   const out: PayoffPoint[] = [];
   const w = q.with;
