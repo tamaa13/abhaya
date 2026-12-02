@@ -238,3 +238,17 @@ test('auto-roll crosses daily → weekly label for continuous cover, never into 
   };
   assert.deepEqual(planRolls([acct], markets, thu - 300), [{ account: 'a', from: 'thu', to: 'fri', contracts: 10 }]);
 });
+
+test('a failed market list ends the tick: nothing is listed, settled or closed from an empty view', async () => {
+  const { simEngine } = await import('../src/chain/sim.ts');
+  const { keeperTick } = await import('../src/keeper/tick.ts');
+  const quiet = { debug() {}, info() {}, warn() {}, error() {} };
+  const engine = simEngine({ now: () => NOW });
+  const broken = { ...engine, listMarkets: async () => { throw new Error('429 Too Many Requests'); } };
+  const prices = { get: async (a: 'SOL' | 'BTC') => ({ price: a === 'SOL' ? 72.31 : 59750, conf: 0.02, publishTime: NOW, source: 'sponsored' as const }) };
+  const settlement = { resolve: async () => ({ status: 'wait' as const, publishTime: NOW }) };
+  const r = await keeperTick({ engine: broken, prices, settlement, log: quiet, assets: ['SOL', 'BTC'] as const, series: DEFAULT_SERIES }, NOW);
+  assert.equal(r.listed, 0);
+  assert.equal(r.errors.length, 1);
+  assert.equal(engine.events.filter((e) => e.kind !== 'setSigma').length, 0);
+});

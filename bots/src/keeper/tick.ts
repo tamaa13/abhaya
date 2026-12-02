@@ -58,9 +58,14 @@ export async function keeperTick(d: KeeperDeps, now: number): Promise<TickReport
   };
 
   let markets: Market[] = [];
+  let marketsOk = false;
   await step('listMarkets', async () => {
     markets = await d.engine.listMarkets();
+    marketsOk = true;
   });
+  // Without a market list every step below would act on "no markets" (e.g. re-list existing
+  // ones). Nothing to do this tick.
+  if (!marketsOk) return r;
 
   const spot: Partial<Record<Asset, number>> = {};
   const sigma: Partial<Record<Asset, number>> = {};
