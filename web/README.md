@@ -196,5 +196,6 @@ standing on pins (the form and storyboard Tama approved on 2 Dec).
   the resting frame; from there scroll drives it. Under reduced motion there is no scrubbing: the last frame is shown
   as a still with its labels.
 
-`forms.py`, `concepts*.py` and `hero.py` are earlier rounds (`public/hero/wick.webp` is the last of them and is no
-longer used).
+`forms.py`, `concepts*.py` and `hero.py` are earlier, rejected rounds, kept for the record: they import helpers from
+another repository of the same owner and do not run from this one alone (`public/hero/wick.webp` is the last of
+their outputs and is no longer used).
