@@ -7,7 +7,8 @@
  *   SOLANA_RPC_URL=http://127.0.0.1:8899 node scripts/localnet/bootstrap.ts
  */
 import { AnchorProvider, BN, Program, Wallet } from '@anchor-lang/core';
-import { ComputeBudgetProgram, Transaction, sendAndConfirmTransaction } from '@solana/web3.js';
+import { ComputeBudgetProgram, Transaction } from '@solana/web3.js';
+import { signAndSendIdempotent } from '../../src/lib/send.ts';
 import type { Keypair, TransactionInstruction } from '@solana/web3.js';
 import { PYTH_FEED_IDS } from '@abhaya/shared';
 import idlJson from '../../src/chain/idl/abhaya.json' with { type: 'json' };
@@ -31,7 +32,7 @@ const program = new Program<Abhaya>(idlJson as unknown as Abhaya, new AnchorProv
 const send = (ixs: TransactionInstruction[], signers: Keypair[]) => {
   const tx = new Transaction().add(ComputeBudgetProgram.setComputeUnitLimit({ units: 600_000 }), ...ixs);
   tx.feePayer = signers[0]!.publicKey;
-  return sendAndConfirmTransaction(conn, tx, signers, { commitment: 'confirmed' });
+  return signAndSendIdempotent(tx, signers, conn);
 };
 const config = configPda();
 

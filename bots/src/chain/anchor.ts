@@ -11,7 +11,7 @@
  * Sub-accounts are created and funded (devnet `faucet` + `deposit`) on first use.
  */
 import { AnchorProvider, BN, BorshCoder, EventParser, Program, Wallet, utils } from '@anchor-lang/core';
-import { ComputeBudgetProgram, Connection, Keypair, PublicKey, Transaction, TransactionInstruction, sendAndConfirmTransaction } from '@solana/web3.js';
+import { ComputeBudgetProgram, Connection, Keypair, PublicKey, Transaction, TransactionInstruction } from '@solana/web3.js';
 import type { AccountInfo, AccountMeta, GetProgramAccountsFilter } from '@solana/web3.js';
 import type { Asset } from '@abhaya/shared';
 import idlJson from './idl/abhaya.json' with { type: 'json' };
@@ -50,6 +50,7 @@ import type { MarketUnits, UserAccountRaw } from './layout.ts';
 import { accountSize, decodeAccount, decodeAccountPartial, discriminator, fieldOffset } from './zc.ts';
 import { readPriceUpdate } from '../lib/sponsored.ts';
 import type { Logger } from '../lib/log.ts';
+import { isTransient, sendAndConfirmIdempotent } from '../lib/send.ts';
 
 type Rec = Record<string, unknown>;
 const bs58 = utils.bytes.bs58;
@@ -131,18 +132,29 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
     if (!bh || Date.now() - bh.at > 20_000) bh = { at: Date.now(), ...(await conn.getLatestBlockhash('confirmed')) };
     return bh;
   }
-  /** Confirmed send: send via sendRaw, confirm by polling the public RPC (no send-RPC credits). */
+  /**
+   * Confirmed send, idempotent (src/lib/send.ts): signed ONCE; retries re-send the same bytes
+   * (same signature → deduped by the network) through sendRaw (paced send RPC, public fallback);
+   * confirmation polls the signature on the public RPC (no send-RPC credits). A 429 on confirm
+   * can no longer make a caller rebuild and double a transaction.
+   */
   async function send(ixs: TransactionInstruction[], signers: Keypair[], cu = o.cuLimit ?? 600_000): Promise<string> {
     const tx = new Transaction().add(ComputeBudgetProgram.setComputeUnitLimit({ units: cu }), ...ixs);
     tx.feePayer = signers[0]!.publicKey;
-    if (!o.sendConn) return sendAndConfirmTransaction(conn, tx, signers, { commitment: 'confirmed' });
     const b = await conn.getLatestBlockhash('confirmed');
     tx.recentBlockhash = b.blockhash;
     tx.sign(...signers);
-    const sig = await sendRaw(tx.serialize());
-    const res = await conn.confirmTransaction({ signature: sig, blockhash: b.blockhash, lastValidBlockHeight: b.lastValidBlockHeight }, 'confirmed');
-    if (res.value.err) throw new Error(`transaction ${sig} failed: ${JSON.stringify(res.value.err)}`);
-    return sig;
+    const raw = tx.serialize();
+    const signature = bs58.encode(tx.signature!);
+    return sendAndConfirmIdempotent(raw, signature, b.lastValidBlockHeight, {
+      send: (bytes) => sendRaw(bytes),
+      async getStatus(sig) {
+        const r = await conn.getSignatureStatuses([sig]);
+        const v = r.value[0];
+        return v ? { err: v.err, confirmationStatus: v.confirmationStatus ?? null } : null;
+      },
+      blockHeight: () => conn.getBlockHeight('confirmed'),
+    });
   }
   /**
    * Quote updates: preflight-simulated (program errors still throw here) but not awaited for
@@ -156,7 +168,18 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
     tx.feePayer = signers[0]!.publicKey;
     tx.recentBlockhash = b.blockhash;
     tx.sign(...signers);
-    return sendRaw(tx.serialize());
+    // Signed once; transient errors re-send the SAME bytes (never a rebuilt transaction).
+    const raw = tx.serialize();
+    for (let i = 0; ; i++) {
+      try {
+        return await sendRaw(raw);
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
+        if (/already been processed/i.test(msg)) return bs58.encode(tx.signature!);
+        if (i >= 2 || !isTransient(e)) throw e;
+        await new Promise((r) => setTimeout(r, 500 * 2 ** i));
+      }
+    }
   }
 
   // ---------------- config ----------------

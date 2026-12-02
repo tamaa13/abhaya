@@ -6,7 +6,8 @@
  *   SOLANA_RPC_URL=http://127.0.0.1:8899 node scripts/localnet/trade.ts <userName> <usdc> <perpLots> [outcomeMarketId contracts]
  */
 import { AnchorProvider, BN, BorshCoder, EventParser, Program, Wallet } from '@anchor-lang/core';
-import { ComputeBudgetProgram, PublicKey, Transaction, sendAndConfirmTransaction } from '@solana/web3.js';
+import { ComputeBudgetProgram, PublicKey, Transaction } from '@solana/web3.js';
+import { signAndSendIdempotent } from '../../src/lib/send.ts';
 import type { AccountMeta, Connection, Keypair, TransactionInstruction } from '@solana/web3.js';
 import idlJson from '../../src/chain/idl/abhaya.json' with { type: 'json' };
 import type { Abhaya } from '../../src/chain/idl/abhaya.ts';
@@ -30,7 +31,7 @@ export async function trade(conn: Connection, owner: Keypair, o: { usdc: number;
   const send = (ixs: TransactionInstruction[]) => {
     const tx = new Transaction().add(ComputeBudgetProgram.setComputeUnitLimit({ units: 1_000_000 }), ...ixs);
     tx.feePayer = owner.publicKey;
-    return sendAndConfirmTransaction(conn, tx, [owner], { commitment: 'confirmed' });
+    return signAndSendIdempotent(tx, [owner], conn);
   };
   if (!(await conn.getAccountInfo(user))) {
     const amt = new BN(Math.round(o.usdc * 1e6));

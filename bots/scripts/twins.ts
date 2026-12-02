@@ -14,7 +14,8 @@
  */
 import { appendFileSync } from 'node:fs';
 import { AnchorProvider, BN, Program, Wallet } from '@anchor-lang/core';
-import { ComputeBudgetProgram, LAMPORTS_PER_SOL, PublicKey, SystemProgram, Transaction, sendAndConfirmTransaction } from '@solana/web3.js';
+import { ComputeBudgetProgram, LAMPORTS_PER_SOL, PublicKey, SystemProgram, Transaction } from '@solana/web3.js';
+import { signAndSendIdempotent } from '../src/lib/send.ts';
 import { DEFAULT_MARGIN_PARAMS, margin } from '@abhaya/shared';
 import type { Asset } from '@abhaya/shared';
 import idlJson from '../src/chain/idl/abhaya.json' with { type: 'json' };
@@ -44,7 +45,7 @@ if (cmd === 'setup') {
     const bal = await conn.getBalance(k.publicKey);
     if (bal < 0.015 * LAMPORTS_PER_SOL) {
       const tx = new Transaction().add(SystemProgram.transfer({ fromPubkey: funder.publicKey, toPubkey: k.publicKey, lamports: Math.round(0.03 * LAMPORTS_PER_SOL) - bal }));
-      console.log('fund', k.publicKey.toBase58(), await sendAndConfirmTransaction(conn, tx, [funder], { commitment: 'confirmed' }));
+      console.log('fund', k.publicKey.toBase58(), await signAndSendIdempotent(tx, [funder], conn));
     }
     console.log(`${k === A ? 'A' : 'B'} owner ${k.publicKey.toBase58()} user ${userPda(k.publicKey, 0).toBase58()}`);
   }
@@ -97,7 +98,7 @@ if (cmd === 'setup') {
     .instruction();
   const tx = new Transaction().add(ComputeBudgetProgram.setComputeUnitLimit({ units: 800_000 }), ix);
   tx.feePayer = owner.publicKey;
-  console.log('reduce', lots, await sendAndConfirmTransaction(conn, tx, [owner], { commitment: 'confirmed' }));
+  console.log('reduce', lots, await signAndSendIdempotent(tx, [owner], conn));
 } else if (cmd === 'protect') {
   // Add protection to an open account: IOC buy YES on an outcome book (outcome only, no perp).
   const [who, market, contracts] = rest;
@@ -127,7 +128,7 @@ if (cmd === 'setup') {
     .instruction();
   const tx = new Transaction().add(ComputeBudgetProgram.setComputeUnitLimit({ units: 800_000 }), ix);
   tx.feePayer = owner.publicKey;
-  console.log('protect', contracts, 'limit ticks', limit, await sendAndConfirmTransaction(conn, tx, [owner], { commitment: 'confirmed' }));
+  console.log('protect', contracts, 'limit ticks', limit, await signAndSendIdempotent(tx, [owner], conn));
 } else if (cmd === 'withdraw') {
   const [who, usdc] = rest;
   const owner = pick(who);
@@ -154,7 +155,7 @@ if (cmd === 'setup') {
     .instruction();
   const tx = new Transaction().add(ComputeBudgetProgram.setComputeUnitLimit({ units: 600_000 }), ix);
   tx.feePayer = owner.publicKey;
-  console.log('withdraw', usdc, await sendAndConfirmTransaction(conn, tx, [owner], { commitment: 'confirmed' }));
+  console.log('withdraw', usdc, await signAndSendIdempotent(tx, [owner], conn));
 } else if (cmd === 'health') {
   const logFile = rest.includes('--log') ? rest[rest.indexOf('--log') + 1] : undefined;
   const every = rest.includes('--every') ? Number(rest[rest.indexOf('--every') + 1]) : 0;
