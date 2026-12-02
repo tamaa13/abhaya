@@ -253,6 +253,12 @@ export function HeroFilm({ c }: { c: HeroCopy }) {
             <img src={rest.d} alt="" fetchPriority="high" decoding="async" className="hero-still" />
           </picture>
           <canvas ref={canvas} aria-hidden className="absolute inset-0 size-full" />
+          {/* what the film shows, for anyone who cannot see it */}
+          <p className="sr-only">
+            A film of SOL&rsquo;s price on 10 October 2025 between 20:00 and 22:00 UTC, drawn as eight machined 15-minute candles standing on pins. A glass blade marks {c.bare}, where a 10x long opened at {c.entry} is liquidated without
+            protection. At {c.liquidatedAt} UTC a candle&rsquo;s wick dips to {c.wickLow}, under the glass, though the candle closes at {c.wickClose}. The fall then continues to a low of {c.low} at {c.lowAt} UTC. The steel base marks{" "}
+            {c.covered}, where the same long with protection would be liquidated: the low stops {c.gap} above it.
+          </p>
           {/* the ground under the headline, so the opening frames never sit behind its words */}
           <div ref={fade} aria-hidden className="pointer-events-none absolute inset-0 max-md:bg-[linear-gradient(180deg,var(--bg)_0%,var(--bg)_30%,rgb(15_15_15/0)_46%)] md:bg-[linear-gradient(90deg,var(--bg)_0%,var(--bg)_30%,rgb(15_15_15/0.8)_41%,rgb(15_15_15/0)_57%)]" />
           <div aria-hidden className="pointer-events-none absolute inset-x-0 top-0 h-24 bg-[linear-gradient(180deg,var(--bg)_0%,rgb(15_15_15/0.8)_50%,rgb(15_15_15/0)_100%)]" />
