@@ -1,5 +1,33 @@
 use anchor_lang::prelude::*;
 
+#[constant]
+pub const CONFIG_SEED: &[u8] = b"config";
+#[constant]
+pub const USDC_MINT_SEED: &[u8] = b"usdc_mint";
+#[constant]
+pub const VAULT_SEED: &[u8] = b"vault";
+#[constant]
+pub const INSURANCE_SEED: &[u8] = b"insurance";
+#[constant]
+pub const MARKET_SEED: &[u8] = b"market";
+#[constant]
+pub const USER_SEED: &[u8] = b"user";
+#[constant]
+pub const REPLAY_ORACLE_SEED: &[u8] = b"replay_oracle";
+
+/// USDC decimals (mock USDC on devnet).
+#[constant]
+pub const USDC_DECIMALS: u8 = 6;
+/// Faucet cap per call (devnet only): 10_000 USDC.
+#[constant]
+pub const FAUCET_MAX_E6: u64 = 10_000_000_000u64;
+/// Admin may pause a market only if its oracle is older than this.
+#[constant]
+pub const PAUSE_MIN_STALE_SEC: i64 = 1_800;
+/// Max orders in one place_orders call.
+#[constant]
+pub const MAX_BATCH_ORDERS: u8 = 8;
+
 /// Pyth feed ids (same on devnet and mainnet).
 #[constant]
 pub const SOL_USD_FEED_ID: [u8; 32] = hex32("ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d");
