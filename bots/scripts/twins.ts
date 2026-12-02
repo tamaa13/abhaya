@@ -6,10 +6,11 @@
  * withdraws and observes.
  *
  *   node scripts/twins.ts setup <tag>                       keys devnet-twin-<tag>-{a,b}, SOL for fees from the MM key
- *   node scripts/twins.ts open <tag> a <usdc> <perpLots>
- *   node scripts/twins.ts open <tag> b <usdc> <perpLots> <outcomeMarket> <contracts>
+ *   node scripts/twins.ts open <tag> a <usdc> <perpLots> [--asset BTC] [--short]
+ *   node scripts/twins.ts open <tag> b <usdc> <perpLots> <outcomeMarket> <contracts> [--short]
+ *   node scripts/twins.ts protect <tag> <a|b> <outcomeMarket> <contracts>
  *   node scripts/twins.ts withdraw <tag> <a|b> <usdc>
- *   node scripts/twins.ts health <tag> [--log file.jsonl] [--every 60]
+ *   node scripts/twins.ts health <tag[,tag...]> [--log file.jsonl] [--every 60]
  */
 import { appendFileSync } from 'node:fs';
 import { AnchorProvider, BN, Program, Wallet } from '@anchor-lang/core';
@@ -27,12 +28,14 @@ import { readPriceUpdate } from '../src/lib/sponsored.ts';
 import { localKey } from './localnet/common.ts';
 import { trade } from './localnet/trade.ts';
 
-const [cmd, tag, ...rest] = process.argv.slice(2);
-if (!cmd || !tag) throw new Error('usage: twins.ts <setup|open|withdraw|health> <tag> ...');
+const [cmd, tagArg, ...rest] = process.argv.slice(2);
+if (!cmd || !tagArg) throw new Error('usage: twins.ts <setup|open|withdraw|protect|health> <tag> ...');
 const { conn, cluster } = await connectGuarded();
-const key = (w: string) => localKey(`${cluster}-twin-${tag}-${w}`);
-const A = key('a');
-const B = key('b');
+const tags = tagArg.split(',');
+const tag = tags[0]!;
+const keyFor = (t: string, w: string) => localKey(`${cluster}-twin-${t}-${w}`);
+const A = keyFor(tag, 'a');
+const B = keyFor(tag, 'b');
 const pick = (w: string | undefined) => (w === 'a' ? A : w === 'b' ? B : (() => { throw new Error('twin must be a or b'); })());
 
 if (cmd === 'setup') {
@@ -46,13 +49,55 @@ if (cmd === 'setup') {
     console.log(`${k === A ? 'A' : 'B'} owner ${k.publicKey.toBase58()} user ${userPda(k.publicKey, 0).toBase58()}`);
   }
 } else if (cmd === 'open') {
-  const [who, usdc, lots, outcome, contracts] = rest;
+  const flags = rest.filter((x) => x.startsWith('--'));
+  const pos = rest.filter((x, i) => !x.startsWith('--') && !(i > 0 && rest[i - 1] === '--asset'));
+  const [who, usdc, lots, outcome, contracts] = pos;
+  // Idempotency: a 429 during confirmation can hide a transaction that DID land; a blind retry
+  // then doubles the position (it happened on btc1s B). Refuse if a perp is already open.
+  const existing = await conn.getAccountInfo(userPda(pick(who).publicKey, 0));
+  if (existing && decodeUserAccount(existing.data).perps.some((p) => p.baseLots !== 0n) && !flags.includes('--force')) {
+    throw new Error('this twin already has a perp position: not opening again (use --force to override)');
+  }
   const r = await trade(conn, pick(who), {
     usdc: Number(usdc),
     perpLots: BigInt(lots!),
+    short: flags.includes('--short'),
+    ...(rest.includes('--asset') ? { asset: rest[rest.indexOf('--asset') + 1] as 'SOL' | 'BTC' } : {}),
     ...(outcome ? { outcome: { market: new PublicKey(outcome), contracts: BigInt(contracts ?? '0') } } : {}),
   });
   console.log(JSON.stringify(r, (_k, v) => (typeof v === 'bigint' ? v.toString() : v)));
+} else if (cmd === 'reduce') {
+  // IOC reduce-only order on the twin's perp, for `lots` (e.g. to undo a doubled fill).
+  const [who, lots] = rest;
+  const owner = pick(who);
+  const program = new Program<Abhaya>(idlJson as unknown as Abhaya, new AnchorProvider(conn, new Wallet(owner), { commitment: 'confirmed' }));
+  const config = configPda();
+  const user = userPda(owner.publicKey, 0);
+  const cfg = decodeAccount<Record<string, unknown>>('Config', (await conn.getAccountInfo(config))!.data);
+  const u = decodeUserAccount((await conn.getAccountInfo(user))!.data);
+  const p = u.perps.find((x) => x.baseLots !== 0n);
+  if (!p) throw new Error('no perp position');
+  const A_ = cfg.assets as Array<Record<string, unknown>>;
+  const mk = A_[p.assetId]!.perp_market as PublicKey;
+  const m = decodeAccount<Record<string, unknown>>('Market', (await conn.getAccountInfo(mk))!.data);
+  const buying = p.baseLots < 0n;
+  const book = (m[buying ? 'asks' : 'bids'] as Array<Record<string, unknown>>).slice(0, m[buying ? 'ask_count' : 'bid_count'] as number);
+  if (!book.length) throw new Error('no liquidity');
+  const best = book[0]!.price_ticks as bigint;
+  const limit = buying ? (best * 1003n) / 1000n : (best * 997n) / 1000n;
+  const remaining = [
+    ...u.legs.map((l) => ({ pubkey: l.market, isSigner: false, isWritable: false })),
+    { pubkey: A_[p.assetId]!.oracle as PublicKey, isSigner: false, isWritable: false },
+    ...[...new Map(book.map((x) => [(x.user as PublicKey).toBase58(), x.user as PublicKey])).values()].map((pk) => ({ pubkey: pk, isSigner: false, isWritable: true })),
+  ];
+  const ix = await program.methods
+    .placeOrder({ side: buying ? 0 : 1, priceTicks: new BN(limit.toString()), qtyLots: new BN(lots!), orderType: 1, clientOrderId: new BN(4), reduceOnly: true })
+    .accountsPartial({ owner: owner.publicKey, config, user, market: mk })
+    .remainingAccounts(remaining)
+    .instruction();
+  const tx = new Transaction().add(ComputeBudgetProgram.setComputeUnitLimit({ units: 800_000 }), ix);
+  tx.feePayer = owner.publicKey;
+  console.log('reduce', lots, await sendAndConfirmTransaction(conn, tx, [owner], { commitment: 'confirmed' }));
 } else if (cmd === 'protect') {
   // Add protection to an open account: IOC buy YES on an outcome book (outcome only, no perp).
   const [who, market, contracts] = rest;
@@ -126,7 +171,8 @@ if (cmd === 'setup') {
     }
     const accounts = await engine.listAccounts();
     const row: Record<string, unknown> = { ts: new Date(now * 1000).toISOString(), SOL: spot.SOL, BTC: spot.BTC };
-    for (const [n, k] of [['A', A], ['B', B]] as const) {
+    const pairs = tags.flatMap((t) => [[`${t}:A`, keyFor(t, 'a')], [`${t}:B`, keyFor(t, 'b')]] as const);
+    for (const [n, k] of pairs) {
       const addr = userPda(k.publicKey, 0).toBase58();
       const a = accounts.find((x) => x.address === addr);
       if (!a) {
