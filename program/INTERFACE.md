@@ -1,4 +1,19 @@
-# Abhaya program interface (v0.4, 3 Dec 2026)
+# Abhaya program interface (v0.5, 3 Dec 2026)
+
+**v0.5 (order time in force, wider roll window; commit `78b546b`; no account size changes, no change to existing instruction arguments):**
+- **New `place_orders_with_expiry(orders: Vec<OrderArgs>, expires_at: i64)`**: same accounts and remaining_accounts as `place_orders`.
+  - Every order in the batch expires at `expires_at` (unix seconds). The batch is refused with `OrderExpired` if it lands at or after `expires_at` (this also protects IOC orders that land late). `expires_at` must be in `1..=u32::MAX`, otherwise `InvalidParams`.
+  - A resting order can fill only while the cluster clock < `expires_at`. Afterwards it is cancelled (reservation released, `OrderCancelled` reason 3) when a taker meets it and passes its owner's UserAccount, or via `prune_expired`. A taker that doesn't pass the owner steps past it.
+  - `place_order`, `place_orders` and `OrderArgs` are **unchanged**: their orders are good till cancelled.
+- **New `prune_expired`** (permissionless). Accounts: market (mut); remaining_accounts: owners' UserAccounts (writable). It cancels every expired order whose owner is passed and fails with `OrderNotFound` if there is none. Suggested for the keeper on each cycle.
+- **`Order` (book entry) layout:** `order_id: u64` became `order_id: u32` + `expires_at: u32` (same 64 bytes; `client_order_id`, `price_ticks`, `qty_lots` unchanged).
+  - Old orders read as `expires_at = 0` (good till cancelled) with the same id.
+  - TS: `order.orderId` and `order.expiresAt` decode as `number`, not `BN`.
+  - With the v0.4 IDL, an expiring order's `orderId` reads as `id + expires_at × 2^32` (price and size stay correct). Switch to the v0.5 IDL before relying on order ids.
+- **Live book:** expired orders don't count as best bid/ask for the outcome credit cap, the funding mid or the post-only cross check. UIs should hide orders with `expires_at != 0 && expires_at <= now`.
+- **Events:** `OrderCancelled.reason` (new last field): 0 owner, 1 self-trade, 2 out of band, 3 expired, 4 evicted from a full book, 5 forced (liquidation, `cancel_unbacked`), 6 market settled. `OrderPlaced.expires_at` (new last field; 0 = good till cancelled).
+- **New error** (appended): `OrderExpired`.
+- **Auto-roll window:** `min(6 h, life/4)` before expiry (was `min(1 h, life/4)`). The new market's expiry must exceed the old one by more than the new leg's window, now up to 6 h. Daily → next daily and weekly → next weekly are fine; hourly-lived legs keep life/4.
 
 **v0.4 (second review, commit `4b53023`; no account size changes):**
 - **Resting perp orders must be backed by free cash:** (collateral − locked) ≥ Σ resting lots × oracle / lots_per_unit × (range + buffer + band) bps. Outcome-leg credit and unrealized profit don't count. Failure → `InsufficientCollateral`. Market makers: keep that much free USDC per perp quote book.
@@ -12,7 +27,7 @@
 - **`claim`** repays `debt_e6` first: the repayment goes to the market fee pool (then `sweep_fees` → insurance); emits `DebtRepaid`.
 - **Reduce-only perp orders** of an account below IM must keep equity ≥ 0 and must not lower E − MM (no dumping at the band edge). Otherwise `InsufficientMargin`.
 - **`roll_protection`:**
-  - The new market's expiry must exceed the old one by more than the new leg's roll window (`min(1 h, life/4)`); otherwise `WrongMarket`.
+  - The new market's expiry must exceed the old one by more than the new leg's roll window (`min(1 h, life/4)`; from v0.5 `min(6 h, life/4)`); otherwise `WrongMarket`.
   - The close sells exactly `contracts`; the rest of the old leg is kept to settle.
 - **`Settled`** has a new field `expiry_ts`.
 - **New errors** (appended): `StillHasPositions`, `NotBankrupt`, `AccountHealthy`.
@@ -285,7 +300,7 @@ Accounts:
 
 Rules:
 1. The new market has the same asset and side, a later expiry, and both markets are active.
-2. The roll happens only inside the window `[T_old − min(1 h, life/4), T_old)`, where life = T_old − created_ts. Otherwise it fails with `RollWindow`.
+2. The roll happens only inside the window `[T_old − min(6 h, life/4), T_old)` (v0.5; it was 1 h), where life = T_old − created_ts. Otherwise it fails with `RollWindow`.
 3. The leg on the old market must hold a position with `roll_max_premium_e6 > 0`. Otherwise it fails with `RollNotAllowed`; this includes a position the user already closed.
 4. `RollArgs` prices are in YES ticks. The order sides follow the held side:
 

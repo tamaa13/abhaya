@@ -74,7 +74,7 @@ As F3, but short SOL with protection "SOL above K at T" (YES above K, K above sp
 | | |
 |---|---|
 | UI | On a protected position, turn on "Auto-renew protection, max cost $C". Before expiry the UI shows a warning if renewal was skipped. |
-| Chain | `set_auto_roll(market = the leg's market, max_premium_e6 = C)` (owner). In the window `[T − min(1 h, life/4), T)` the keeper sends `roll_protection(close = 92% of model, open limit, contracts = 0)` (keeper signs, the user doesn't). |
+| Chain | `set_auto_roll(market = the leg's market, max_premium_e6 = C)` (owner). In the window `[T − min(6 h, life/4), T)` (v0.5; was 1 h) the keeper sends `roll_protection(close = 92% of model, open limit, contracts = 0)` (keeper signs, the user doesn't). |
 | Effect | `set_auto_roll`: leg `roll_max_premium_e6 = C`. Roll: the old leg is closed (IOC, reduce-only), and a leg on the **same strike**, next expiry, same size is opened; the opt-in moves to the new leg; `ProtectionRolled{closed, opened, premium_e6 ≤ C}`. If the premium exceeds C, or there is no liquidity or no cash, the tx still succeeds and emits `RollSkipped{reason 1/2/3, est_premium_e6, max_premium_e6}` without trading. |
 | Pass | Either `ProtectionRolled` with premium ≤ C and the new leg visible in `inspect`, or `RollSkipped` and the UI warning. Reference: devnet tx `5UhnNoFe…` (premium 3.2 USDC, cap 5). |
 

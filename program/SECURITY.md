@@ -32,7 +32,7 @@ Trust assumptions:
 | `deposit`, `withdraw`, `place_order(s)`, `cancel_*`, `place_protected`, `set_auto_roll` | `has_one = owner` on the UserAccount |
 | `faucet` (devnet feature only) | owner signer; mint authority is the Config PDA |
 | `liquidate` | `liquidator.owner == liquidator_owner` signer; target ≠ liquidator |
-| `settle_outcome`, `claim`, `crank_funding`, `sweep_fees`, `fund_insurance` | permissionless by design; each only moves value according to fixed rules |
+| `settle_outcome`, `claim`, `crank_funding`, `sweep_fees`, `fund_insurance`, `resolve_bankruptcy`, `cancel_unbacked`, `prune_expired` | permissionless by design; each only moves value according to fixed rules (`cancel_unbacked` only for accounts failing the initial check, `prune_expired` only for expired orders) |
 
 Every instruction that creates an account takes a separate `payer` signer, so a relay can pay rent without gaining authority over the account.
 
@@ -133,14 +133,23 @@ From `cu_report_per_instruction` and `worst_case_compute_units`. All values are 
   - Outcome makers reserve worst-case cash, so their fills are always funded.
 - **L2. Reserved outcome cash is not segregated from perp losses.** Realized perp losses can take collateral below `locked_e6`. A later outcome maker fill is then paid from an under-water account, and the deficit flows into the liquidation / bad-debt waterfall.
 - **L3. Funding uses the book mid,** which a thin book lets anyone move. Impact is capped at 500 ppm/hour (0.05%/h).
-- **L4. Settlement uses the configured sponsored feed** (after H2), with the first update at or after T that someone submits.
-  - If our keeper is slow, a settler can still choose among the few sponsored updates published since T (SOL ~32 s, BTC ~65 s cadence).
-  - Anything later than T + 120 s is flagged `settled_late`.
-  - An exact-T proof (posting the Hermes update with prev_publish_time < T ≤ publish_time) needs a Pyth API key we don't have.
+- **L4. Settlement uses the sponsored price at call time.** `settle_outcome` reads the configured sponsored price account (after H2) when it is called and requires publish_time ≥ T. That account holds only the latest update, so **if settlement is late, the price used is the one at the time of the call, not the price at T.**
+  - Normal case: the keeper settles within seconds (devnet lag 2 s, `npm run verify` prints it). A slow settler can still choose among the few sponsored updates published since T (SOL ~32 s, BTC ~65 s cadence).
+  - Anything later than T + 120 s is flagged `settled_late` (on the Market account and in the `Settled` event, which since v0.4 also carries `expiry_ts`).
+  - Mitigation: redundant settlers. The keeper, a standby keeper and the web app's auto-settle all call the permissionless `settle_outcome` right after T.
+  - Ideal fix, deferred: post a Pyth update whose publish_time lies in [T, T + 2 s] (Hermes, prev_publish_time < T ≤ publish_time) and settle from it. That needs a Pyth API key, which we don't have.
 - **L5. σ is a keeper parameter,** not an on-chain estimator. If σ is older than 6 h, new model-reliant risk pauses; liquidation keeps the last σ.
 - **L6. (fixed in v0.4)** Bankrupt accounts keep their outcome legs, but the covered amount is recorded as `debt_e6`, and claims repay it first (into the fee pool, swept to insurance). Remaining limitation: only claims repay debt. New deposits and perp profits of that account don't.
 - **L7. Liquidation is a takeover at the oracle price,** not a sale on the book. It needs a liquidator with margin, and the liquidator chooses the size: there is no "liquidate to health" sizing.
 - **L8. Book capacity** is 64 orders per side. Eviction (A4) needs the evicted owner's account in the transaction.
+- **L15. Order expiry (v0.5) cleans up lazily.**
+  - An expired order can never fill and sets no price: the outcome credit cap (best bid), the funding mid, the post-only cross check and the roll estimate all read the live book. So an expired high bid can't keep other accounts' protection credit up, and a dead quote can't steer funding.
+  - It keeps its owner's reservations (open lots, cash backing, outcome escrow) until it is removed: by a taker that passes the owner's account, by the owner (`cancel_order` / `cancel_all`), or by anyone with `prune_expired`. That errs on the safe side for solvency; the cost falls on the owner.
+  - A taker that doesn't pass the owner steps past the dead order, so the book can be "crossed with dead orders" (a live order resting beyond an expired one). Book readers should skip orders with `expires_at != 0 && expires_at <= now`.
+  - Expiry uses the cluster clock (`Clock::unix_timestamp`), which can differ from wall-clock time by seconds; market makers should keep a margin. `expires_at` is a u32 (year 2106).
+- **L16. Wider auto-roll window (v0.5: min(6 h, life/4), was 1 h).** Daily and weekly legs can roll from T − 6 h.
+  - The M2 floor (close at ≥ 90% of model) then applies to a leg with more time value left, so the keeper may give up up to 10% of a larger amount. The user's per-roll premium cap still bounds the net cost of every roll.
+  - R4a scales with the window: the new expiry must lie beyond the new leg's own window, so a leg rolls at most once per window.
 - **L9. `init_config` can be front-run** on a fresh deployment: the first caller becomes admin. Mitigation on devnet is that Config was initialized in the same session as the deploy. A production fix ties `init_config` to the program's upgrade authority.
 - **L10. Single keys:**
   - The upgrade authority, admin and keeper are single devnet keys.
