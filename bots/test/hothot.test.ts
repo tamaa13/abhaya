@@ -15,6 +15,7 @@ test('already-done errors are recognised in both forms (preflight hex, on-chain 
   assert.equal(alreadyDone(new Error('custom program error: 0x1783')), 'NotLiquidatable');
   assert.equal(alreadyDone(new Error('{"InstructionError":[0,{"Custom":6028}]}')), 'FundingTooEarly');
   assert.equal(alreadyDone(new Error('custom program error: 0xbc4')), 'AccountNotInitialized');
+  assert.equal(alreadyDone(new Error('Error processing Instruction 1: custom program error: 0xbbf. AnchorError caused by account: market. Error Code: AccountOwnedByWrongProgram')), 'AccountClosed');
   assert.equal(alreadyDone(new Error('Allocate: account Address { 9x… } already in use')), 'AccountAlreadyExists');
   assert.equal(alreadyDone(new Error('custom program error: 0x1770')), null, 'NotImplemented is a real failure');
   assert.equal(alreadyDone(new Error('429 Too Many Requests')), null);

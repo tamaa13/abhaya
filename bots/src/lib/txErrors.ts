@@ -12,6 +12,7 @@ export const ALREADY_DONE: Readonly<Record<number, string>> = {
   6033: 'NotBankrupt',
   6034: 'AccountHealthy',
   3012: 'AccountNotInitialized', // Anchor: the market was already closed
+  3007: 'AccountClosed', // Anchor AccountOwnedByWrongProgram: a closed account reverts to the System Program (seen live, 2 Dec)
 };
 
 /** The custom program error code in a send error (preflight "0x…" or on-chain {"Custom":n}). */
