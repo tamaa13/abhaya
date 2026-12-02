@@ -2,8 +2,8 @@
 
 Every claim we make in the pitch, next to its proof: a **devnet transaction** (Solana Explorer, devnet), a **test** in `program/programs/abhaya/tests/` (LiteSVM against the real program binary; run with `cargo test --release`), or a **script** anyone can run without keys.
 
-- Program `VfmiYzf4agsZeQeSLtCNpjyubV7Qbe6fxaiiMkdLxRK` (devnet). The on-chain code hash equals the build of commit `4b53023`: `cd program && npm run verify`.
-- Tests: 51 (unit, end-to-end, audit/regression incl. both reviews' PoCs, fuzz, cross-check vectors), all green at `4b53023`.
+- Program `VfmiYzf4agsZeQeSLtCNpjyubV7Qbe6fxaiiMkdLxRK` (devnet). The on-chain code hash equals the build of commit `78b546b`: `cd program && npm run verify`.
+- Tests: 61 (unit, end-to-end, audit/regression incl. both reviews' PoCs, order expiry, fuzz, cross-check vectors), all green at `78b546b`.
 - Devnet amounts are **mock USDC**. The insurance fund is **team-funded** with mock USDC (a mainnet deployment would need a real fund).
 
 `tx:XXXX…` = https://explorer.solana.com/tx/<full signature>?cluster=devnet. The full signatures are in [`program/deployments/devnet.json`](../program/deployments/devnet.json) and [`program/README.md`](../program/README.md).
@@ -37,6 +37,7 @@ Every claim we make in the pitch, next to its proof: a **devnet transaction** (S
 | S8 | **Two independent reviews, honest limits.** | — | [`program/SECURITY.md`](../program/SECURITY.md): threat model, invariants, review 1 (C1, H1, H2, M2 fixed; M1 documented) and review 2 (R1, R2, R3, R4a, R4b, R5 fixed), known limitations, "not a professional audit". Regression tests: `tests/audit.rs` |
 
 | S9 | **A resting perp order can't be backed by protection credit, only by cash** (second review, R2: no free option on the insurance fund). | refused [tx:5mBboqdi…](https://explorer.solana.com/tx/5mBboqdihijXUxUcWtbDGq1ZBrhZMDs6REWn1ijH8EV81d7WAGswuxqN7E74BTqwyDMiNRUYwQVyeDpnsWzBXZFp?cluster=devnet) (`InsufficientCollateral`), cash-backed accepted [tx:W1hgQVU6…](https://explorer.solana.com/tx/W1hgQVU6okmkZ2oCtUfssgnZWCrVCaoa7p4MFLv8x4TLRRnzjRVmXBrLsaLedgkxbU5RZrVf6PNUunqArpAComi?cluster=devnet) | `audit::r2_liquidation_cancels_orders_on_other_perp`, `audit::r2b_resting_orders_need_cash_and_can_be_cancelled_when_unbacked` |
+| S10 | **An expired order is never filled** (v0.5 time in force: a market maker's quotes stop filling by themselves if it goes down). | placed [tx:2tPMQx43…](https://explorer.solana.com/tx/2tPMQx43vnRB1CZN4SD5MphT23MtteS9biFuuUT7ZYjTSnVbhXaUUMwyqfGEHuE6JZEce6Ar4aapKCraMgegf7E2?cluster=devnet), then after expiry a crossing taker: 0 fills, `OrderCancelled` reason 3 [tx:4axoerER…](https://explorer.solana.com/tx/4axoerERw8jg6y278KAP8KwKrWFCie3CZWxxQdAXYDpSN9HiLEqvTugpY5rYRFqf4rkUvbqkVev1XytdaN6QR2DP?cluster=devnet) | `tests/expiry.rs` (7 tests), `engine::book` unit tests |
 
 ## Not claimed (and why)
 

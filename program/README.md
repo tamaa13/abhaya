@@ -1,7 +1,7 @@
 # Abhaya program
 
 Solana program (Anchor) for Abhaya: perps and outcome contracts in one margin account.
-Status: **live on devnet** (commit `4b53023`, INTERFACE v0.4). Security notes: [SECURITY.md](SECURITY.md). Interface: [`INTERFACE.md`](INTERFACE.md) (v0.1).
+Status: **live on devnet** (commit `78b546b`, INTERFACE v0.5). Security notes: [SECURITY.md](SECURITY.md). Interface: [`INTERFACE.md`](INTERFACE.md) (v0.1).
 
 - Devnet program ID: `VfmiYzf4agsZeQeSLtCNpjyubV7Qbe6fxaiiMkdLxRK`
   ([deploy tx](https://explorer.solana.com/tx/3aq7L8ekX5zNgibw3mzkXATX9AaUc9M4mgPj6rB6cu9aANauMAHrwUd9AzQZLrxxkHZraZt6UtcNUJU4ebYA3pd9?cluster=devnet))
@@ -256,6 +256,18 @@ Commit `d9fa6e2` fixes the independent review's C1 (critical), H1, H2 and M2 (se
 |---|---|---|
 | `c1_refused_bid_u32max_ticks` | refused: badPrice (priceTicks 4294967295) | [5yvab5…](https://explorer.solana.com/tx/5yvab56bM1RfgGqYoaiAMe1WYg6eXY2hnhVwXB6wM4saGwwGybCxgJtw7QqsqEX3gyAUvRB4yUHjXg26o9mT2stp?cluster=devnet) |
 | `c1_refused_bid_10pct_above_oracle` | refused: badPrice (priceTicks 79326) | [2XiKgJ…](https://explorer.solana.com/tx/2XiKgJKfxHvxGShHHtHb4MLCmtdQvMUk8XbsZjDozVCuFCut583Q3sGZ5PPwHt6MuMkYewvjA5jzskbMAfhMydkz?cluster=devnet) |
+
+### Upgrade to v0.5 (order time in force, wider roll window), 3 Dec 2026 00:29 WIB
+
+Commit `78b546b`; `.so` is 568,776 bytes, sha256 `3b9f5dcc75c344740de8bf4be76689d39256978c2db9373fee309622e83aa497` (changes listed in [INTERFACE.md](INTERFACE.md) v0.5).
+- Upgrade: [4RT4r6…](https://explorer.solana.com/tx/4RT4r6Dh6UXC4sRwgnvGAGqXjKKauxyNzdSdzziEpJBVejPgZS7uNPosNGGuuAayYue2kQcFXiSXLJie7YUb7A1U?cluster=devnet). No buffers left; on-chain IDL updated and byte-identical. Additive: no existing instruction's arguments changed, and v0.4 TS clients still decode the new events.
+- `npm run verify` right after: code hash = `78b546b`; vault 408,547.97 USDC ≥ owed (surplus 0); no negative collateral; perps net 0; insurance 50,000 USDC.
+- **Expired-order proof on devnet** (`scripts/devnet/expiry_proof.ts`). A fresh maker rests a 0.01 SOL ask inside the SOL-PERP spread, expiring 8 s ahead on the cluster clock. Once the clock passes expiry, the order is still in the book. A fresh taker then sends an IOC bid at exactly that price and passes the maker. Result: 0 fills, `OrderCancelled` with reason 3 (expired), the maker's open lots back to 0, and the taker flat.
+
+| Step | Transaction |
+|---|---|
+| `v05_expiring_ask_placed` (expires_at 1796232704) | [2tPMQx…](https://explorer.solana.com/tx/2tPMQx43vnRB1CZN4SD5MphT23MtteS9biFuuUT7ZYjTSnVbhXaUUMwyqfGEHuE6JZEce6Ar4aapKCraMgegf7E2?cluster=devnet) |
+| `v05_expired_ask_cancelled_not_filled` | [4axoer…](https://explorer.solana.com/tx/4axoerERw8jg6y278KAP8KwKrWFCie3CZWxxQdAXYDpSN9HiLEqvTugpY5rYRFqf4rkUvbqkVev1XytdaN6QR2DP?cluster=devnet) |
 
 ### Upgrade to v0.4 (second review fixes), 3 Dec 2026 00:04 WIB
 
