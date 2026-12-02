@@ -392,7 +392,7 @@ function Timeline() {
   return (
     <>
       {/* wide: on a line */}
-      <div aria-hidden className="relative mx-[var(--frame-pad)] h-[250px] max-md:hidden">
+      <div aria-hidden className="relative mx-[var(--frame-pad)] h-[250px] max-lg:hidden">
         <span className="absolute inset-x-0 top-1/2 h-px bg-rule-strong" />
         {/* (prices published before T do not count: the line is dashed there) */}
         <span className="absolute left-0 top-1/2 h-px w-[20%] bg-bg" />
@@ -418,7 +418,7 @@ function Timeline() {
         ))}
       </div>
       {/* narrow: as a list, in the same order */}
-      <ol className="px-[var(--frame-pad)] py-4 md:hidden">
+      <ol className="px-[var(--frame-pad)] py-4 lg:hidden">
         {points.map((p) => (
           <li key={p.title} className="flex items-baseline gap-4 border-b border-rule py-3.5 last:border-b-0">
             <span aria-hidden className={cx("size-[9px] shrink-0 border-[1.5px] border-fg", p.solid && "bg-fg")} />

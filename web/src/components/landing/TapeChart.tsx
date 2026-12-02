@@ -24,6 +24,9 @@ export function TapeChart({ tape, className }: { tape: LandingTape; className?: 
   const liqX = f.liquidatedAt === null ? null : x(f.liquidatedAt);
   const lowX = x(f.lowAt);
   const start = Date.UTC(2025, 9, 10, 20, 0);
+  // (the highest the tape gets in the half hour after the long is opened: the caption of the entry goes above that)
+  const x0 = x(start) / 100;
+  const entryTop = Math.max(tape.entry, ...tape.candles.filter((c) => c[0] >= x0 && c[0] <= x0 + 30 / ((tape.to - tape.from) / 60_000)).map((c) => c[2]));
   const ticks = [0, 30, 60, 90, 120, 150].map((m) => start + m * 60_000);
   const left = "left-[calc(max(var(--frame-edge),(100%-var(--frame))/2)+var(--frame-pad))]";
 
@@ -73,10 +76,11 @@ export function TapeChart({ tape, className }: { tape: LandingTape; className?: 
           <span className="tabular mt-1 block text-[17px] font-medium leading-none tracking-[-0.02em] text-fg">{price("SOL", tape.covered)}</span>
         </div>
 
-        {/* where the long was opened */}
-        <Dot x={x(start)} y={y(tape.entry)} delay={900}>
-          <span className="label absolute bottom-3 left-0 whitespace-nowrap text-fg-2 max-sm:hidden">10x long opened · {price("SOL", tape.entry)}</span>
-        </Dot>
+        {/* where the long was opened: its caption sits above whatever the tape does in the minutes it is written over */}
+        <Dot x={x(start)} y={y(tape.entry)} delay={900} />
+        <span className="ld-fade label absolute -translate-y-[calc(100%+7px)] whitespace-nowrap text-fg-2 max-sm:hidden" style={{ left: `${x(start)}%`, top: `${y(entryTop)}%`, ...d(900) }}>
+          10x long opened · {price("SOL", tape.entry)}
+        </span>
         {/* where the unprotected long ends */}
         {liqX !== null && f.liquidatedAt !== null && (
           <Dot x={liqX} y={y(tape.bare)} delay={1500}>
