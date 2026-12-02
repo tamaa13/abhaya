@@ -268,6 +268,19 @@
       "usdc": 50000,
       "insuranceBeforeE6": "0",
       "insuranceAfterE6": "50000000000"
+    },
+    {
+      "step": "proof_place_protected_one_signature",
+      "sig": "2gxmyQ8AA2MW2kdJd5mpSZAf2P9GikQuiY4aDc1Bahkw2XF2SnseQ6ras7VysR1n5PA1gdzj1BvAwW3QpT36NFKZ",
+      "explorer": "https://explorer.solana.com/tx/2gxmyQ8AA2MW2kdJd5mpSZAf2P9GikQuiY4aDc1Bahkw2XF2SnseQ6ras7VysR1n5PA1gdzj1BvAwW3QpT36NFKZ?cluster=devnet",
+      "at": "2026-12-02T16:31:19.033Z",
+      "owner": "MJZbrntNkk1xgRKirFiARdYpPFq6MGdy16n78jERwa7",
+      "market": "2dtbsWmWap66jHL4mrjFEqgpGehGnwLN8nwjs89yBkoX",
+      "perpLots": 15000,
+      "contracts": 69,
+      "imWithoutE6": "107868420",
+      "imWithE6": "68697102",
+      "depositUsdc": 100
     }
   ]
 }
