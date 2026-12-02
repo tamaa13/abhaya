@@ -98,6 +98,17 @@ node --import tsx scripts/devnet-smoke.ts http://localhost:3201   # a 0-SOL owne
   - Closing is two transactions: the close, then a withdraw of what is free (the amount is only known after the close).
   - The ticket offers only protection rungs on the keeper's current ladder (`isActiveRung` from `@abhaya/shared`: the
     ones the market maker quotes); a rung left behind by a re-laid ladder shows in Portfolio if held, never on the ticket.
+  - Program v0.5: a resting order may carry a time after which it cannot fill. Every book the app reads leaves such
+    orders out once their time has passed (`live` in `src/lib/chain/read.ts`), so the prices on the ticket are only
+    ones that can fill, and a book made of expired quotes counts as "Liquidity paused". The app's own orders fill at
+    once or not at all and carry no expiry. The renewal window follows the program's six hours. An account's debt
+    after a resolved bankruptcy is shown on Portfolio.
+  - Settling without the keeper: `/api/settle` builds `settle_outcome` (and `claim` for the caller's position) from
+    what is on chain and the relay pays; the client asks for it 20 s after the time of a market it holds, and for one
+    market it is looking at after 45 s. It has been run on its refusals only (no market has been left unsettled).
+  - Upkeep banners come from accounts only (`health` in `src/lib/client/view.ts`): "Liquidity paused" when a perp book
+    has no live quote on a side, "Keeper delayed since HH:MM" when funding or a settlement is overdue. They never
+    block closing or withdrawing.
   - A renewal the keeper skipped is shown on the protection's row and once in the history ("Protection did not renew:
     it would cost $6.10, above your cap of $5.00. Trying again until 07:55."), read from the program's `RollSkipped`
     event in the keeper's transactions (`src/lib/chain/events.ts`, tested on two real devnet transactions); a renewal

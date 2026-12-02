@@ -72,6 +72,11 @@ export function PortfolioView() {
         <Fig k="In your wallet">{usd(account.wallet, true)}</Fig>
         <Fig k="Nearest liquidation">{nearest !== null ? `${pct(nearest)} away` : "—"}</Fig>
       </dl>
+      {!!account.debt && account.debt > 0.005 && (
+        <p className="mt-5 border-t border-rule pt-4 text-[14px] leading-snug text-fg">
+          This account owes {usd(account.debt, true)}. A liquidation left it short and the shortfall was covered for it. It is repaid first from whatever its outcome positions pay out.
+        </p>
+      )}
       {account.wallet > 0.005 && (
         <form
           className="mt-5 flex flex-wrap items-baseline justify-between gap-x-8 gap-y-2 border-t border-rule pt-4"

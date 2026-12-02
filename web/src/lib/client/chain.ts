@@ -9,7 +9,7 @@
 import { Connection, PublicKey, type TransactionInstruction } from "@solana/web3.js";
 import type { Program } from "@anchor-lang/core";
 import { MARKET_SIZE, PROGRAM_ID, USDC, configPda, usdcAccountOf, userPda, type Abhaya } from "@/lib/chain/program";
-import { assetRisk, bookOf, chainAccount, chainMarket, fees as readFees, programFor, readOracle, type AssetRisk, type ChainAccount, type ChainMarket, type OracleRead } from "@/lib/chain/read";
+import { assetRisk, bookOf, chainAccount, chainMarket, fees as readFees, programFor, readOracle, type AssetRisk, type ChainAccount, type ChainMarket, type OracleRead, liveMarket } from "@/lib/chain/read";
 import { rollEvents, type Skipped } from "@/lib/chain/events";
 import { ExpiredError, RefusedError, relayDeps, sendThroughRelay } from "@/lib/chain/send";
 import { assemble, deposit, faucet, initUser, marginAccounts, outcomeOrder, perpOrder, placeOrder, placeProtected, setAutoRoll, withdraw, type Ctx } from "@/lib/chain/tx";
@@ -187,11 +187,19 @@ async function fast() {
   }
 }
 
+/** a market as it can be traded right now: resting orders whose time has run out are not in its book (program v0.5) */
+function marketNow(id: string): ChainMarket | undefined {
+  const m = state.markets.get(id);
+  return m ? liveMarket(m, Math.floor(Date.now() / 1000)) : undefined;
+}
+
 /** what the accounts say about upkeep right now (view.ts health) */
 export function chainHealth(nowSec: number): Health {
   const perps = [];
   const outcomes = [];
-  for (const m of state.markets.values()) {
+  for (const raw of state.markets.values()) {
+    // (quotes whose time has run out do not count: a book of expired quotes is a paused book)
+    const m = liveMarket(raw, nowSec);
     if (m.kind === "perp") perps.push({ asset: m.asset, bids: m.bids.length, asks: m.asks.length, lastFundingTs: m.lastFundingTs });
     else if (m.outcome) outcomes.push({ expiry: m.outcome.expiry, active: m.status === "active" });
   }
@@ -273,11 +281,11 @@ export function chainVenue(now: number): Venue {
     markets,
     book: (m) => {
       const cm = state.markets.get(m.id);
-      return cm ? bookOf(cm) : EMPTY_BOOK;
+      return cm ? bookOf(liveMarket(cm, now)) : EMPTY_BOOK;
     },
     perpBook: (asset) => {
       const cm = risk ? state.markets.get(risk[asset].perpMarket.toBase58()) : undefined;
-      return cm ? bookOf(cm) : EMPTY_BOOK;
+      return cm ? bookOf(liveMarket(cm, now)) : EMPTY_BOOK;
     },
   };
   venueMemo = { key, v };
@@ -295,7 +303,7 @@ function account(): AccountState {
       const sk = state.skips[l.market.id];
       return st || sk ? { ...l, ...(sk ? { skipped: sk } : {}), ...(st ? { settled: { price: st.price, lag: st.publishTime - l.market.expiry, late: st.late } } : {}) } : l;
     });
-    a = { wallet: state.wallet, collateral: u?.collateral ?? 0, perps: u?.perps ?? {}, legs, events: state.events };
+    a = { wallet: state.wallet, collateral: u?.collateral ?? 0, perps: u?.perps ?? {}, legs, events: state.events, ...(u && u.debt > 0 ? { debt: u.debt } : {}) };
     // where each perp would be liquidated with none of its legs: what "protection saved it" is judged against
     if (u && Object.keys(u.perps).length) {
       const v = chainVenue(Math.floor(Date.now() / 1000));
@@ -323,6 +331,7 @@ const EXPLAIN: Record<string, string> = {
   SigmaStale: "The volatility the engine prices protection with has not been refreshed for six hours, so new protected risk is paused. Try again shortly.",
   MakerAccountMissing: "The book changed while the order was on its way. Try again.",
   BadOracle: "The oracle price is too old right now. Try again in a minute.",
+  OrderExpired: "The order's time ran out before it reached the network. Nothing changed; try again.",
   BadPrice: "The order's price was too far from the oracle price (the program allows 5% on SOL and 2.5% on BTC). The book moved; try again.",
   MarketExpired: "That market has just closed. Pick the next one.",
   MarketNotActive: "That market is not open for trading right now.",
@@ -378,11 +387,11 @@ async function doFaucet(): Promise<Receipt> {
 
 async function open(o: OpenOrder): Promise<Receipt> {
   const { risk } = ctx();
-  const perp = state.markets.get(risk[o.asset].perpMarket.toBase58());
+  const perp = marketNow(risk[o.asset].perpMarket.toBase58());
   if (!perp) throw new Error("The perp market is not loaded yet. Try again in a moment.");
   const po = perpOrder(perp, o.side === "long", o.size, o.limit);
   const protect = o.protect && o.protect.contracts > 0 ? o.protect : null;
-  const om = protect ? state.markets.get(protect.market.id) : undefined;
+  const om = protect ? marketNow(protect.market.id) : undefined;
   if (protect && !om) throw new Error("That protection market is not listed any more. Pick another.");
   const oo = protect && om ? outcomeOrder(om, "yes", protect.contracts, protect.limit) : null;
   // a protection leg that is new to the account is opted into auto-renew; one already held keeps whatever it is set to
@@ -406,7 +415,7 @@ async function open(o: OpenOrder): Promise<Receipt> {
 async function close(asset: Asset): Promise<Receipt> {
   const { risk } = ctx();
   const p = state.user?.perps[asset];
-  const perp = state.markets.get(risk[asset].perpMarket.toBase58());
+  const perp = marketNow(risk[asset].perpMarket.toBase58());
   if (!p || !perp) throw new Error("Nothing to close.");
   const long = p.size > 0;
   // a reduce-only immediate order across the whole resting side: it closes what the book can take
@@ -420,7 +429,7 @@ async function close(asset: Asset): Promise<Receipt> {
     sig = await send("The close", async (c) => {
       const ixs: TransactionInstruction[] = [];
       const sells = covering.flatMap((l) => {
-        const m = state.markets.get(l.market.id);
+        const m = marketNow(l.market.id);
         // selling YES is an ask at the lowest tick: it takes whatever bids are there, and the rest stays until it settles
         if (!m || !m.bids.length) return [];
         const args = outcomeOrder(m, "no", l.qty, 0.99);
@@ -450,7 +459,7 @@ async function close(asset: Asset): Promise<Receipt> {
 
 async function buyOutcome(o: OutcomeOrder): Promise<Receipt> {
   const { risk } = ctx();
-  const m = state.markets.get(o.market.id);
+  const m = marketNow(o.market.id);
   if (!m) throw new Error("That market is not listed any more.");
   const order = outcomeOrder(m, o.pick, o.contracts, o.limit);
   const sig = await send("The order", async (c) => {

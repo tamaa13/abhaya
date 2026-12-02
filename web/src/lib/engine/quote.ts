@@ -113,8 +113,8 @@ const EPS = 1e-9;
 export const PROTECT_SERIES: readonly ExpirySeries[] = ["protect-daily", "protect-weekly", "demo-10m"];
 
 /** the keeper renews protection in the last tenth of its period (at least two minutes): bots/README.md, "Auto-roll" */
-/** the keeper renews a leg inside the last min(1 h, life / 4) before it ends (program INTERFACE 5.1); life is taken as one period of its series */
-export const rollWindow = (series: ExpirySeries) => Math.min(3600, seriesPeriodSeconds(series) / 4);
+/** the keeper renews a leg inside the last min(6 h, life / 4) before it ends (program INTERFACE v0.5); life is taken as one period of its series */
+export const rollWindow = (series: ExpirySeries) => Math.min(6 * 3600, seriesPeriodSeconds(series) / 4);
 
 export function quote(t: TicketInput, account: AccountState, v: Venue): Quote | null {
   const price = v.price[t.asset];
