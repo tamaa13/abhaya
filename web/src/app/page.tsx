@@ -1,6 +1,13 @@
-import { redirect } from "next/navigation";
+import { Hero } from "@/components/landing/Hero";
+import { Loader } from "@/components/landing/Loader";
+import { landingTape } from "@/components/landing/tape";
 
-// (the landing and its hero film come once the hero concept is picked)
 export default function Home() {
-  redirect("/trade/sol");
+  const tape = landingTape();
+  return (
+    <main>
+      <Loader tape={tape} />
+      <Hero tape={tape} />
+    </main>
+  );
 }
