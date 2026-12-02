@@ -7,17 +7,7 @@
  */
 import type { Asset } from '@abhaya/shared';
 import { sponsoredFeedAddress } from '../lib/sponsored.ts';
-import type {
-  AccountSnapshot,
-  BookSnapshot,
-  Engine,
-  Market,
-  NewOutcomeMarket,
-  OutcomeMarket,
-  PerpMarket,
-  QuoteOrder,
-  SettlementPrice,
-} from './engine.ts';
+import type { AccountSnapshot, BookSnapshot, Engine, Market, NewOutcomeMarket, OutcomeMarket, PerpMarket, QuoteOrder, RollResult, SettlementPrice } from './engine.ts';
 
 export interface SimEvent {
   kind: string;
@@ -29,7 +19,15 @@ export interface SimEngine extends Engine {
   seedAccount(a: AccountSnapshot): void;
 }
 
-export function simEngine(opts: { sigma?: Partial<Record<Asset, number>>; now?: () => number; collateral?: number } = {}): SimEngine {
+export function simEngine(
+  opts: {
+    sigma?: Partial<Record<Asset, number>>;
+    now?: () => number;
+    collateral?: number;
+    /** Test hook: what roll_protection returns (default: rolled). */
+    rollOutcome?: (account: string, from: string, to: string) => Omit<RollResult, 'sig'>;
+  } = {},
+): SimEngine {
   const now = opts.now ?? (() => Math.floor(Date.now() / 1000));
   const markets = new Map<string, Market>();
   const settledAt = new Map<string, { publishTime: number; price: number }>();
@@ -145,7 +143,9 @@ export function simEngine(opts: { sigma?: Partial<Record<Asset, number>>; now?: 
       return sig('liquidate', { address });
     },
     async rollProtection(address, from, to) {
-      return sig('rollProtection', { address, from, to });
+      const s = sig('rollProtection', { address, from, to });
+      const r = opts.rollOutcome?.(address, from, to) ?? { rolled: true };
+      return { sig: s, ...r };
     },
   };
 }

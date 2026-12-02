@@ -118,14 +118,14 @@ export function rollTargetFor(m: Pick<OutcomeMarket, 'asset' | 'side' | 'strike'
 }
 
 /** Open legs whose owner opted in to auto-roll (roll cap > 0, non-zero position, market unsettled). */
-export function openRollLegs(accounts: readonly AccountSnapshot[], markets: readonly Market[]): Array<{ account: string; market: OutcomeMarket; contracts: number }> {
+export function openRollLegs(accounts: readonly AccountSnapshot[], markets: readonly Market[]): Array<{ account: string; market: OutcomeMarket; contracts: number; yesHeld: boolean }> {
   const byId = new Map(markets.filter((m): m is OutcomeMarket => m.kind === 'outcome' && !m.settled).map((m) => [m.id, m]));
-  const out: Array<{ account: string; market: OutcomeMarket; contracts: number }> = [];
+  const out: Array<{ account: string; market: OutcomeMarket; contracts: number; yesHeld: boolean }> = [];
   for (const a of accounts) {
     for (const pos of a.outcomes) {
       const qty = pos.yes - pos.no;
       const m = byId.get(pos.marketId);
-      if (m && pos.rollCap && pos.rollCap > 0 && qty !== 0) out.push({ account: a.address, market: m, contracts: Math.abs(qty) });
+      if (m && pos.rollCap && pos.rollCap > 0 && qty !== 0) out.push({ account: a.address, market: m, contracts: Math.abs(qty), yesHeld: qty > 0 });
     }
   }
   return out;
@@ -153,6 +153,11 @@ export function pinnedRollTargets(accounts: readonly AccountSnapshot[], markets:
   return new Set(markets.filter((m) => m.kind === 'outcome' && !m.settled && want.has(marketKey(m as OutcomeMarket))).map((m) => m.id));
 }
 
+/** Attempts (and retries after RollSkipped) stop this long before T: 5 min (PM), at most half the window. */
+export function rollStopBefore(start: number, end: number, override?: number): number {
+  return override ?? Math.min(300, (end - start) / 2);
+}
+
 /**
  * The program's roll window (INTERFACE v0.2 §5.1): [T − min(1 h, life / 4), T), with
  * life = T − created_ts. Without created_ts the series period stands in for life.
@@ -167,15 +172,14 @@ export function rollWindow(m: Pick<OutcomeMarket, 'expiry' | 'createdTs' | 'seri
  * roll window are rolled into their roll target (rollTargetFor: same strike, next expiry of the
  * family), if that market is listed and active. The program enforces the cap, contracts <= old
  * size and a close >= 90% of model value; over-cap or unfillable rolls succeed without trading
- * and emit RollSkipped. The last `marginSec` before T is left out so the transaction lands
- * inside the window.
+ * and emit RollSkipped; the keeper then retries every tick (PM) until `rollStopBefore` (T − 5 min).
  */
-export function planRolls(accounts: readonly AccountSnapshot[], markets: readonly Market[], now: number, marginSec = 20): RollAction[] {
+export function planRolls(accounts: readonly AccountSnapshot[], markets: readonly Market[], now: number, stopBeforeSec?: number): RollAction[] {
   const byKey = new Map(markets.filter((m): m is OutcomeMarket => m.kind === 'outcome' && !m.settled).map((m) => [marketKey(m), m]));
   const actions: RollAction[] = [];
   for (const l of openRollLegs(accounts, markets)) {
     const [start, end] = rollWindow(l.market);
-    if (now < start || now >= end - marginSec) continue;
+    if (now < start || now >= end - rollStopBefore(start, end, stopBeforeSec)) continue;
     const to = byKey.get(marketKey(rollTargetFor(l.market)));
     if (to) actions.push({ account: l.account, from: l.market.id, to: to.id, contracts: l.contracts });
   }

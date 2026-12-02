@@ -284,7 +284,8 @@ test('auto-roll crosses daily → weekly label for continuous cover, never into 
     perp: { marketId: 'SOL-PERP', asset: 'SOL', size: 2, entry: 72, fundingOwed: 0 },
     outcomes: [{ marketId: 'thu', yes: 10, no: 0, rollCap: 0.5 }],
   };
-  assert.deepEqual(planRolls([acct], markets, thu - 300), [{ account: 'a', from: 'thu', to: 'fri', contracts: 10 }]);
+  assert.deepEqual(planRolls([acct], markets, thu - 600), [{ account: 'a', from: 'thu', to: 'fri', contracts: 10 }]);
+  assert.deepEqual(planRolls([acct], markets, thu - 300), [], 'attempts and retries stop at T − 5 min');
 });
 
 test('a failed market list ends the tick: nothing is listed, settled or closed from an empty view', async () => {
@@ -302,7 +303,7 @@ test('a failed market list ends the tick: nothing is listed, settled or closed f
 });
 
 test('roll close limit is >= 90% of model value on the held side (program M2), clamped to 1..99 ticks', async () => {
-  const { rollCloseTicks } = await import('../src/chain/anchor.ts');
+  const { rollCloseTicks } = await import('../src/lib/rollPrice.ts');
   const { yesFairValue } = await import('@abhaya/shared');
   for (const [spotPx, strike, tau] of [[72, 64.8, 1800], [72, 71.5, 1800], [72, 72.5, 600], [72, 80, 3000], [60, 64.8, 1800]] as const) {
     for (const side of ['below', 'above'] as const) {
@@ -333,4 +334,34 @@ test('an hourly (Predict) roll target lists its whole ladder with it, and accoun
   assert.ok(next.length >= 5, `and the 18:00 ladder (${next.length} markets)`);
   // window [T − life/4, T) = last ~15 min
   assert.equal(planRolls([noPerp], [old, om({ id: 'n', strike: 72, expiry: T1 + 3600, side: 'above', series: 'predict-hourly' })], T1 - 600).length, 1);
+});
+
+test('a skipped roll is retried every tick until T − 5 min, each attempt logged; then it lapses (counted)', async () => {
+  const { simEngine } = await import('../src/chain/sim.ts');
+  const { keeperTick, newRollStats } = await import('../src/keeper/tick.ts');
+  const T1 = Date.UTC(2026, 11, 3, 8) / 1000;
+  let clock = T1 - 900;
+  const engine = simEngine({ now: () => clock, rollOutcome: () => ({ rolled: false, reason: 1, estPremium: 6.1, maxPremium: 5 }) });
+  await engine.createOutcomeMarkets([
+    { asset: 'SOL', side: 'below', strike: 64.8, expiry: T1, series: 'protect-daily' },
+    { asset: 'SOL', side: 'below', strike: 64.8, expiry: T1 + 86400, series: 'protect-weekly' },
+  ]);
+  const ms = await engine.listMarkets();
+  const oldM = ms.find((m) => m.kind === 'outcome' && m.expiry === T1)! as OutcomeMarket;
+  Object.assign(oldM, { createdTs: T1 - 86400, openPairs: 16, holders: 2 });
+  const holder: AccountSnapshot = { address: 'u', owner: 'x', collateral: 100, outcomes: [{ marketId: oldM.id, yes: 16, no: 0, rollCap: 5 }] };
+  const wrapped = { ...engine, listMarkets: async () => ms, listAccounts: async () => [holder] };
+  const prices = { get: async (a: 'SOL' | 'BTC') => ({ price: a === 'SOL' ? 72 : 59750, conf: 0.02, publishTime: clock, source: 'sponsored' as const }) };
+  const settlement = { resolve: async () => ({ status: 'wait' as const, publishTime: clock }) };
+  const warns: Array<[string, Record<string, unknown>]> = [];
+  const log = { debug() {}, info() {}, warn: (m: string, x?: Record<string, unknown>) => warns.push([m, x ?? {}]), error() {} };
+  const rollStats = newRollStats(clock);
+  for (; clock < T1 - 200; clock += 30) await keeperTick({ engine: wrapped, prices, settlement, log, assets: ['SOL'] as const, series: [], rollStats, closeSuperseded: false }, clock);
+  const tries = warns.filter(([m]) => m.startsWith('roll skipped'));
+  assert.equal(tries.length, 20, 'T−900 … T−330: one attempt per 30 s tick');
+  assert.deepEqual([tries[0]![1].attempt, tries.at(-1)![1].attempt], [1, 20]);
+  assert.equal(tries[0]![1].reasonText, 'premium above the cap');
+  assert.equal(rollStats.lapsed, 1);
+  assert.deepEqual(rollStats.skips, { '1': 20 });
+  assert.ok(warns.some(([m, x]) => m.startsWith('roll lapsed') && x.estPremium === 6.1 && x.maxPremium === 5));
 });

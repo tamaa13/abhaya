@@ -4,7 +4,7 @@
  */
 import type { Asset } from '@abhaya/shared';
 import { MAX_SIGMA_AGE_SEC, superseded } from '@abhaya/shared';
-import type { AccountSnapshot, Engine, Market } from '../chain/engine.ts';
+import type { AccountSnapshot, Engine, Market, OutcomeMarket } from '../chain/engine.ts';
 import type { PriceSource } from '../price/sources.ts';
 import type { Logger } from '../lib/log.ts';
 import { errMsg } from '../lib/log.ts';
@@ -35,8 +35,9 @@ export interface KeeperDeps {
    */
   settleGraceSec?: number;
   settling?: Set<string>;
+  /** Auto-roll outcome counters (keeper main logs them hourly; the README reports the skip rate). */
+  rollStats?: RollStats;
   /** Remembers (account, market) rolls already attempted, so a RollSkipped is retried at most every 5 min. */
-  rollMemo?: Map<string, number>;
 }
 
 export interface TickReport {
@@ -50,6 +51,27 @@ export interface TickReport {
   closed: number;
   unwound: number;
   errors: string[];
+}
+
+export const ROLL_SKIP_REASON: Record<number, string> = { 1: 'premium above the cap', 2: 'not fillable', 3: 'not enough free collateral' };
+
+export interface RollLegStat {
+  expiry: number;
+  attempts: number;
+  rolled: boolean;
+  done: boolean;
+  last?: { reason?: number; estPremium?: number; maxPremium?: number };
+}
+export interface RollStats {
+  since: number;
+  attempts: number;
+  rolled: number;
+  lapsed: number;
+  skips: Record<string, number>;
+  legs: Map<string, RollLegStat>;
+}
+export function newRollStats(now: number): RollStats {
+  return { since: now, attempts: 0, rolled: 0, lapsed: 0, skips: {}, legs: new Map() };
 }
 
 export async function keeperTick(d: KeeperDeps, now: number): Promise<TickReport> {
@@ -140,14 +162,28 @@ export async function keeperTick(d: KeeperDeps, now: number): Promise<TickReport
         d.log.warn('liquidation sent', { account: c.address, asset: c.asset, equity: c.equity, maintenance: c.maintenance, health: c.healthRatio, sig });
       });
     }
+    // Every tick inside the window until T − 5 min (PM): a RollSkipped is retried, each attempt logged.
+    const stats = d.rollStats;
     for (const a of d.autoRoll === false ? [] : planRolls(accts(), markets, now)) {
       const k = `${a.account}:${a.from}`;
-      if (d.rollMemo && now - (d.rollMemo.get(k) ?? 0) < 300) continue;
-      d.rollMemo?.set(k, now);
+      const from = byId.get(a.from) as OutcomeMarket | undefined;
+      const leg = stats?.legs.get(k) ?? { expiry: from?.expiry ?? now, attempts: 0, rolled: false, done: false };
+      stats?.legs.set(k, leg);
+      leg.attempts++;
       await step(`roll ${a.account}`, async () => {
-        const sig = await d.engine.rollProtection(a.account, a.from, a.to);
-        r.rolled++;
-        d.log.info('protection rolled', { ...a, sig });
+        const res = await d.engine.rollProtection(a.account, a.from, a.to);
+        if (stats) stats.attempts++;
+        const info = { ...a, attempt: leg.attempts, sig: res.sig };
+        if (res.rolled) {
+          r.rolled++;
+          leg.rolled = leg.done = true;
+          if (stats) stats.rolled++;
+          d.log.info('protection rolled', { ...info, premium: res.premium });
+        } else {
+          leg.last = { reason: res.reason, estPremium: res.estPremium, maxPremium: res.maxPremium };
+          if (stats) stats.skips[String(res.reason ?? '?')] = (stats.skips[String(res.reason ?? '?')] ?? 0) + 1;
+          d.log.warn('roll skipped (retrying next tick until T − 5 min)', { ...info, reason: res.reason, reasonText: ROLL_SKIP_REASON[res.reason ?? 0] ?? 'unknown', estPremium: res.estPremium, maxPremium: res.maxPremium });
+        }
       });
     }
   });
@@ -157,6 +193,15 @@ export async function keeperTick(d: KeeperDeps, now: number): Promise<TickReport
     r.unwound = sigs.length;
     if (sigs.length) d.log.info('liquidator inventory unwound', { sigs });
   });
+
+  // Legs whose retries ran out (T − 5 min passed, never rolled): the protection lapses.
+  for (const [k, leg] of d.rollStats?.legs ?? []) {
+    if (leg.done || now < leg.expiry - 300) continue;
+    leg.done = true;
+    d.rollStats!.lapsed++;
+    d.log.warn('roll lapsed: protection did not renew', { leg: k, attempts: leg.attempts, ...leg.last, reasonText: ROLL_SKIP_REASON[leg.last?.reason ?? 0] ?? 'unknown' });
+  }
+  for (const [k, leg] of d.rollStats?.legs ?? []) if (now - leg.expiry > 86_400) d.rollStats!.legs.delete(k);
 
   // Claim every holder of a settled market, then close it for rent.
   for (const m of markets) {

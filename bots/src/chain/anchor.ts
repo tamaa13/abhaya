@@ -13,11 +13,11 @@
 import { AnchorProvider, BN, BorshCoder, EventParser, Program, Wallet, utils } from '@anchor-lang/core';
 import { ComputeBudgetProgram, Connection, Keypair, PublicKey, Transaction, TransactionInstruction } from '@solana/web3.js';
 import type { AccountInfo, AccountMeta, GetProgramAccountsFilter } from '@solana/web3.js';
-import type { Asset, FairValueInput } from '@abhaya/shared';
-import { yesFairValue } from '@abhaya/shared';
+import type { Asset } from '@abhaya/shared';
+import { rollCloseTicks } from '../lib/rollPrice.ts';
 import idlJson from './idl/abhaya.json' with { type: 'json' };
 import type { Abhaya } from './idl/abhaya.ts';
-import type { AccountSnapshot, BookSnapshot, Engine, Market, NewOutcomeMarket, PerpHolding, QuoteOrder, SettlementPrice } from './engine.ts';
+import type { AccountSnapshot, BookSnapshot, Engine, Market, NewOutcomeMarket, PerpHolding, QuoteOrder, SettlementPrice, RollResult } from './engine.ts';
 import {
   E6,
   OUTCOME_UNITS,
@@ -88,17 +88,6 @@ function ataOf(owner: PublicKey, mint: PublicKey): PublicKey {
   return PublicKey.findProgramAddressSync([owner.toBuffer(), TOKEN_PROGRAM.toBuffer(), mint.toBuffer()], ATA_PROGRAM)[0];
 }
 const bn = (v: bigint | number) => new BN(v.toString());
-/**
- * Close limit (ticks, 1..99) for rolling a leg that holds YES (`yesHeld`) or NO, at 92% of its
- * model value: YES sells at >= 0.92·v_yes; NO buys YES back at <= 1 − 0.92·v_no. The program
- * requires >= 90% (M2).
- */
-export function rollCloseTicks(yesHeld: boolean, fv: FairValueInput): number {
-  const vYes = yesFairValue(fv);
-  const t = yesHeld ? Math.ceil(0.92 * vYes * 100 - 1e-9) : Math.floor((1 - 0.92 * (1 - vYes)) * 100 + 1e-9);
-  return Math.max(1, Math.min(99, t));
-}
-
 const chunks = <T>(xs: T[], n: number): T[][] => Array.from({ length: Math.ceil(xs.length / n) }, (_, i) => xs.slice(i * n, i * n + n));
 
 export function anchorEngine(o: AnchorEngineOpts): Engine {
@@ -879,18 +868,29 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
         sig = await send([await build(0)], [keeper], 600_000);
       }
       invalidate(user, mo.pk, mn.pk);
+      // The outcome is in the program's events: ProtectionRolled or RollSkipped.
+      let result: RollResult = { sig, rolled: true };
       try {
-        const tx = await conn.getTransaction(sig, { commitment: 'confirmed', maxSupportedTransactionVersion: 0 });
+        let tx = null;
+        for (let i = 0; i < 4 && !tx; i++) {
+          tx = await conn.getTransaction(sig, { commitment: 'confirmed', maxSupportedTransactionVersion: 0 });
+          if (!tx) await new Promise((r) => setTimeout(r, 1000));
+        }
         const parser = new EventParser(PROGRAM_ID, new BorshCoder(idlJson as unknown as Abhaya));
         for (const ev of parser.parseLogs(tx?.meta?.logMessages ?? [])) {
-          if (ev.name !== 'protectionRolled' && ev.name !== 'rollSkipped' && ev.name !== 'ProtectionRolled' && ev.name !== 'RollSkipped') continue;
+          const name = ev.name.toLowerCase();
+          if (name !== 'protectionrolled' && name !== 'rollskipped') continue;
           const data = Object.fromEntries(Object.entries(ev.data as Rec).map(([k, v]) => [k, v instanceof PublicKey ? v.toBase58() : BN.isBN(v) ? (v as BN).toString() : v]));
-          (ev.name.toLowerCase().includes('skipped') ? o.log?.warn : o.log?.info)?.(`roll: ${ev.name}`, { sig, ...data });
+          if (name === 'rollskipped') {
+            result = { sig, rolled: false, reason: Number(data.reason), estPremium: Number(data.est_premium_e6 ?? data.estPremiumE6) / 1e6, maxPremium: Number(data.max_premium_e6 ?? data.maxPremiumE6) / 1e6 };
+          } else {
+            result = { sig, rolled: true, premium: Number(data.premium_e6 ?? data.premiumE6) / 1e6 };
+          }
         }
       } catch (e) {
         o.log?.warn('roll: could not read events', { sig, err: e instanceof Error ? e.message : String(e) });
       }
-      return sig;
+      return result;
     },
   };
   return engine;

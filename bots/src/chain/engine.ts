@@ -109,6 +109,21 @@ export interface AccountSnapshot {
 }
 
 /** A price the program will accept for settling outcomes of `asset` expiring at `expiry`. */
+/**
+ * Outcome of one roll_protection transaction (program events). `skipped`: the program emitted
+ * RollSkipped (1 = estimated premium above the user's cap, 2 = not fillable, 3 = not enough
+ * free collateral) and changed nothing.
+ */
+export interface RollResult {
+  sig: string;
+  rolled: boolean;
+  reason?: number;
+  /** USDC */
+  estPremium?: number;
+  maxPremium?: number;
+  premium?: number;
+}
+
 export interface SettlementPrice {
   asset: Asset;
   expiry: number;
@@ -164,5 +179,5 @@ export interface Engine {
   liquidate(accountAddress: string): Promise<string>;
   /** Close perp inventory the keeper's liquidator sub-accounts took over (IOC, reduce-only). */
   unwindLiquidatorInventory(): Promise<string[]>;
-  rollProtection(accountAddress: string, fromMarketId: string, toMarketId: string): Promise<string>;
+  rollProtection(accountAddress: string, fromMarketId: string, toMarketId: string): Promise<RollResult>;
 }

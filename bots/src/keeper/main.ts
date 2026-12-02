@@ -19,7 +19,7 @@ import { hermesSource, sponsoredSource } from '../price/sources.ts';
 import { PublicKey } from '@solana/web3.js';
 import { DEFAULT_SERIES } from './plan.ts';
 import { sponsoredSettlement } from './settlement.ts';
-import { keeperTick } from './tick.ts';
+import { keeperTick, newRollStats } from './tick.ts';
 import { newSettleWatchState, nextExpiryAfter, settlePass } from './settleWatch.ts';
 import type { Market } from '../chain/engine.ts';
 
@@ -45,7 +45,8 @@ log.info('keeper up', { sendRpc: sendConn ? 'separate (redacted)' : 'same', clus
 
 // A long-running bot must survive transient RPC errors (e.g. a 429 inside web3.js confirmation).
 process.on('unhandledRejection', (e) => log.error('unhandled rejection (continuing)', { err: errMsg(e) }));
-const rollMemo = new Map<string, number>();
+const rollStats = newRollStats(Math.floor(Date.now() / 1000));
+let lastRollStatsLog = Date.now();
 // Keeper SOL alert (PM): below 0.3 SOL, log an error and append one line to the PM inbox (hourly at most).
 const LOW_SOL = Number(process.env.KEEPER_LOW_SOL ?? 0.3);
 const PM_INBOX = process.env.PM_INBOX ?? join(homedir(), 'projects', 'abhaya', '.pm-inbox');
@@ -106,7 +107,12 @@ while (!stop) {
   const started = Date.now();
   try {
     await checkBalance().catch((e) => log.warn('balance check failed', { err: errMsg(e) }));
-    const r = await keeperTick({ engine, prices, settlement, log, assets: ASSETS, series, autoRoll: process.env.AUTO_ROLL !== '0', closeSuperseded: !recenterOff, rollMemo, ...(watch ? { settleGraceSec: SETTLE_FALLBACK_SEC, settling: settleState.inflight } : {}) }, Math.floor(started / 1000));
+    const r = await keeperTick({ engine, prices, settlement, log, assets: ASSETS, series, autoRoll: process.env.AUTO_ROLL !== '0', closeSuperseded: !recenterOff, rollStats, ...(watch ? { settleGraceSec: SETTLE_FALLBACK_SEC, settling: settleState.inflight } : {}) }, Math.floor(started / 1000));
+    if (Date.now() - lastRollStatsLog > 3600_000) {
+      lastRollStatsLog = Date.now();
+      const legs = [...rollStats.legs.values()];
+      log.info('roll stats', { since: rollStats.since, attempts: rollStats.attempts, rolled: rollStats.rolled, lapsed: rollStats.lapsed, skips: rollStats.skips, openLegs: legs.filter((l) => !l.done).length });
+    }
     if (r.listed || r.settledGroups || r.funded || r.liquidated || r.rolled || r.claimed || r.closed || r.unwound) log.info('tick', { ...r, ms: Date.now() - started });
   } catch (e) {
     log.error('tick crashed', { err: errMsg(e) });

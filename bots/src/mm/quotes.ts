@@ -7,8 +7,9 @@
  * min(v − edge, v − k·(1−v)), edge scaled by σ and time to expiry through |Δ| (see
  * DEFAULT_OUTCOME_QUOTES), 1-tick floor, pulled entirely shortly before expiry.
  */
+import { MM_ROLL_FACTOR, rollCloseTicks } from '../lib/rollPrice.ts';
 import { SECONDS_PER_YEAR, yesDelta, yesFairValue } from '@abhaya/shared';
-import type { OutcomeSide } from '@abhaya/shared';
+import type { FairValueInput, OutcomeSide } from '@abhaya/shared';
 import type { QuoteOrder } from '../chain/engine.ts';
 
 const EPS = 1e-9;
@@ -169,4 +170,28 @@ export function sameQuotes(a: readonly QuoteOrder[], b: readonly QuoteOrder[]): 
   const sa = a.map(key).sort();
   const sb = b.map(key).sort();
   return sa.every((x, i) => x === sb[i]);
+}
+
+/**
+ * Roll-close quotes (PM decision A, 2 Dec 2026): on an EXPIRING market with opted-in auto-roll
+ * legs, rest a bid (for YES holders) / an ask (for NO holders, who buy YES back) for exactly the
+ * opted-in size at MM_ROLL_FACTOR (94%) of model in held-side terms. The keeper closes at 92%
+ * (KEEPER_CLOSE_FACTOR) and the program floor is 90% (M2), so a roll's close always fills.
+ * Costs the MM at most ~6–10% of the leg's model value.
+ */
+export function rollCloseQuotes(fv: FairValueInput, yesContracts: number, noContracts: number): QuoteOrder[] {
+  const out: QuoteOrder[] = [];
+  if (yesContracts > 0) out.push({ side: 'bid', price: rollCloseTicks(true, fv, MM_ROLL_FACTOR) / 100, size: yesContracts, clientId: 300 });
+  if (noContracts > 0) out.push({ side: 'ask', price: rollCloseTicks(false, fv, MM_ROLL_FACTOR) / 100, size: noContracts, clientId: 301 });
+  return out;
+}
+
+/** Add roll-close quotes to a quote set without crossing our own other side. */
+export function withRollClose(orders: QuoteOrder[], roll: QuoteOrder[]): QuoteOrder[] {
+  if (!roll.length) return orders;
+  const rb = roll.find((o) => o.side === 'bid')?.price;
+  const ra = roll.find((o) => o.side === 'ask')?.price;
+  const kept = orders.filter((o) => !(o.side === 'ask' && rb !== undefined && o.price <= rb) && !(o.side === 'bid' && ra !== undefined && o.price >= ra));
+  const capped = (side: 'bid' | 'ask') => kept.filter((o) => o.side === side).slice(0, 3); // ≤ 4 per side in one place_orders
+  return [...capped('bid'), ...capped('ask'), ...roll];
 }
