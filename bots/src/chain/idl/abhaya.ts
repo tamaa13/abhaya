@@ -1899,6 +1899,19 @@ export type Abhaya = {
       ]
     },
     {
+      "name": "socializedLoss",
+      "discriminator": [
+        111,
+        28,
+        225,
+        211,
+        56,
+        159,
+        158,
+        73
+      ]
+    },
+    {
       "name": "withdrawn",
       "discriminator": [
         20,
@@ -2432,11 +2445,25 @@ export type Abhaya = {
             }
           },
           {
+            "name": "totalSocializedE6",
+            "docs": [
+              "Socialized to the opposite side after insurance (bad-debt waterfall step 3)."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "badDebtE6",
+            "docs": [
+              "Uncovered bad debt (step 4: insurance empty and no opposite open interest)."
+            ],
+            "type": "u64"
+          },
+          {
             "name": "reserved",
             "type": {
               "array": [
                 "u8",
-                64
+                48
               ]
             }
           },
@@ -2844,11 +2871,23 @@ export type Abhaya = {
             "type": "u64"
           },
           {
+            "name": "cumLossLong",
+            "docs": [
+              "Perp: cumulative socialized loss per lot (1e-12 USDC) charged to longs / shorts.",
+              "One-sided (unlike funding): only the side that profited from a bankrupt position pays."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "cumLossShort",
+            "type": "i64"
+          },
+          {
             "name": "reserved",
             "type": {
               "array": [
                 "u8",
-                56
+                40
               ]
             }
           },
@@ -3491,6 +3530,48 @@ export type Abhaya = {
       }
     },
     {
+      "name": "socializedLoss",
+      "docs": [
+        "Bad-debt waterfall step 3: the deficit left after the bankrupt account's collateral and the",
+        "insurance fund is charged pro-rata to the opposite side of the perp market."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "market",
+            "type": "pubkey"
+          },
+          {
+            "name": "bankrupt",
+            "type": "pubkey"
+          },
+          {
+            "name": "payingSide",
+            "docs": [
+              "0 = longs pay, 1 = shorts pay."
+            ],
+            "type": "u8"
+          },
+          {
+            "name": "amountE6",
+            "type": "u64"
+          },
+          {
+            "name": "perLotE12",
+            "docs": [
+              "Charged per lot, 1e-12 USDC (rounded up)."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "openInterestLots",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
       "name": "userAccount",
       "docs": [
         "One margin account (sub-account). PDA [\"user\", owner, sub_id u16 LE]."
@@ -3608,11 +3689,32 @@ export type Abhaya = {
             }
           },
           {
+            "name": "lossSnapLong",
+            "docs": [
+              "Market.cum_loss_long / cum_loss_short at the last settlement, by asset."
+            ],
+            "type": {
+              "array": [
+                "i64",
+                2
+              ]
+            }
+          },
+          {
+            "name": "lossSnapShort",
+            "type": {
+              "array": [
+                "i64",
+                2
+              ]
+            }
+          },
+          {
             "name": "reserved",
             "type": {
               "array": [
                 "u8",
-                64
+                32
               ]
             }
           }
