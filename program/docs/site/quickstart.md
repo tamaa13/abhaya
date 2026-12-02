@@ -2,7 +2,7 @@
 title: Quickstart
 group: Get started
 order: 3
-description: Sign in with an email, get test USDC, open a protected SOL long, close it and withdraw, in about five minutes and with no SOL in your wallet.
+description: "Sign in with an email, get test USDC, open a protected SOL long, close it and withdraw, in about five minutes and with no SOL in your wallet."
 code:
   - program/programs/abhaya/src/instructions/trade.rs
   - program/programs/abhaya/src/instructions/users.rs
@@ -38,7 +38,7 @@ A real run on devnet (3 Dec 2026, E2E run 1) with 1,000 USDC at 15x: the ticket 
 
 ## 4. Watch it
 
-**Portfolio** shows your equity, the margin used, what is free, and each position's liquidation price with and without protection. The protection appears with its expiry countdown and its auto-renew switch.
+**Portfolio** shows your equity, the margin used, what is free, and each position's liquidation price with and without protection. The protection is listed as "Protection on SOL long", with its expiry countdown and its auto-renew switch. Anything else you hold in outcome markets is under **Contracts**.
 
 ## 5. Close and withdraw
 
@@ -50,5 +50,5 @@ If the book can't take all of your protection, the rest stays in your account un
 
 ## Next
 
-- Try **Predict**: buy YES or NO on an hourly question and watch it settle on the hour.
+- Open **Markets** to see the contracts behind Protect, including the same contract an hour long, which settles on the hour.
 - Read [Protection and liquidation](/docs/protection-and-liquidation) to see why the numbers on the ticket come out the way they do.

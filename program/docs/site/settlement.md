@@ -2,7 +2,7 @@
 title: Settlement and the oracle
 group: Concepts
 order: 3
-description: Outcome contracts settle from Pyth's sponsored devnet price feed at or after expiry, permissionlessly; nobody can enter a price, and late settlement is flagged.
+description: "Outcome contracts settle from Pyth's sponsored devnet price feed at or after expiry, permissionlessly; nobody can enter a price, and late settlement is flagged."
 code:
   - program/programs/abhaya/src/instructions/outcome.rs
   - program/programs/abhaya/src/engine/oracle.rs

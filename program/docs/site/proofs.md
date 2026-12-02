@@ -2,7 +2,7 @@
 title: Proofs
 group: Background
 order: 2
-description: Each claim we make, next to a devnet transaction you can open or a test you can run.
+description: "Each claim we make, next to a devnet transaction you can open or a test you can run."
 code:
   - docs/PROOFS.md
   - docs/E2E-RUN-1.md
@@ -37,7 +37,7 @@ The full index, with every transaction, is `docs/PROOFS.md`. Devnet amounts are 
 ## End-to-end run on devnet
 
 `docs/E2E-RUN-1.md`:
-- The whole user plan (sign-in with email, faucet, deposit, protected long and short, close, Predict YES/NO through settlement and claim, auto-renew, BTC) was driven through the web app. Every on-chain effect was checked.
+- The whole user plan (sign-in with email, faucet, deposit, protected long and short, close, an hour-long contract bought YES and NO through settlement and claim, auto-renew, BTC) was driven through the web app. Every on-chain effect was checked.
 - Every flow passed. Two web-app bugs were found, fixed and re-verified the same night; the program had none.
 
 ## Not claimed

@@ -2,7 +2,7 @@
 title: Security
 group: Background
 order: 1
-description: The threat model, what the program checks, what we test after every step, and three independent reviews with every finding and its fix. Not a professional audit.
+description: "The threat model, what the program checks, what we test after every step, and three independent reviews with every finding and its fix. Not a professional audit."
 code:
   - program/SECURITY.md
   - program/programs/abhaya/tests/audit.rs

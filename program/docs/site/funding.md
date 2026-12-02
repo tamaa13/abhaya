@@ -2,7 +2,7 @@
 title: Funding
 group: Concepts
 order: 4
-description: Perps pay or receive funding every hour toward the Pyth price; the rate follows the book's premium, capped at 0.05% an hour.
+description: "Perps pay or receive funding every hour toward the Pyth price; the rate follows the book's premium, capped at 0.05% an hour."
 code:
   - program/programs/abhaya/src/instructions/perp.rs
 ---

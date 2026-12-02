@@ -2,7 +2,7 @@
 title: Events and errors
 group: Reference
 order: 3
-description: Every event the program emits and every error it can return, as in the deployed IDL.
+description: "Every event the program emits and every error it can return, as in the deployed IDL."
 code:
   - program/programs/abhaya/src/events.rs
   - program/programs/abhaya/src/error.rs

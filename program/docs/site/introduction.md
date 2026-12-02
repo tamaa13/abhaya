@@ -2,7 +2,7 @@
 title: Introduction
 group: Get started
 order: 1
-description: Perpetual futures and price-protection contracts in one margin account on Solana, where the protection you buy lowers your margin and moves your liquidation price.
+description: "Perpetual futures and price-protection contracts in one margin account on Solana, where the protection you buy lowers your margin and moves your liquidation price."
 code:
   - program/programs/abhaya/src/lib.rs
   - program/INTERFACE.md
@@ -23,7 +23,7 @@ You open both in **one signature**. You can let the protection **renew itself** 
 
 - **Trade perps** on SOL and BTC with the Pyth oracle price as the index; up to 10x (SOL) and 20x (BTC) without protection.
 - **Protect a position:** buy "SOL below K" with a long, or "SOL above K" with a short, in the same transaction. The protection lowers the margin and pushes the liquidation price away.
-- **Predict:** buy YES or NO on hourly questions ("SOL above $72.00 at 01:00?"). Each contract pays $1 if you are right, nothing if you are wrong, and settles from Pyth.
+- **See the contracts behind Protect** (Markets): the daily and weekly protection ladders, and the same contract an hour long ("SOL above $72.00 at 01:00?"), which you can buy on its own. Each contract pays $1 if it ends in the money and nothing otherwise, and settles from Pyth.
 - **Auto-renew** protection before it expires, within a maximum cost per renewal that you choose.
 
 ## Who is behind each part

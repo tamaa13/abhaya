@@ -38,7 +38,7 @@ npm run inspect -- <wallet address>  # one account: cash, positions, protection,
 |---|---|---|
 | `program/` | The Solana program (Anchor 1.2.2): margin accounts, order books, margin engine, settlement, liquidation, auto-renew. Tests run on LiteSVM against the built binary | `program/README.md`, `program/INTERFACE.md`, `program/SECURITY.md` |
 | `bots/` | Keeper (markets, σ, funding, settlement, liquidation, renewals), market maker, volatility service (TypeScript) | `bots/README.md` |
-| `web/` | The app: trade ticket, Predict, Portfolio, email sign-in, fee relay (Next.js) | `web/README.md` |
+| `web/` | The app: trade ticket, Markets (the contracts behind Protect), Portfolio, email sign-in, fee relay (Next.js) | `web/README.md` |
 | `docs/` | End-to-end test plan and run log, proof index, repo audit, submission draft | `docs/PROOFS.md` |
 | `program/docs/site/`, `bots/docs/site/` | The user docs pages, served by the web app at `/docs` | `program/docs/site/introduction.md` |
 

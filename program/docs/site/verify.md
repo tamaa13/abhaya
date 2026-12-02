@@ -2,7 +2,7 @@
 title: Verify it yourself
 group: Reference
 order: 4
-description: Two read-only scripts check the deployed code, the vault's solvency and any wallet's account and history on devnet, with no keys.
+description: "Two read-only scripts check the deployed code, the vault's solvency and any wallet's account and history on devnet, with no keys."
 code:
   - program/scripts/verify.ts
   - program/scripts/devnet/inspect_user.ts

@@ -2,7 +2,7 @@
 title: Limits, stated
 group: Background
 order: 3
-description: What Abhaya is not, yet; every mock, every trusted party and every known gap, in one place.
+description: "What Abhaya is not, yet; every mock, every trusted party and every known gap, in one place."
 code:
   - program/SECURITY.md
 ---
@@ -21,7 +21,10 @@ code:
   - The market maker's quotes carry an expiry and stop filling by themselves.
 - **Liquidation is a takeover at the oracle price**, not a sale on the book. It needs a liquidator with enough margin, and the liquidator chooses the size.
 - **Limits per account:** 8 outcome positions per margin account (open a sub-account for more); 64 orders per book side.
-- **Price history.** The chart's history and 24-hour figures come from Coinbase. When Coinbase can't be reached, the chart draws from the on-chain oracle and the 24-hour figures are blank. The prices you trade at always come from Pyth.
+- **Price history comes from outside the chain.**
+  - The chart's history is 25 hours of five-minute candles from the first public source that answers: Coinbase, Binance, Binance's public data mirror, then CoinGecko and DefiLlama. The 24-hour figures are computed from those candles.
+  - Live candles come from the on-chain oracle. If no outside source answers, the chart says so and draws from the live price only.
+  - The prices you trade, are margined and settle at always come from Pyth.
 - **The web relay** pays fees and rent for web users and co-signs only this program's user instructions. It does not yet verify the Privy session behind a request.
 - **A liquidated position's protection keeps its auto-renew setting.** Close switches auto-renew off; a liquidation doesn't. Portfolio shows such protection with its switch.
 - **Not proven on devnet:** a liquidation, which needs a real price move (proven in tests instead).

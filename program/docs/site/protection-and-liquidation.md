@@ -2,7 +2,7 @@
 title: Protection and liquidation
 group: Concepts
 order: 1
-description: How a contract that pays when your position loses lowers your margin and moves your liquidation price, with a worked example and its proof.
+description: "How a contract that pays when your position loses lowers your margin and moves your liquidation price, with a worked example and its proof."
 code:
   - program/programs/abhaya/src/math/margin.rs
   - program/programs/abhaya/src/engine/risk.rs

@@ -2,7 +2,7 @@
 title: Auto-renew
 group: Concepts
 order: 6
-description: Protection can renew itself before it expires, into the next expiry at the same strike, only within a window before expiry and never above the cost you allow.
+description: "Protection can renew itself before it expires, into the next expiry at the same strike, only within a window before expiry and never above the cost you allow."
 code:
   - program/programs/abhaya/src/instructions/roll.rs
 ---

@@ -2,7 +2,7 @@
 title: Margin, in plain words
 group: Concepts
 order: 2
-description: Equity, initial and maintenance margin, how protection is credited, and why the credit differs between opening a position and liquidating one.
+description: "Equity, initial and maintenance margin, how protection is credited, and why the credit differs between opening a position and liquidating one."
 code:
   - program/programs/abhaya/src/math/margin.rs
   - program/programs/abhaya/src/engine/risk.rs

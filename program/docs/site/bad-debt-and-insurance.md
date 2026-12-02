@@ -2,7 +2,7 @@
 title: Bad debt and insurance
 group: Concepts
 order: 5
-description: What happens when a liquidated account can't cover its losses: a fixed waterfall of the account's cash, the insurance fund, a socialized loss, and recorded bad debt.
+description: "What happens when a liquidated account can't cover its losses: a fixed waterfall of the account's cash, the insurance fund, a socialized loss, and recorded bad debt."
 code:
   - program/programs/abhaya/src/instructions/perp.rs
   - program/programs/abhaya/src/engine/risk.rs

@@ -2,7 +2,7 @@
 title: Instructions
 group: Reference
 order: 2
-description: Every instruction the program exposes, who must sign it, and what the program checks before it does anything.
+description: "Every instruction the program exposes, who must sign it, and what the program checks before it does anything."
 code:
   - program/programs/abhaya/src/lib.rs
   - program/INTERFACE.md

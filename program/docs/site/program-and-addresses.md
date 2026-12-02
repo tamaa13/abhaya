@@ -2,7 +2,7 @@
 title: Program and addresses
 group: Reference
 order: 1
-description: Every on-chain address Abhaya uses on devnet, how its accounts are derived, and where the IDL and TypeScript client live.
+description: "Every on-chain address Abhaya uses on devnet, how its accounts are derived, and where the IDL and TypeScript client live."
 code:
   - program/programs/abhaya/src/constants.rs
   - program/client/src/index.ts

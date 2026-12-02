@@ -2,7 +2,7 @@
 title: How Abhaya works
 group: Get started
 order: 2
-description: One margin account holds your cash, your perps and your outcome contracts; one engine prices them together against the Pyth oracle.
+description: "One margin account holds your cash, your perps and your outcome contracts; one engine prices them together against the Pyth oracle."
 code:
   - program/programs/abhaya/src/engine/risk.rs
   - program/programs/abhaya/src/math/margin.rs

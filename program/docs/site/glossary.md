@@ -2,7 +2,7 @@
 title: Glossary
 group: Background
 order: 4
-description: The words used in these docs and in the app, in one line each.
+description: "The words used in these docs and in the app, in one line each."
 ---
 
 | Term | Meaning |
