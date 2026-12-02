@@ -53,6 +53,36 @@ if (cmd === 'setup') {
     ...(outcome ? { outcome: { market: new PublicKey(outcome), contracts: BigInt(contracts ?? '0') } } : {}),
   });
   console.log(JSON.stringify(r, (_k, v) => (typeof v === 'bigint' ? v.toString() : v)));
+} else if (cmd === 'protect') {
+  // Add protection to an open account: IOC buy YES on an outcome book (outcome only, no perp).
+  const [who, market, contracts] = rest;
+  const owner = pick(who);
+  const program = new Program<Abhaya>(idlJson as unknown as Abhaya, new AnchorProvider(conn, new Wallet(owner), { commitment: 'confirmed' }));
+  const config = configPda();
+  const user = userPda(owner.publicKey, 0);
+  const cfg = decodeAccount<Record<string, unknown>>('Config', (await conn.getAccountInfo(config))!.data);
+  const mk = new PublicKey(market!);
+  const m = decodeAccount<Record<string, unknown>>('Market', (await conn.getAccountInfo(mk))!.data);
+  const asks = (m.asks as Array<Record<string, unknown>>).slice(0, m.ask_count as number);
+  if (!asks.length) throw new Error('no asks on that outcome book');
+  const u = decodeUserAccount((await conn.getAccountInfo(user))!.data);
+  const assets = new Set<number>([m.asset as number, ...u.legs.map((l) => l.assetId), ...u.perps.filter((p) => p.baseLots !== 0n).map((p) => p.assetId)]);
+  const A_ = cfg.assets as Array<Record<string, unknown>>;
+  const remaining = [
+    ...u.legs.map((l) => ({ pubkey: l.market, isSigner: false, isWritable: false })),
+    ...[...assets].map((a) => ({ pubkey: A_[a]!.oracle as PublicKey, isSigner: false, isWritable: false })),
+    ...[...assets].map((a) => ({ pubkey: A_[a]!.perp_market as PublicKey, isSigner: false, isWritable: false })),
+    ...[...new Map(asks.map((x) => [(x.user as PublicKey).toBase58(), x.user as PublicKey])).values()].map((pk) => ({ pubkey: pk, isSigner: false, isWritable: true })),
+  ];
+  const limit = Math.min(99, Number(asks[0]!.price_ticks) + 2);
+  const ix = await program.methods
+    .placeOrder({ side: 0, priceTicks: new BN(limit), qtyLots: new BN(contracts!), orderType: 1, clientOrderId: new BN(3), reduceOnly: false })
+    .accountsPartial({ owner: owner.publicKey, config, user, market: mk })
+    .remainingAccounts(remaining)
+    .instruction();
+  const tx = new Transaction().add(ComputeBudgetProgram.setComputeUnitLimit({ units: 800_000 }), ix);
+  tx.feePayer = owner.publicKey;
+  console.log('protect', contracts, 'limit ticks', limit, await sendAndConfirmTransaction(conn, tx, [owner], { commitment: 'confirmed' }));
 } else if (cmd === 'withdraw') {
   const [who, usdc] = rest;
   const owner = pick(who);
