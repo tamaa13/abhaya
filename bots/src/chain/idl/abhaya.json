@@ -1789,6 +1789,19 @@
       ]
     },
     {
+      "name": "MarketClosed",
+      "discriminator": [
+        86,
+        91,
+        119,
+        43,
+        94,
+        0,
+        217,
+        113
+      ]
+    },
+    {
       "name": "OracleRead",
       "discriminator": [
         234,
@@ -1877,6 +1890,19 @@
         124,
         145,
         238
+      ]
+    },
+    {
+      "name": "SocializedLoss",
+      "discriminator": [
+        111,
+        28,
+        225,
+        211,
+        56,
+        159,
+        158,
+        73
       ]
     },
     {
@@ -2413,11 +2439,25 @@
             }
           },
           {
+            "name": "total_socialized_e6",
+            "docs": [
+              "Socialized to the opposite side after insurance (bad-debt waterfall step 3)."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "bad_debt_e6",
+            "docs": [
+              "Uncovered bad debt (step 4: insurance empty and no opposite open interest)."
+            ],
+            "type": "u64"
+          },
+          {
             "name": "_reserved",
             "type": {
               "array": [
                 "u8",
-                64
+                48
               ]
             }
           },
@@ -2825,11 +2865,23 @@
             "type": "u64"
           },
           {
+            "name": "cum_loss_long",
+            "docs": [
+              "Perp: cumulative socialized loss per lot (1e-12 USDC) charged to longs / shorts.",
+              "One-sided (unlike funding): only the side that profited from a bankrupt position pays."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "cum_loss_short",
+            "type": "i64"
+          },
+          {
             "name": "_reserved",
             "type": {
               "array": [
                 "u8",
-                56
+                40
               ]
             }
           },
@@ -2864,6 +2916,33 @@
                 64
               ]
             }
+          }
+        ]
+      }
+    },
+    {
+      "name": "MarketClosed",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "market",
+            "type": "pubkey"
+          },
+          {
+            "name": "keeper",
+            "type": "pubkey"
+          },
+          {
+            "name": "settled",
+            "docs": [
+              "false = closed empty before expiry (ladder re-centring)."
+            ],
+            "type": "bool"
+          },
+          {
+            "name": "rent_lamports",
+            "type": "u64"
           }
         ]
       }
@@ -3445,6 +3524,48 @@
       }
     },
     {
+      "name": "SocializedLoss",
+      "docs": [
+        "Bad-debt waterfall step 3: the deficit left after the bankrupt account's collateral and the",
+        "insurance fund is charged pro-rata to the opposite side of the perp market."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "market",
+            "type": "pubkey"
+          },
+          {
+            "name": "bankrupt",
+            "type": "pubkey"
+          },
+          {
+            "name": "paying_side",
+            "docs": [
+              "0 = longs pay, 1 = shorts pay."
+            ],
+            "type": "u8"
+          },
+          {
+            "name": "amount_e6",
+            "type": "u64"
+          },
+          {
+            "name": "per_lot_e12",
+            "docs": [
+              "Charged per lot, 1e-12 USDC (rounded up)."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "open_interest_lots",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
       "name": "UserAccount",
       "docs": [
         "One margin account (sub-account). PDA [\"user\", owner, sub_id u16 LE]."
@@ -3562,11 +3683,32 @@
             }
           },
           {
+            "name": "loss_snap_long",
+            "docs": [
+              "Market.cum_loss_long / cum_loss_short at the last settlement, by asset."
+            ],
+            "type": {
+              "array": [
+                "i64",
+                2
+              ]
+            }
+          },
+          {
+            "name": "loss_snap_short",
+            "type": {
+              "array": [
+                "i64",
+                2
+              ]
+            }
+          },
+          {
             "name": "_reserved",
             "type": {
               "array": [
                 "u8",
-                64
+                32
               ]
             }
           }
@@ -3637,6 +3779,14 @@
         ]
       },
       "value": "[230, 45, 246, 200, 180, 168, 95, 225, 166, 125, 180, 77, 193, 45, 229, 219, 51, 15, 122, 198, 107, 114, 220, 101, 138, 254, 223, 15, 74, 65, 91, 67]"
+    },
+    {
+      "name": "CLOSE_UNSETTLED_BEFORE_EXPIRY_SEC",
+      "docs": [
+        "An unsettled (empty) outcome market cannot be closed in the last 5 minutes before expiry."
+      ],
+      "type": "i64",
+      "value": "300"
     },
     {
       "name": "CONFIG_SEED",

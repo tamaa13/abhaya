@@ -1795,6 +1795,19 @@ export type Abhaya = {
       ]
     },
     {
+      "name": "marketClosed",
+      "discriminator": [
+        86,
+        91,
+        119,
+        43,
+        94,
+        0,
+        217,
+        113
+      ]
+    },
+    {
       "name": "oracleRead",
       "discriminator": [
         234,
@@ -1883,6 +1896,19 @@ export type Abhaya = {
         124,
         145,
         238
+      ]
+    },
+    {
+      "name": "socializedLoss",
+      "discriminator": [
+        111,
+        28,
+        225,
+        211,
+        56,
+        159,
+        158,
+        73
       ]
     },
     {
@@ -2419,11 +2445,25 @@ export type Abhaya = {
             }
           },
           {
+            "name": "totalSocializedE6",
+            "docs": [
+              "Socialized to the opposite side after insurance (bad-debt waterfall step 3)."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "badDebtE6",
+            "docs": [
+              "Uncovered bad debt (step 4: insurance empty and no opposite open interest)."
+            ],
+            "type": "u64"
+          },
+          {
             "name": "reserved",
             "type": {
               "array": [
                 "u8",
-                64
+                48
               ]
             }
           },
@@ -2831,11 +2871,23 @@ export type Abhaya = {
             "type": "u64"
           },
           {
+            "name": "cumLossLong",
+            "docs": [
+              "Perp: cumulative socialized loss per lot (1e-12 USDC) charged to longs / shorts.",
+              "One-sided (unlike funding): only the side that profited from a bankrupt position pays."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "cumLossShort",
+            "type": "i64"
+          },
+          {
             "name": "reserved",
             "type": {
               "array": [
                 "u8",
-                56
+                40
               ]
             }
           },
@@ -2870,6 +2922,33 @@ export type Abhaya = {
                 64
               ]
             }
+          }
+        ]
+      }
+    },
+    {
+      "name": "marketClosed",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "market",
+            "type": "pubkey"
+          },
+          {
+            "name": "keeper",
+            "type": "pubkey"
+          },
+          {
+            "name": "settled",
+            "docs": [
+              "false = closed empty before expiry (ladder re-centring)."
+            ],
+            "type": "bool"
+          },
+          {
+            "name": "rentLamports",
+            "type": "u64"
           }
         ]
       }
@@ -3451,6 +3530,48 @@ export type Abhaya = {
       }
     },
     {
+      "name": "socializedLoss",
+      "docs": [
+        "Bad-debt waterfall step 3: the deficit left after the bankrupt account's collateral and the",
+        "insurance fund is charged pro-rata to the opposite side of the perp market."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "market",
+            "type": "pubkey"
+          },
+          {
+            "name": "bankrupt",
+            "type": "pubkey"
+          },
+          {
+            "name": "payingSide",
+            "docs": [
+              "0 = longs pay, 1 = shorts pay."
+            ],
+            "type": "u8"
+          },
+          {
+            "name": "amountE6",
+            "type": "u64"
+          },
+          {
+            "name": "perLotE12",
+            "docs": [
+              "Charged per lot, 1e-12 USDC (rounded up)."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "openInterestLots",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
       "name": "userAccount",
       "docs": [
         "One margin account (sub-account). PDA [\"user\", owner, sub_id u16 LE]."
@@ -3568,11 +3689,32 @@ export type Abhaya = {
             }
           },
           {
+            "name": "lossSnapLong",
+            "docs": [
+              "Market.cum_loss_long / cum_loss_short at the last settlement, by asset."
+            ],
+            "type": {
+              "array": [
+                "i64",
+                2
+              ]
+            }
+          },
+          {
+            "name": "lossSnapShort",
+            "type": {
+              "array": [
+                "i64",
+                2
+              ]
+            }
+          },
+          {
             "name": "reserved",
             "type": {
               "array": [
                 "u8",
-                64
+                32
               ]
             }
           }
@@ -3643,6 +3785,14 @@ export type Abhaya = {
         ]
       },
       "value": "[230, 45, 246, 200, 180, 168, 95, 225, 166, 125, 180, 77, 193, 45, 229, 219, 51, 15, 122, 198, 107, 114, 220, 101, 138, 254, 223, 15, 74, 65, 91, 67]"
+    },
+    {
+      "name": "closeUnsettledBeforeExpirySec",
+      "docs": [
+        "An unsettled (empty) outcome market cannot be closed in the last 5 minutes before expiry."
+      ],
+      "type": "i64",
+      "value": "300"
     },
     {
       "name": "configSeed",

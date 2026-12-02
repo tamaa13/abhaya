@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { yesFairValue } from '@abhaya/shared';
 import { DEFAULT_OUTCOME_QUOTES, DEFAULT_PERP_QUOTES, ceilTo, floorTo, outcomeQuotes, perpQuotes, sameQuotes } from '../src/mm/quotes.ts';
+import type { OutcomeMarket } from '../src/chain/engine.ts';
 
 test('tick rounding never crosses and has no float noise', () => {
   assert.equal(floorTo(0.29999999999999993, 0.01), 0.3);
@@ -147,4 +148,114 @@ test('mm tick on SimEngine: quotes perps + outcomes, skips unchanged, pulls on s
   const r4 = await mmTick(deps, state, now, markets);
   assert.equal((await engine.getBook('SOL-above-72-' + T)).bids.length, 0);
   assert.equal(r4.requoted, 1);
+});
+
+test('mm pulls quotes on a superseded protect rung (re-centred ladder) so the keeper can close it', async () => {
+  const { simEngine } = await import('../src/chain/sim.ts');
+  const { mmTick, newMmState } = await import('../src/mm/tick.ts');
+  const quiet = { debug() {}, info() {}, warn() {}, error() {} };
+  const now = Date.UTC(2026, 11, 2, 16) / 1000;
+  const engine = simEngine({ now: () => now });
+  await engine.createOutcomeMarkets([{ asset: 'SOL', side: 'below', strike: 68.4, expiry: now + 2 * 86400, series: 'protect-weekly' }]);
+  let px = 72;
+  const prices = { get: async (a: 'SOL' | 'BTC') => ({ price: a === 'SOL' ? px : 59750, conf: 0.02, publishTime: now, source: 'sponsored' as const }) };
+  const deps = { engine, prices, log: quiet, assets: ['SOL'] as const, clock: () => now };
+  const state = newMmState();
+  const markets = (await engine.listMarkets()).filter((m) => m.kind === 'outcome');
+  const id = markets[0]!.id;
+  await mmTick(deps, state, now, markets);
+  assert.ok((await engine.getBook(id)).asks.length > 0, 'active −5% rung is quoted');
+  px = 72 * 0.97; // rung is now ~2% below spot: out of band, nobody holds it → superseded
+  const r = await mmTick(deps, state, now + 60, markets);
+  assert.equal(r.pulled, 1);
+  const b = await engine.getBook(id);
+  assert.equal(b.bids.length + b.asks.length, 0);
+});
+
+test('after an MM restart, quotes left on a superseded rung by the previous run are still pulled', async () => {
+  const { simEngine } = await import('../src/chain/sim.ts');
+  const { mmTick, newMmState } = await import('../src/mm/tick.ts');
+  const quiet = { debug() {}, info() {}, warn() {}, error() {} };
+  const now = Date.UTC(2026, 11, 2, 16) / 1000;
+  const engine = simEngine({ now: () => now });
+  await engine.createOutcomeMarkets([{ asset: 'SOL', side: 'below', strike: 68.4, expiry: now + 2 * 86400, series: 'protect-weekly' }]);
+  let px = 72;
+  const prices = { get: async (a: 'SOL' | 'BTC') => ({ price: a === 'SOL' ? px : 59750, conf: 0.02, publishTime: now, source: 'sponsored' as const }) };
+  const deps = { engine, prices, log: quiet, assets: ['SOL'] as const, clock: () => now };
+  const markets = (await engine.listMarkets()).filter((m) => m.kind === 'outcome');
+  const id = markets[0]!.id;
+  await mmTick(deps, newMmState(), now, markets); // previous run quotes it
+  px = 72 * 0.97;
+  const fresh = newMmState(); // restart: no memory of placed quotes
+  const r = await mmTick(deps, fresh, now + 60, markets);
+  assert.equal(r.pulled, 1);
+  const b = await engine.getBook(id);
+  assert.equal(b.bids.length + b.asks.length, 0);
+  assert.equal((await mmTick(deps, fresh, now + 120, markets)).pulled, 0, 'no repeat cancel');
+});
+
+test('mm keeps quoting a superseded rung that is the roll target of an open auto-roll leg', async () => {
+  const { simEngine } = await import('../src/chain/sim.ts');
+  const { mmTick, newMmState } = await import('../src/mm/tick.ts');
+  const quiet = { debug() {}, info() {}, warn() {}, error() {} };
+  const T1 = Date.UTC(2026, 11, 3, 8) / 1000;
+  const now = T1 - 3000;
+  const engine = simEngine({ now: () => now });
+  await engine.createOutcomeMarkets([
+    { asset: 'SOL', side: 'below', strike: 63.1, expiry: T1, series: 'protect-daily' },
+    { asset: 'SOL', side: 'below', strike: 63.1, expiry: T1 + 86400, series: 'protect-weekly' },
+  ]);
+  const markets = (await engine.listMarkets()).filter((m) => m.kind === 'outcome');
+  const oldM = markets.find((m) => m.kind === 'outcome' && m.expiry === T1)!;
+  const tgt = markets.find((m) => m.kind === 'outcome' && m.expiry === T1 + 86400)!;
+  const prices = { get: async (a: 'SOL' | 'BTC') => ({ price: a === 'SOL' ? 72 : 59750, conf: 0.02, publishTime: now, source: 'sponsored' as const }) };
+  const holder = { address: 'u', owner: 'x', collateral: 100, outcomes: [{ marketId: oldM.id, yes: 30, no: 0, rollCap: 2 }] };
+  const withHolder = { ...engine, listAccounts: async () => [holder] };
+  await mmTick({ engine: withHolder, prices, log: quiet, assets: ['SOL'] as const, clock: () => now }, newMmState(), now, markets);
+  assert.ok((await engine.getBook(tgt.id)).asks.length > 0, 'pinned target quoted although off-ladder');
+  // nobody opted in → the same rung is superseded and pulled
+  const noHolder = { ...engine, listAccounts: async () => [] };
+  const r = await mmTick({ engine: noHolder, prices, log: quiet, assets: ['SOL'] as const, clock: () => now }, newMmState(), now + 60, markets);
+  assert.ok(r.pulled >= 1);
+  assert.equal((await engine.getBook(tgt.id)).asks.length, 0);
+});
+
+test('decision A: on an expiring market with opted-in legs the MM rests roll-close quotes at or through the keeper close limit (>= 90% of model)', async () => {
+  const { simEngine } = await import('../src/chain/sim.ts');
+  const { mmTick, newMmState } = await import('../src/mm/tick.ts');
+  const { rollCloseTicks, KEEPER_CLOSE_FACTOR } = await import('../src/lib/rollPrice.ts');
+  const { yesFairValue } = await import('@abhaya/shared');
+  const quiet = { debug() {}, info() {}, warn() {}, error() {} };
+  const T1 = Date.UTC(2026, 11, 2, 17) / 1000;
+  const now = T1 - 1767; // the live case: 16:30:33Z, SOL 72.02, "above 72" model 0.522
+  const engine = simEngine({ now: () => now, sigma: { SOL: 0.7364 } });
+  await engine.createOutcomeMarkets([
+    { asset: 'SOL', side: 'above', strike: 72, expiry: T1, series: 'predict-hourly' },
+    { asset: 'SOL', side: 'below', strike: 64.8, expiry: T1, series: 'protect-daily' },
+  ]);
+  const ms = (await engine.listMarkets()).filter((m) => m.kind === 'outcome') as OutcomeMarket[];
+  for (const m of ms) m.createdTs = T1 - 7192;
+  const atm = ms.find((m) => m.strike === 72)!;
+  const otm = ms.find((m) => m.strike === 64.8)!;
+  const accounts = [
+    { address: 'y', owner: 'x', collateral: 50, outcomes: [{ marketId: atm.id, yes: 10, no: 0, rollCap: 5 }] },
+    { address: 'n', owner: 'x', collateral: 50, outcomes: [{ marketId: otm.id, yes: 0, no: 40, rollCap: 5 }] },
+  ];
+  const prices = { get: async (a: 'SOL' | 'BTC') => ({ price: a === 'SOL' ? 72.02294503 : 59750, conf: 0.02, publishTime: now, source: 'sponsored' as const }) };
+  await mmTick({ engine: { ...engine, listAccounts: async () => accounts }, prices, log: quiet, assets: ['SOL'] as const, clock: () => now }, newMmState(), now, ms);
+  const fvAtm = { spot: 72.02294503, strike: 72, sigma: 0.7364, tauSeconds: T1 - now, side: 'above' as const };
+  const v = yesFairValue(fvAtm);
+  const b = await engine.getBook(atm.id);
+  const best = b.bids[0]!;
+  assert.ok(best.price * 100 >= rollCloseTicks(true, fvAtm, KEEPER_CLOSE_FACTOR), `roll bid ${best.price} >= keeper limit`);
+  assert.ok(best.price >= 0.9 * v, 'clears the program floor');
+  assert.ok(b.bids.filter((x) => x.price >= best.price).reduce((s, x) => s + x.size, 0) >= 10, 'for the full opted-in size');
+  assert.ok(b.asks.every((a) => a.price > best.price), 'no self-cross');
+  // NO holders buy YES back: the MM's ask is at or below the keeper's buy-back limit
+  const fvOtm = { spot: 72.02294503, strike: 64.8, sigma: 0.7364, tauSeconds: T1 - now, side: 'below' as const };
+  const bo = await engine.getBook(otm.id);
+  assert.ok(bo.asks[0]!.price * 100 <= rollCloseTicks(false, fvOtm, KEEPER_CLOSE_FACTOR));
+  assert.ok(bo.asks.filter((x) => x.price <= bo.asks[0]!.price).reduce((s, x) => s + x.size, 0) >= 40);
+  // the live case: roll bid 0.50 → premium 10 × (0.61 − 0.50) = 1.10, under the 5.00 cap
+  assert.equal(best.price, 0.5);
 });

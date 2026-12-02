@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# Restart loop for one devnet service (run by scripts/svc.sh inside tmux; any POSIX host works).
+#   scripts/svc-run.sh keeper|mm|vol|health
+# Output goes to $SVC_LOG_DIR/<svc>.log (rotated by scripts/rotlog.ts). A crash restarts the
+# service after a backoff: 5 s, doubling to 5 min; reset once it has run for 5 min. The loop ends
+# when $SVC_LOG_DIR/<svc>.stop exists (scripts/svc.sh stop).
+set -u -o pipefail
+svc=${1:?usage: svc-run.sh keeper|mm|vol|health}
+here=$(cd "$(dirname "$0")/.." && pwd)
+cd "$here"
+
+# Config: committed defaults, then an optional private override (never commit secrets here).
+set -a
+. "$here/scripts/svc.env"
+override=${ABHAYA_SVC_ENV:-$HOME/.config/abhaya/bots/svc.env}
+[ -f "$override" ] && . "$override"
+set +a
+
+logs=${SVC_LOG_DIR:-$here/logs}
+mkdir -p "$logs"
+export SVC_NAME=$svc SVC_STATE_DIR=$logs
+
+case $svc in
+  keeper) cmd=(env SEND_TPS="$KEEPER_SEND_TPS" KEEPER_TICK_MS="$KEEPER_TICK_MS" node src/keeper/main.ts) ;;
+  mm) cmd=(env SEND_TPS="$MM_SEND_TPS" MM_SCOPE="$MM_SCOPE" MM_TICK_MS="$MM_TICK_MS" MM_MIN_REQUOTE_OUTCOME_SEC="$MM_MIN_REQUOTE_OUTCOME_SEC" MM_MIN_REQUOTE_PERP_SEC="$MM_MIN_REQUOTE_PERP_SEC" node src/mm/main.ts) ;;
+  vol) cmd=(env SEND_TPS="$VOL_SEND_TPS" node src/vol/main.ts) ;;
+  health) cmd=(node scripts/twins.ts health "$HEALTH_TAGS" --log "$HEALTH_LOG" --every "$HEALTH_EVERY_SEC") ;;
+  *) echo "unknown service $svc" >&2; exit 2 ;;
+esac
+
+note() { printf '{"ts":"%s","svc":"supervisor","level":"%s","msg":"%s","service":"%s"%s}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" "$2" "$svc" "${3:-}" | node scripts/rotlog.ts "$logs/$svc.log"; }
+
+rm -f "$logs/$svc.stop"
+backoff=5
+restarts=0
+while :; do
+  echo "$restarts" > "$logs/$svc.restarts"
+  note info "starting" ",\"restarts\":$restarts"
+  started=$(date +%s)
+  "${cmd[@]}" 2>&1 | node scripts/rotlog.ts "$logs/$svc.log" "${SVC_LOG_MAX_MB:-20}" "${SVC_LOG_KEEP:-5}"
+  code=${PIPESTATUS[0]}
+  ran=$(( $(date +%s) - started ))
+  if [ -f "$logs/$svc.stop" ]; then
+    note info "stopped" ",\"exit\":$code"
+    exit 0
+  fi
+  [ "$ran" -ge 300 ] && backoff=5
+  note error "exited, restarting" ",\"exit\":$code,\"ranSec\":$ran,\"backoffSec\":$backoff"
+  restarts=$((restarts + 1))
+  sleep "$backoff"
+  backoff=$(( backoff * 2 > 300 ? 300 : backoff * 2 ))
+done

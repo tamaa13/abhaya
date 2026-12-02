@@ -167,3 +167,22 @@ test('expiry schedule', () => {
   assert.ok(isExpiryOf('protect-weekly', Date.UTC(2026, 11, 11, 8) / 1000));
   assert.ok(!isExpiryOf('protect-weekly', Date.UTC(2026, 11, 10, 8) / 1000));
 });
+
+test('rungs: active = unsettled, inside the band and near a current target; superseded = no open position and not active', async () => {
+  const { isActiveRung, superseded, pctLadder, PROTECT_OFFSETS } = await import('../src/index.ts');
+  const spot = 72;
+  const [t5] = pctLadder(spot, PROTECT_OFFSETS.SOL); // below, −5%
+  const rung = { asset: 'SOL' as const, side: 'below' as const, strike: t5!.strike, series: 'protect-weekly' };
+  assert.equal(isActiveRung(rung, spot), true);
+  assert.equal(superseded(rung, spot), false);
+  // spot drops 3%: the old −5% rung is now ~2% below spot → out of band (min 2.5%)
+  assert.equal(isActiveRung(rung, spot * 0.97), false);
+  assert.equal(superseded(rung, spot * 0.97), true);
+  assert.equal(superseded({ ...rung, openPairs: 1 }, spot * 0.97), false, 'rungs with open positions are never superseded');
+  // spot rises 2%: in band (~6.9%) but not near any target (targets 5/7.5/10/15% of the new spot)
+  assert.equal(isActiveRung({ ...rung, strike: 68.4 }, 72 * 1.02), Math.abs(68.4 / pctLadder(72 * 1.02, PROTECT_OFFSETS.SOL)[1]!.strike - 1) <= 0.0125 * 1.25);
+  // predict and settled
+  assert.equal(isActiveRung({ ...rung, series: 'predict-hourly', strike: 72 }, spot), true);
+  assert.equal(superseded({ ...rung, series: 'predict-hourly', strike: 10 }, spot), false);
+  assert.equal(isActiveRung({ ...rung, settled: true }, spot), false);
+});

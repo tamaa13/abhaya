@@ -4,11 +4,13 @@
  * quotes before expiry; pulls everything for an asset whose price is stale.
  */
 import type { Asset } from '@abhaya/shared';
-import type { Engine, Market, OutcomeMarket, QuoteOrder } from '../chain/engine.ts';
+import { superseded } from '@abhaya/shared';
+import { openRollLegs, pinnedRollTargets, rollWindow } from '../keeper/risk.ts';
+import type { AccountSnapshot, Engine, Market, OutcomeMarket, QuoteOrder } from '../chain/engine.ts';
 import type { PriceSource, Quote } from '../price/sources.ts';
 import type { Logger } from '../lib/log.ts';
 import { errMsg } from '../lib/log.ts';
-import { DEFAULT_OUTCOME_QUOTES, DEFAULT_PERP_QUOTES, outcomeQuotes, perpQuotes, sameQuotes } from './quotes.ts';
+import { DEFAULT_OUTCOME_QUOTES, DEFAULT_PERP_QUOTES, outcomeQuotes, perpQuotes, rollCloseQuotes, sameQuotes, withRollClose } from './quotes.ts';
 import type { OutcomeQuoteConfig, PerpQuoteConfig } from './quotes.ts';
 
 export interface MmDeps {
@@ -73,6 +75,14 @@ export async function mmTick(d: MmDeps, s: MmState, wallNow: number, markets: re
     }
   }
 
+  // Accounts (cached scan), read at most once per tick and only when needed: roll targets stay
+  // quoted, and expiring markets with opted-in legs get roll-close quotes (PM decision A).
+  let acctsP: Promise<AccountSnapshot[] | null> | undefined;
+  const accounts = () => (acctsP ??= d.engine.listAccounts({ all: true }).catch(() => null));
+  let pinnedP: Promise<Set<string> | null> | undefined;
+  const pinned = () => (pinnedP ??= accounts().then((a) => (a ? pinnedRollTargets(a, markets) : null)));
+  let rollLegsP: Promise<ReturnType<typeof openRollLegs>> | undefined;
+  const rollLegs = () => (rollLegsP ??= accounts().then((a) => (a ? openRollLegs(a, markets) : [])));
   const apply = async (id: string, want: QuoteOrder[], minGap: number) => {
     const prev = s.placed.get(id);
     if (prev && sameQuotes(prev.orders, want)) {
@@ -113,6 +123,23 @@ export async function mmTick(d: MmDeps, s: MmState, wallNow: number, markets: re
       }
       const om = m as OutcomeMarket;
       if (om.settled) return;
+      // Re-centred ladder: stop quoting rungs with no open position that left the active set, so the keeper can close them.
+      // Roll targets of open auto-roll legs stay quoted (the roll buys there); if the accounts
+      // can't be read this tick, nothing is pulled.
+      if (q && superseded(om, q.price) && (await pinned())?.has(om.id) === false) {
+        if (!s.placed.has(om.id)) {
+          // Unknown after an MM restart: look at the book, so quotes from a previous run still get pulled.
+          const b = await d.engine.getBook(om.id);
+          if (b.bids.length + b.asks.length > 0) {
+            await d.engine.cancelAll(om.id);
+            r.pulled++;
+          }
+          s.placed.set(om.id, { orders: [], at: wallNow });
+          return;
+        }
+        await apply(om.id, [], 0);
+        return;
+      }
       const sg = om.sigma ?? sigma.get(om.asset);
       if (!q || sg === undefined) {
         await apply(om.id, [], 0);
@@ -120,11 +147,23 @@ export async function mmTick(d: MmDeps, s: MmState, wallNow: number, markets: re
       }
       const own = await d.engine.ownAccount(om.id);
       const pos = own.outcomes.find((p) => p.marketId === om.id);
+      const cfg = d.outcomeCfg ?? DEFAULT_OUTCOME_QUOTES;
       const { orders } = outcomeQuotes(
         { spot: q.price, conf: q.conf, strike: om.strike, side: om.side, sigma: sg, tauSeconds: om.expiry - now, inventory: pos ? pos.yes - pos.no : 0 },
-        d.outcomeCfg ?? DEFAULT_OUTCOME_QUOTES,
+        cfg,
       );
-      await apply(om.id, orders, minReq.outcome);
+      // Roll-close quotes on an expiring market with opted-in legs, from 2 min before the
+      // program's roll window until the quotes stop before expiry.
+      let want = orders;
+      const [wStart] = rollWindow(om);
+      if (now >= wStart - 120 && om.expiry - now > cfg.stopBeforeExpiry) {
+        const legs = (await rollLegs()).filter((l) => l.market.id === om.id);
+        const yes = legs.filter((l) => l.yesHeld).reduce((x, l) => x + l.contracts, 0);
+        const no = legs.filter((l) => !l.yesHeld).reduce((x, l) => x + l.contracts, 0);
+        const roll = rollCloseQuotes({ spot: q.price, strike: om.strike, sigma: sg, tauSeconds: om.expiry - now, side: om.side }, yes, no);
+        want = withRollClose(orders, roll);
+      }
+      await apply(om.id, want, minReq.outcome);
     } catch (e) {
       r.errors.push(`${m.id}: ${errMsg(e)}`);
     }

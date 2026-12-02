@@ -4,7 +4,7 @@ Off-chain services for Abhaya, written in TypeScript and run on Node 24 with pnp
 
 | Service | What it does | Entry |
 |---|---|---|
-| **keeper** | Lists outcome markets on schedule (Predict hourly; Protect daily + weekly; 10-minute demo series with `DEMO_MODE=1`). Settles them at expiry with the Pyth price, cranks hourly funding, scans for liquidations, auto-rolls opted-in protection, and closes settled markets to reclaim rent. | `src/keeper/main.ts` |
+| **keeper** | Lists outcome markets on schedule (Predict hourly; Protect daily + weekly; 10-minute demo series with `DEMO_MODE=1`). Settles them at expiry with the Pyth price, cranks hourly funding, scans for liquidations, auto-rolls opted-in protection, re-centres the protect ladder (closing superseded empty rungs), and closes settled markets to reclaim rent. | `src/keeper/main.ts` |
 | **mm** | Market maker. Quotes SOL-PERP and BTC-PERP around Pyth with inventory limits, and quotes every outcome book around the lognormal fair value ± a spread. | `src/mm/main.ts` |
 | **vol** | Posts σ per asset: 30-day realized vol of hourly closes. | `src/vol/main.ts` |
 | **@abhaya/shared** | Pure math that `web/` imports too: outcome fair value, margin credit, the reference scenario margin, realized vol, strike ladders, expiry schedule and Pyth feed IDs. | `shared/src/index.ts` |
@@ -27,7 +27,7 @@ Off-chain services for Abhaya, written in TypeScript and run on Node 24 with pnp
   - the program layout and IDL-driven decoder;
   - the 10 Oct 2025 fixture numbers;
   - the cluster guard.
-- **Not live:** auto-roll. The program's `roll_protection` is a stub in v0.1, so the keeper only sends it with `AUTO_ROLL=1`.
+- **Auto-roll** is on (program v0.2+, same-strike rule since v0.3). Two opted-in legs were open on devnet at 16:25Z on 2 Dec 2026; no roll had been attempted yet.
 
 ## Quick start
 
@@ -48,6 +48,28 @@ pnpm fixture:oct10            # re-fetch the 10–11 Oct 2025 fixtures + cross-c
 ```
 
 Every service refuses to run unless the RPC's genesis hash is devnet or a local validator; mainnet and testnet are rejected (`src/lib/cluster.ts:18`). Logs are one JSON object per line.
+
+## Running the devnet services (local supervisor)
+
+The keeper, MM, vol updater and the twins health logger run on this Mac for now (Tama, 2 Dec 2026); a VPS comes later. They run in a dedicated tmux session, `abhaya-svc`, one window per service. Each window runs a restart loop, so the services keep going when the terminal or agent session that started them ends.
+
+```sh
+bots/scripts/svc.sh start        # start every service that is not running
+bots/scripts/svc.sh status       # up/down, uptime, restarts, last tx and its age, keeper SOL
+bots/scripts/svc.sh stop         # graceful stop (SIGINT), then the session is closed
+bots/scripts/svc.sh restart mm   # one service (or all, without a name)
+bots/scripts/svc.sh logs keeper  # follow one log
+bots/scripts/svc.sh attach       # watch the windows (detach: Ctrl-b d)
+```
+
+- **After a reboot**, run `bots/scripts/svc.sh start` once. Nothing starts by itself, and no system settings (launchd, pmset, sleep) are changed.
+- **Keeping the Mac awake** is not handled here: Tama runs his own `caffeinate`.
+- **Restart loop** (`scripts/svc-run.sh`): after a crash the service restarts after 5 s, doubling up to 5 min; the backoff resets once a run has lasted 5 min. Every start, exit and restart is a JSON line in the service's log.
+- **Logs:** `bots/logs/<svc>.log` (git-ignored), rotated at 20 MB with 5 kept (`scripts/rotlog.ts`).
+- **Status** (`scripts/svc-status.ts`) makes no RPC calls. Each service writes `bots/logs/<svc>.state.json` (`src/lib/svcState.ts`): pid, start time, last successful transaction and time; the keeper adds its SOL balance every 5 minutes. No secrets are written.
+- **Config:** `scripts/svc.env` holds the committed defaults (RPC URL, send rates, tick intervals, health tags). Override in `~/.config/abhaya/bots/svc.env` (or `$ABHAYA_SVC_ENV`). The Helius send URL stays in `~/.config/abhaya/helius-devnet-rpc-url`.
+- **VPS-ready:** bash, tmux and node only, with paths relative to the repo or `$HOME` and configuration from env; nothing macOS-specific.
+- **Auto-roll skip rate:** `node scripts/roll-report.ts bots/logs/keeper.log --from <ISO>` (see Auto-roll below).
 
 ## RPC and credit budget (devnet)
 
@@ -92,18 +114,24 @@ node scripts/localnet/crash.ts SOL                     # admin repoints SOL to t
 **Command:** `pnpm keeper [--dry-run]`. The tick runs every `KEEPER_TICK_MS` (default 5000). The logic is in `src/keeper/tick.ts`.
 
 **1. Listing** (`src/keeper/plan.ts`, `planNewMarkets`)
-- **Predict (hourly):** 5 near-the-money "above K" strikes per asset, spaced 0.5σ√τ apart.
+- **Predict (hourly):** 5 near-the-money "above K" strikes per asset, spaced 0.5σ√τ apart, for the next hourly expiry only (lookahead 1, to keep the rent float down).
 - **Protect (daily + weekly):** 8 strikes per asset at fixed distances from spot, on both sides (PM, 2 Dec 2026).
   - SOL ±5 / 7.5 / 10 / 15%; BTC ±2.5 / 3.75 / 5 / 7.5%.
   - Strikes are rounded to ~0.25% of spot (SOL $0.2, BTC $200).
   - "Below K" rungs protect longs; "above K" rungs protect shorts.
   - Why: the earlier near-the-money protect ladder offered "below 70" with spot at 71.87. That cost ~10% of the position per day. Now the cheapest strike that moves a $100 10x SOL long's liquidation ≥15% away costs **0.12%/day** (weekly below 61) or **0.16%/day** (daily below 64.6); BTC 20x costs **0.20%/day**.
   - Run `scripts/protection-audit.ts` (add `--live` for on-chain asks).
-- **Strikes never move once listed.** Re-centring is **off by default**.
-  - The program only closes *settled* markets, so a re-laid ladder holds ~0.18 SOL of rent until expiry.
-  - A simulated week (20 random paths) puts the peak rent float at 1.53 SOL without re-centring, against 2.9 SOL (1–2 steps) or 5.6 SOL (half a step).
-  - Each new daily expiry is listed fresh at the current spot anyway.
-  - `PROTECT_RECENTER=1` enables re-centring (daily: 1 step, weekly: 2 steps). It becomes cheap once the program can close unsettled markets that are empty.
+- **Re-centring is on** (PM GO, 2 Dec 2026, once program v0.2.1 could close empty unsettled markets). The rule lives in `@abhaya/shared` (`shared/src/rungs.ts`), so the keeper, MM and web ticket agree:
+  - `isActiveRung(m, spot)`: an unsettled rung is active if it is inside the band (SOL 2.5–20% from spot, BTC 1.25–10%) **and** within half a step (SOL 1.25%, BTC 0.625%) of a current ladder target. Predict markets are always active until settled. The web ticket only offers active rungs.
+  - **Re-lay:** when a target has no same-side rung within half a step, the keeper lists it. Strikes never move; a new market is listed instead.
+  - `superseded(m, spot)`: a protect rung with **no open position** (`open_pairs == 0`) that is not active. The MM cancels its quotes there (also after an MM restart, by looking at the book). The keeper then closes it once both books, escrow and `holders` are empty and T is more than 6 minutes away (the program refuses inside T − 5 min). Rent goes back to the keeper.
+  - Rungs with open positions are never closed early. They stay quoted, so holders can exit, and settle normally.
+  - `holders` is not the test for "nobody holds it": the program also counts accounts with only resting orders (the MM's own quotes), and `cancel_all` frees them.
+  - **Rent float:** a simulated week (20 random paths, 1- and 5-min steps, σ SOL 0.737 / BTC 0.58) peaks at **1.46–1.48 SOL median, 1.53–1.55 SOL p90** (about 65–69 live markets × 0.0225 SOL). Churn: ~600–750 listings and ~360–490 early closes a day (a few hundred cheap transactions; rent comes back on each close). Two looser variants were rejected for exceeding the PM's ~1.5 SOL: 1.25× hysteresis on "active" and Predict lookahead 2 (both 1.6–1.9 SOL).
+  - An earlier version re-laid only when the nearest rung drifted, so a closed middle rung left a gap in the ladder until then (seen live at 16:10Z, 2 Dec 2026). Now every target is checked on every tick.
+  - `PROTECT_RECENTER=0` turns re-laying and the early closes off. The MM still pulls quotes from inactive rungs that have no open position.
+- **Program scans:** the public devnet RPC rate-limits `getProgramAccounts` per IP and per method, and other local services share that IP. The adapter (`src/chain/anchor.ts`, `scan()`) therefore runs one full scan per account kind (markets, user accounts) at most every 2 minutes (`GPA_DISCOVERY_MS`). Between scans it re-reads the known accounts with `getMultipleAccounts` (~100 ms). If a scan is refused, the known set keeps working. Only at startup, with no known set yet, may one scan go to the send RPC (Helius). Claims, the liquidation scan and the MM's sub-account map all use this cache (claims used to cost 8 scans per settled market).
+- **Keeper SOL alert:** every 5 minutes the keeper checks its own balance. Below 0.3 SOL (`KEEPER_LOW_SOL`) it logs an error and appends one alert line to the PM inbox (`PM_INBOX`, at most hourly) before listings start failing.
 - There is one market per strike: in the merged YES/NO book, "above K" YES is "below K" NO, so listing both would split liquidity.
 - The listing unit is (asset, expiry). Friday 08:00 UTC is both a daily and a weekly expiry; their ladders are merged and labelled `protect-weekly`. Without this, identical market PDAs would collide. The keeper dry run found exactly that collision.
 - Expiries (`shared/src/schedule.ts`):
@@ -115,8 +143,11 @@ node scripts/localnet/crash.ts SOL                     # admin repoints SOL to t
   | Protect weekly | Friday 08:00 UTC | always |
   | Demo | every 10 min | only with `DEMO_MODE=1` |
 
-**2. Settlement** (`src/keeper/settlement.ts`)
-- The keeper settles on the **first** update with `publish_time ≥ T` that it sees, read from the Pyth-sponsored devnet price account.
+**2. Settlement** (`src/keeper/settlement.ts`, `src/keeper/settleWatch.ts`)
+- The program accepts only the asset's configured price account (`Config.assets[a].oracle`, the Pyth-sponsored devnet feed; v0.3 H2). The adapter refuses to send any other.
+- That account holds only the latest update (SOL ~32 s, BTC ~65 s apart), so a settlement that lands after the next update uses a later tick. A **settlement watcher** therefore runs beside the tick: from T it polls the price account every second, and on the first update with `publish_time ≥ T` it settles at once with a priority send (it skips the pacing queue, ≥ 1 s apart).
+- Each settlement logs `seenLagSec` (first seen − publish time), `landedLagSec` (confirmed − publish time) and the publish time the program actually stored (`sameUpdate`). Before the watcher (4 settlements on 2 Dec): logged 11–57 s after the publish time, median 26 s.
+- The tick settles only groups the watcher missed (older than 180 s, e.g. after a restart). `SETTLE_WATCH=0` turns the watcher off.
 - If that update is later than T+120 s, it still settles, with the program's `late` flag and an event. That happens when the keeper was down or there was an RPC gap.
 - **No admin-entered prices, ever.**
 - If the feed itself is stale for more than 30 minutes, the keeper logs an error. Only then may the admin pause the market, on the program side.
@@ -126,11 +157,21 @@ node scripts/localnet/crash.ts SOL                     # admin repoints SOL to t
 **4. Liquidations** (`src/keeper/risk.ts`)
 - A pre-filter using the shared margin model picks accounts with equity < MM, worst first, at most 5 per tick. The program re-checks each one.
 
-**5. Auto-roll**
-- Only for accounts that opted in on-chain.
-- Protection is rolled within the last 10% of its period (at least 2 minutes) before expiry, and only while the perp it protects is still open.
-- It rolls into the **nearest** next protect expiry, at the listed strike nearest the original. Coverage stays continuous at the lowest premium, so a weekly position can roll into a daily one.
-- The program enforces the user's max premium per contract.
+**5. Auto-roll** (`src/keeper/risk.ts`: `rollTargetFor`, `rollTargetsToList`, `pinnedRollTargets`, `planRolls`)
+- Only for legs whose owner opted in on-chain (per-leg roll cap > 0), on any account, with or without a perp.
+- Inside the program's window [T − min(1 h, life/4), T), minus the last 20 s.
+- **Same strike** (program v0.3, M2): protection rolls into the next daily expiry (T + 24 h; Friday 08:00 carries the weekly label), Predict into the next hour. Coverage stays continuous at the lowest premium, so a weekly position can roll into a daily one.
+- The keeper **lists that market** from 30 minutes before the window opens, even if the ladder would not list that strike. A Predict target lists its hour's whole ladder with it. The keeper and the MM never close or pull a market that an open auto-roll leg will roll into.
+- The program enforces the user's cap, contracts ≤ the old size, and a close price ≥ 90% of the expiring leg's model value. The keeper sets that close at 92% of the same model; if the program still refuses, it rolls without selling the old leg, which then settles and is claimed.
+- **The MM makes the close clear that floor** (PM decision A, 2 Dec 2026). From 2 minutes before the roll window it rests a bid (YES holders) or an ask (NO holders) on the expiring market, for exactly the opted-in size, at 94% of model (`src/lib/rollPrice.ts`, `rollCloseQuotes` in `src/mm/quotes.ts`). Without it, the MM's normal bid on an at-the-money leg 30 minutes before expiry sat at 82% of model (0.43 vs 0.522), the close found no buyer, and the first live roll was skipped: estimated premium 6.10 above the user's cap of 5.00. With it, the same leg rolled on the next attempt for a net premium of 0.90 ([`PzDukp1Z…`](https://explorer.solana.com/tx/PzDukp1ZWFz6LoiHiSFyyMmezXWHEYEA15TAfrXt48Sri81JZPK7Xw4TewNDxYxBf7HRXFppFbwfwdnyjbjFA6S?cluster=devnet), 16:36Z). The cost to the MM is at most ~6–10% of the leg's model value.
+- **Retries:** a RollSkipped is retried on every tick until T − 5 min (at most half the window). Each attempt is logged with its reason and premiums (`roll skipped …`); when the retries run out, `roll lapsed: protection did not renew` is logged. Hourly `roll stats` lines carry the counters. ab-web shows RollSkipped to the user ("Protection didn't renew: cost 6.10 above your cap 5.00").
+
+**Auto-roll skip rate (PM: 24 h from 2 Dec 2026, 16:30Z)** from `node scripts/roll-report.ts bots/logs/keeper.log --from 2026-12-02T16:30Z`. A leg counts as skipped when it lapses.
+
+| window | legs | rolled | lapsed | leg skip rate | attempts | skipped attempts |
+|---|---|---|---|---|---|---|
+| 16:30–16:37Z (first leg) | 1 | 1 | 0 | 0% | 4 | 3 (all before decision A was live at 16:36Z; reason 1, premium above cap) |
+| 24 h | to be filled on 3 Dec, 16:30Z | | | | | |
 
 **6. Close.** Settled, closable markets are closed to reclaim devnet rent.
 
@@ -144,6 +185,8 @@ node scripts/localnet/crash.ts SOL                     # admin repoints SOL to t
   - BTC: 0.03 / 0.04 / 0.05 / 0.06 BTC (0.18 BTC ≈ $10.7k), 4 bps apart.
 - The half-spread is the larger of 5 bps (SOL) / 3 bps (BTC) and 1.5× the Pyth confidence (~11 bps for BTC on devnet).
 - Quotes skew against inventory. The side that grows inventory shrinks and switches off at the limit (1,500 SOL / 2 BTC).
+- **Price band (program v0.3, C1):** every perp order must sit within 2× the IM buffer of the oracle (SOL 5%, BTC 2.5%); resting orders the oracle has moved away from are cancelled at match time. The worst level, including the full inventory skew and the confidence widening, is ~0.5% from the oracle for SOL and ~0.35% for BTC, and perps are requoted at least every 10 s, so the band leaves wide room. The keeper's liquidator unwind trades at most 2% through the oracle; the scripts at 0.3% past the best price.
+- Resting quotes now add band × resting notional to initial margin: ~$1.1k (SOL, 300 SOL resting) and ~$0.5k (BTC), against the 100k perp sub-accounts.
 - Sub-accounts are topped up in place with devnet test USDC (targets: perp 100k, outcome 2.5k). This adds no new accounts and no extra rent.
 
 **Outcomes: quote rule** (`src/mm/quotes.ts`, `DEFAULT_OUTCOME_QUOTES`, PM spec 2 Dec 2026). The model value is v = `yesFairValue`, the YES price in [0, 1].
@@ -320,3 +363,6 @@ Every one is listed here, per the repo rules.
 | Unprotected liquidated at −8%, protected survives (same cash and leverage) | [docs/localnet-run-2.md](docs/localnet-run-2.md) |
 | Margin mirror equals the program (LiteSVM numbers; on-chain `Liquidated` event) | `shared/test/margin.test.ts`, [docs/localnet-run-2.md](docs/localnet-run-2.md) |
 | Bots live on devnet | explorer links in [Status](#status-be-precise-about-what-runs-today) |
+| Sends are idempotent: a retry never creates a second transaction (incl. "landed but 429 on confirm") | `test/send.test.ts` |
+| Re-centring: active/superseded rule; keeper closes only empty, position-free rungs far from T; MM pulls them (also after a restart) | `shared/test/shared.test.ts` (rungs), `test/keeper.test.ts` (superseded closes), `test/mm.test.ts` (pull, restart) |
+| Re-centring live on devnet: 11 stale rungs (0 open pairs) pulled and closed 16:06–16:09Z on 2 Dec 2026, rent back to the keeper | e.g. [`3oDRPQ4s…`](https://explorer.solana.com/tx/3oDRPQ4sE9DNTe1NvxtawsvKneBkTXbG3nzhYyeP6WW28w3ner4ddbYKHLdnxso9BNZjxU7sJHH7QsoGvyQZZofJ?cluster=devnet) (SOL above 74, daily), [`DCw1Wd85…`](https://explorer.solana.com/tx/DCw1Wd859GmZHQwC7oHmYdvjtrM2nCa78gWBpoTtcTzMa26Kem3XKrXdq2BNBiXVGNRcaEuPGSH434qpM5JDEnL?cluster=devnet) (SOL above 74, weekly), [`5RbsYwk1…`](https://explorer.solana.com/tx/5RbsYwk1A1q97itrUmAZGrgjcszzDQgzP6J6sQaFFbTxD2NcbkTufVRAVCpP12xNVA7LPFyNoDCTKEKYN7pZWHgE?cluster=devnet) (BTC below 60,000, weekly) |

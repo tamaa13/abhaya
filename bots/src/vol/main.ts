@@ -8,6 +8,7 @@
  *   pnpm vol --once     one pass (cron / manual)
  *   add --dry-run       SimEngine
  */
+import { svcStarted } from '../lib/svcState.ts';
 import type { Asset } from '@abhaya/shared';
 import { makeEngine } from '../chain/index.ts';
 import { connectGuarded } from '../lib/cluster.ts';
@@ -15,6 +16,7 @@ import { errMsg, logger } from '../lib/log.ts';
 import { estimateSigma, shouldPost } from './estimate.ts';
 
 const log = logger('vol');
+svcStarted();
 const ASSETS: Asset[] = ['SOL', 'BTC'];
 const PERIOD_MS = Number(process.env.VOL_PERIOD_MS ?? 3_600_000);
 const once = process.argv.includes('--once');

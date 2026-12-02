@@ -129,6 +129,9 @@ export interface PerpPositionRaw {
   openBidLots: bigint;
   openAskLots: bigint;
   realizedPnlE6: bigint;
+  /** Socialized-loss index snapshots for this asset (program v0.3; 1e-12 USDC per lot; 0 before). */
+  lossSnapLong: bigint;
+  lossSnapShort: bigint;
 }
 export interface OutcomePositionRaw {
   market: PublicKey;
@@ -160,6 +163,8 @@ type Rec = Record<string, unknown>;
 
 export function decodeUserAccount(d: Buffer): UserAccountRaw {
   const u = decodeAccount<Rec>('UserAccount', d);
+  const snapL = (u.loss_snap_long as bigint[] | undefined) ?? [];
+  const snapS = (u.loss_snap_short as bigint[] | undefined) ?? [];
   const perps = (u.perps as Rec[]).map((p, i) => ({
     assetId: i,
     baseLots: p.base_lots as bigint,
@@ -168,6 +173,8 @@ export function decodeUserAccount(d: Buffer): UserAccountRaw {
     openBidLots: p.open_bid_lots as bigint,
     openAskLots: p.open_ask_lots as bigint,
     realizedPnlE6: p.realized_pnl_e6 as bigint,
+    lossSnapLong: BigInt(snapL[i] ?? 0n),
+    lossSnapShort: BigInt(snapS[i] ?? 0n),
   }));
   const legs = (u.legs as Rec[])
     .filter((l) => !(l.market as PublicKey).equals(PublicKey.default)) // unused slots are zeroed

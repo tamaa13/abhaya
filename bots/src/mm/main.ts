@@ -8,6 +8,7 @@
  *      MM_SCOPE=all (default) | perps | <comma-separated market ids>  (limit which books are quoted),
  *      MM_MIN_REQUOTE_PERP_SEC (3), MM_MIN_REQUOTE_OUTCOME_SEC (10)
  */
+import { svcStarted } from '../lib/svcState.ts';
 import type { Asset } from '@abhaya/shared';
 import type { Market } from '../chain/engine.ts';
 import { makeEngine } from '../chain/index.ts';
@@ -18,6 +19,7 @@ import { PublicKey } from '@solana/web3.js';
 import { mmTick, newMmState } from './tick.ts';
 
 const log = logger('mm');
+svcStarted();
 const ASSETS: Asset[] = ['SOL', 'BTC'];
 const TICK_MS = Number(process.env.MM_TICK_MS ?? 3000);
 const MARKETS_REFRESH_MS = 30_000;

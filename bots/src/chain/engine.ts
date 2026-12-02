@@ -39,6 +39,10 @@ export interface OutcomeMarket {
   settledLate?: boolean;
   /** Market creation time (unix s): the program's roll window depends on it. */
   createdTs?: number;
+  /** Resting orders on both books, open YES/NO pairs and escrow (USDC): close_market needs all 0. */
+  bookOrders?: number;
+  openPairs?: number;
+  escrow?: number;
 }
 
 export type Market = PerpMarket | OutcomeMarket;
@@ -105,6 +109,21 @@ export interface AccountSnapshot {
 }
 
 /** A price the program will accept for settling outcomes of `asset` expiring at `expiry`. */
+/**
+ * Outcome of one roll_protection transaction (program events). `skipped`: the program emitted
+ * RollSkipped (1 = estimated premium above the user's cap, 2 = not fillable, 3 = not enough
+ * free collateral) and changed nothing.
+ */
+export interface RollResult {
+  sig: string;
+  rolled: boolean;
+  reason?: number;
+  /** USDC */
+  estPremium?: number;
+  maxPremium?: number;
+  premium?: number;
+}
+
 export interface SettlementPrice {
   asset: Asset;
   expiry: number;
@@ -133,7 +152,10 @@ export interface Engine {
   getSigmaState(asset: Asset): Promise<{ sigma: number; updatedTs: number | null }>;
   setSigma(asset: Asset, sigma: number): Promise<string>;
 
-  settleOutcomes(marketIds: string[], price: SettlementPrice): Promise<string>;
+  /** `priority`: skip the send pacing queue (settlement must land on the first update ≥ T). */
+  settleOutcomes(marketIds: string[], price: SettlementPrice, opts?: { priority?: boolean }): Promise<string>;
+  /** The publish time and price the program settled a market with (null if not settled). */
+  settlementOf?(marketId: string): Promise<{ publishTime: number; price: number } | null>;
   /** Crank `claim` for every holder of a settled market; returns the number of claims sent. */
   claimAll(marketId: string): Promise<number>;
   crankFunding(perpMarketId: string): Promise<string>;
@@ -150,9 +172,12 @@ export interface Engine {
    */
   ownAccount(marketId: string): Promise<AccountSnapshot>;
 
-  listAccounts(): Promise<AccountSnapshot[]>;
+  /** Sub-accounts holding a perp (liquidation scan); `all: true` also returns accounts without one (auto-roll legs). */
+  listAccounts(opts?: { all?: boolean }): Promise<AccountSnapshot[]>;
+  /** The keeper key's SOL balance (rent float + fees), if this engine has one. */
+  keeperBalance?(): Promise<number>;
   liquidate(accountAddress: string): Promise<string>;
   /** Close perp inventory the keeper's liquidator sub-accounts took over (IOC, reduce-only). */
   unwindLiquidatorInventory(): Promise<string[]>;
-  rollProtection(accountAddress: string, fromMarketId: string, toMarketId: string): Promise<string>;
+  rollProtection(accountAddress: string, fromMarketId: string, toMarketId: string): Promise<RollResult>;
 }

@@ -14,9 +14,10 @@ import { AnchorProvider, BN, BorshCoder, EventParser, Program, Wallet, utils } f
 import { ComputeBudgetProgram, Connection, Keypair, PublicKey, Transaction, TransactionInstruction } from '@solana/web3.js';
 import type { AccountInfo, AccountMeta, GetProgramAccountsFilter } from '@solana/web3.js';
 import type { Asset } from '@abhaya/shared';
+import { rollCloseTicks } from '../lib/rollPrice.ts';
 import idlJson from './idl/abhaya.json' with { type: 'json' };
 import type { Abhaya } from './idl/abhaya.ts';
-import type { AccountSnapshot, BookSnapshot, Engine, Market, NewOutcomeMarket, PerpHolding, QuoteOrder, SettlementPrice } from './engine.ts';
+import type { AccountSnapshot, BookSnapshot, Engine, Market, NewOutcomeMarket, PerpHolding, QuoteOrder, SettlementPrice, RollResult } from './engine.ts';
 import {
   E6,
   OUTCOME_UNITS,
@@ -69,6 +70,8 @@ export interface AnchorEngineOpts {
   keeper?: Keypair;
   mm?: Keypair;
   log?: Logger;
+  /** Called with each signature that was sent successfully (confirmed sends, and fire-and-forget quote sends). */
+  onTx?: (sig: string) => void;
   /** USDC to fund each new MM sub-account (devnet faucet ≤ 10_000 per call). */
   mmOutcomeUsdc?: number;
   mmPerpUsdc?: number;
@@ -106,18 +109,27 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
   // ---------------- sending: paced through sendConn (Helius) with public fallback ----------------
   const minGapMs = o.sendConn ? 1000 / Math.max(0.05, o.sendTps ?? 0.5) : 0;
   let nextSlot = 0;
-  async function pace(): Promise<void> {
+  let lastPriority = 0;
+  /**
+   * Pacing: normal sends queue at SEND_TPS. A priority send (settlement) jumps the queue but
+   * keeps ≥ 1 s between priority sends (Helius free plan: 1 sendTransaction/s), and pushes the
+   * queue back by one slot.
+   */
+  async function pace(priority = false): Promise<void> {
     if (!minGapMs) return;
     const now = Date.now();
-    const at = Math.max(now, nextSlot);
-    nextSlot = at + minGapMs;
+    const at = priority ? Math.max(now, lastPriority + 1000) : Math.max(now, nextSlot);
+    if (priority) {
+      lastPriority = at;
+      nextSlot = Math.max(nextSlot, at) + minGapMs;
+    } else nextSlot = at + minGapMs;
     if (at > now) await new Promise((r) => setTimeout(r, at - now));
   }
   /** Raw send: through sendConn when configured (paced); on its 429 or failure, the public RPC. */
-  async function sendRaw(raw: Buffer): Promise<string> {
+  async function sendRaw(raw: Buffer, priority = false): Promise<string> {
     const opts = { skipPreflight: false, preflightCommitment: 'confirmed' as const, maxRetries: 3 };
     if (o.sendConn) {
-      await pace();
+      await pace(priority);
       try {
         return await o.sendConn.sendRawTransaction(raw, opts);
       } catch (e) {
@@ -138,7 +150,7 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
    * confirmation polls the signature on the public RPC (no send-RPC credits). A 429 on confirm
    * can no longer make a caller rebuild and double a transaction.
    */
-  async function send(ixs: TransactionInstruction[], signers: Keypair[], cu = o.cuLimit ?? 600_000): Promise<string> {
+  async function send(ixs: TransactionInstruction[], signers: Keypair[], cu = o.cuLimit ?? 600_000, priority = false): Promise<string> {
     const tx = new Transaction().add(ComputeBudgetProgram.setComputeUnitLimit({ units: cu }), ...ixs);
     tx.feePayer = signers[0]!.publicKey;
     const b = await conn.getLatestBlockhash('confirmed');
@@ -146,8 +158,8 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
     tx.sign(...signers);
     const raw = tx.serialize();
     const signature = bs58.encode(tx.signature!);
-    return sendAndConfirmIdempotent(raw, signature, b.lastValidBlockHeight, {
-      send: (bytes) => sendRaw(bytes),
+    const done = await sendAndConfirmIdempotent(raw, signature, b.lastValidBlockHeight, {
+      send: (bytes) => sendRaw(bytes, priority),
       async getStatus(sig) {
         const r = await conn.getSignatureStatuses([sig]);
         const v = r.value[0];
@@ -155,6 +167,8 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
       },
       blockHeight: () => conn.getBlockHeight('confirmed'),
     });
+    o.onTx?.(done);
+    return done;
   }
   /**
    * Quote updates: preflight-simulated (program errors still throw here) but not awaited for
@@ -172,7 +186,9 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
     const raw = tx.serialize();
     for (let i = 0; ; i++) {
       try {
-        return await sendRaw(raw);
+        const sent = await sendRaw(raw);
+        o.onTx?.(sent);
+        return sent;
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);
         if (/already been processed/i.test(msg)) return bs58.encode(tx.signature!);
@@ -222,6 +238,9 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
       holders,
       closable: settled && holders === 0,
       ...(m.created_ts !== undefined ? { createdTs: Number(m.created_ts) } : {}),
+      bookOrders: (m.bid_count as number) + (m.ask_count as number),
+      openPairs: Number(m.open_pairs as bigint),
+      escrow: fromE6(m.escrow_e6 as bigint),
     };
   }
 
@@ -286,6 +305,94 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
     ...extra,
   ];
 
+  // ---------------- program-account discovery ----------------
+  // The public RPC rate-limits getProgramAccounts per IP and per method (other methods stay
+  // fine). So every scan goes through one cache per kind: a full getProgramAccounts at most every
+  // DISCOVERY_MS, and in between the known accounts are re-read with getMultipleAccounts. If a
+  // scan is refused, the known set keeps working. Only when there is no known set yet (startup)
+  // may one scan go to the send RPC (Helius) instead.
+  const DISCOVERY_MS = Number(process.env.GPA_DISCOVERY_MS ?? 120_000);
+  const SNAPSHOT_MS = 3_000;
+  interface RawAcc {
+    pubkey: PublicKey;
+    data: Buffer;
+  }
+  interface Discovery {
+    at: number;
+    keys: Map<string, PublicKey>;
+    snap?: { at: number; rows: RawAcc[] };
+  }
+  type ScanKind = 'markets' | 'users';
+  const discovery = new Map<ScanKind, Discovery>();
+  const scanSpec: Record<ScanKind, { filters: () => GetProgramAccountsFilter[]; dataSlice?: { offset: number; length: number } }> = {
+    markets: {
+      filters: () => [{ dataSize: accountSize('Market') }, { memcmp: { offset: 0, bytes: bs58.encode(discriminator('Market')) } }],
+      dataSlice: { offset: 0, length: MARKET_HEADER_BYTES },
+    },
+    users: { filters: () => userFilters() },
+  };
+  let lastScanWarn = 0;
+  /** Make a just-created account part of the known set (and drop the short-lived snapshot). */
+  function remember(kind: ScanKind, pk: PublicKey): void {
+    const d = discovery.get(kind);
+    if (d) {
+      d.keys.set(pk.toBase58(), pk);
+      d.snap = undefined;
+    }
+  }
+  function forget(kind: ScanKind): void {
+    const d = discovery.get(kind);
+    if (d) d.snap = undefined;
+  }
+  async function scan(kind: ScanKind): Promise<RawAcc[]> {
+    const spec = scanSpec[kind];
+    const now = Date.now();
+    let d = discovery.get(kind);
+    if (d?.snap && now - d.snap.at < SNAPSHOT_MS) return d.snap.rows;
+    let rows: RawAcc[] | null = null;
+    if (!d || now - d.at >= DISCOVERY_MS) {
+      const run = async (c: Connection) =>
+        (await c.getProgramAccounts(PROGRAM_ID, { commitment: 'confirmed', filters: spec.filters(), ...(spec.dataSlice ? { dataSlice: spec.dataSlice } : {}) })).map((a) => ({
+          pubkey: a.pubkey,
+          data: a.account.data,
+        }));
+      try {
+        rows = await run(conn);
+      } catch (e) {
+        if (!d && o.sendConn && isTransient(e)) {
+          o.log?.warn('program scan refused by the read RPC at startup: one scan via the send RPC', { kind });
+          rows = await run(o.sendConn);
+        } else if (!d) {
+          throw e;
+        } else {
+          d.at = now - DISCOVERY_MS + 30_000; // try discovery again in 30 s
+          if (now - lastScanWarn > 300_000) {
+            lastScanWarn = now;
+            o.log?.warn('program scan refused: using the known accounts', { kind, known: d.keys.size, err: e instanceof Error ? e.message.slice(0, 120) : String(e) });
+          }
+        }
+      }
+      if (rows) {
+        d = { at: now, keys: new Map(rows.map((r) => [r.pubkey.toBase58(), r.pubkey])) };
+        discovery.set(kind, d);
+      }
+    }
+    if (!rows) {
+      const dd = d!;
+      const keys = [...dd.keys.values()];
+      rows = [];
+      for (const c of chunks(keys, 100)) {
+        const infos = await conn.getMultipleAccountsInfo(c, { commitment: 'confirmed', ...(spec.dataSlice ? { dataSlice: spec.dataSlice } : {}) });
+        infos.forEach((inf, i) => {
+          if (inf && inf.owner.equals(PROGRAM_ID)) rows!.push({ pubkey: c[i]!, data: inf.data });
+          else if (!inf) dd.keys.delete(c[i]!.toBase58()); // closed
+        });
+      }
+    }
+    discovery.get(kind)!.snap = { at: now, rows };
+    return rows;
+  }
+
   async function toSnapshot(address: PublicKey, u: UserAccountRaw): Promise<AccountSnapshot> {
     const perps: PerpHolding[] = [];
     for (const p of u.perps) {
@@ -295,7 +402,15 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
       const m = await cachedMarket(mk.toBase58()).catch(() => null);
       // cum_funding is in 1e-12 USDC per lot; owed = (cum − snapshot) × lots (sign per program).
       const cum = m ? (m.raw.cum_funding as bigint) : p.fundingSnapshot;
-      const fundingOwed = Number((cum - p.fundingSnapshot) * p.baseLots) / 1e12;
+      // Unsettled socialized loss (program v0.3, engine/risk.rs loss_owed_e12): only the
+      // position's own side index counts; the program rounds it up to 1e-6 against the account.
+      const lossE12 = !m
+        ? 0n
+        : p.baseLots > 0n
+          ? p.baseLots * (BigInt(m.raw.cum_loss_long as bigint) - p.lossSnapLong)
+          : -p.baseLots * (BigInt(m.raw.cum_loss_short as bigint) - p.lossSnapShort);
+      const lossOwed = lossE12 > 0n ? Number((lossE12 + 999_999n) / 1_000_000n) / 1e6 : 0;
+      const fundingOwed = Number((cum - p.fundingSnapshot) * p.baseLots) / 1e12 + lossOwed;
       perps.push({ marketId: mk.toBase58(), asset, size: lotsToSize(p.baseLots, PERP_UNITS[asset]), entry: perpEntry(p, PERP_UNITS[asset]), fundingOwed });
     }
     perps.sort((a, b) => Math.abs(b.size * b.entry) - Math.abs(a.size * a.entry));
@@ -370,6 +485,7 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
       o.log?.info('sub-account created and funded', { owner: owner.publicKey.toBase58(), subId, usdc: first, sig });
       lastTopUpCheck.set(user.toBase58(), 0);
       invalidate(user);
+      remember('users', user);
       if (first < usdc) await topUp(owner, user, usdc, true);
       return user;
     }
@@ -402,11 +518,12 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
   const mmSubs = { loaded: false, byMarket: new Map<string, number>(), free: [] as number[], next: 100 };
   async function loadMmSubs(): Promise<void> {
     const mm = need(o.mm, 'mm');
-    const accs = await conn.getProgramAccounts(PROGRAM_ID, { filters: userFilters([{ memcmp: { offset: USER_OFFSETS.owner, bytes: mm.publicKey.toBase58() } }]) });
+    const mine = mm.publicKey.toBuffer();
+    const accs = (await scan('users')).filter((a) => a.data.subarray(USER_OFFSETS.owner, USER_OFFSETS.owner + 32).equals(mine));
     mmSubs.byMarket.clear();
     mmSubs.free = [];
     for (const a of accs) {
-      const u = decodeUserAccount(a.account.data);
+      const u = decodeUserAccount(a.data);
       if (u.subId < 100) continue;
       mmSubs.next = Math.max(mmSubs.next, u.subId + 1);
       if (u.legs.length === 0) mmSubs.free.push(u.subId);
@@ -434,14 +551,11 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
     cluster: o.cluster,
 
     async listMarkets() {
-      const accs = await conn.getProgramAccounts(PROGRAM_ID, {
-        filters: [{ dataSize: accountSize('Market') }, { memcmp: { offset: 0, bytes: bs58.encode(discriminator('Market')) } }],
-        dataSlice: { offset: 0, length: MARKET_HEADER_BYTES },
-      });
+      const accs = await scan('markets');
       const out: Market[] = [];
       const seen = new Set<string>();
       for (const a of accs) {
-        const raw = decodeAccountPartial<Rec>('Market', a.account.data);
+        const raw = decodeAccountPartial<Rec>('Market', a.data);
         const bot = toBot(a.pubkey, raw);
         const prev = markets.get(bot.id);
         markets.set(bot.id, { pk: a.pubkey, raw: { ...(prev?.raw ?? {}), ...raw }, bot });
@@ -473,6 +587,7 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
       );
       const sigs: string[] = [];
       for (const c of chunks(ixs, 4)) sigs.push(await send(c, [keeper], 400_000));
+      for (const m of list) remember('markets', marketPda(m.asset, m.side, toE6(m.strike), BigInt(m.expiry)));
       return sigs;
     },
 
@@ -481,6 +596,7 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
       const ix = await program.methods.closeMarket().accountsPartial({ keeper: keeper.publicKey, config, market: new PublicKey(id), rentReceiver: keeper.publicKey }).instruction();
       const sig = await send([ix], [keeper], 100_000);
       markets.delete(id);
+      forget('markets');
       return sig;
     },
 
@@ -506,28 +622,43 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
       return send([ix], [keeper], 200_000);
     },
 
-    async settleOutcomes(ids: string[], price: SettlementPrice) {
+    async settleOutcomes(ids: string[], price: SettlementPrice, opts?: { priority?: boolean }) {
       const payer = need(o.keeper ?? o.mm, 'keeper');
+      // H2 (program v0.3): only Config.assets[a].oracle may settle.
+      const want = (await oracleOf(assetId(price.asset))).toBase58();
+      if (price.priceAccount !== want) throw new Error(`settlement price account ${price.priceAccount} is not the configured oracle ${want}`);
       const ixs = await Promise.all(
         ids.map((id) => program.methods.settleOutcome().accountsPartial({ config, market: new PublicKey(id), priceUpdate: new PublicKey(price.priceAccount) }).instruction()),
       );
       let last = '';
-      for (const c of chunks(ixs, 6)) last = await send(c, [payer], 300_000);
+      for (const c of chunks(ixs, 6)) last = await send(c, [payer], 300_000, opts?.priority === true);
       return last;
+    },
+
+    async settlementOf(id: string) {
+      const info = await conn.getAccountInfo(new PublicKey(id), { commitment: 'confirmed', dataSlice: { offset: 0, length: MARKET_HEADER_BYTES } });
+      if (!info) return null;
+      const raw = decodeAccountPartial<Rec>('Market', info.data);
+      const pt = Number(raw.settle_publish_time as bigint);
+      return pt > 0 ? { publishTime: pt, price: fromE6(raw.settle_price_e6 as bigint) } : null;
     },
 
     async claimAll(id) {
       const payer = need(o.keeper ?? o.mm, 'keeper');
       const market = new PublicKey(id);
       const holders = new Map<string, PublicKey>();
-      // A leg sits in one of the leg slots: memcmp the market key at each slot offset.
-      const slots = (accountSize('UserAccount') - USER_OFFSETS.legs) / LEG_SIZE;
-      for (let i = 0; i < Math.floor(slots); i++) {
-        const accs = await conn.getProgramAccounts(PROGRAM_ID, {
-          filters: userFilters([{ memcmp: { offset: USER_OFFSETS.legs + i * LEG_SIZE, bytes: market.toBase58() } }]),
-          dataSlice: { offset: 0, length: 0 },
-        });
-        for (const a of accs) holders.set(a.pubkey.toBase58(), a.pubkey);
+      // A leg sits in one of the leg slots: compare the market key at each slot offset
+      // (one cached user scan instead of one getProgramAccounts per slot).
+      const slots = Math.floor((accountSize('UserAccount') - USER_OFFSETS.legs) / LEG_SIZE);
+      const key = market.toBuffer();
+      for (const a of await scan('users')) {
+        for (let i = 0; i < slots; i++) {
+          const off = USER_OFFSETS.legs + i * LEG_SIZE;
+          if (a.data.subarray(off, off + 32).equals(key)) {
+            holders.set(a.pubkey.toBase58(), a.pubkey);
+            break;
+          }
+        }
       }
       const ixs = await Promise.all([...holders.values()].map((user) => program.methods.claim().accountsPartial({ market, user }).instruction()));
       for (const c of chunks(ixs, 8)) await send(c, [payer], 400_000);
@@ -617,30 +748,52 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
       return toSnapshot(user, u);
     },
 
-    async listAccounts() {
-      const accs = await conn.getProgramAccounts(PROGRAM_ID, { filters: userFilters([{ memcmp: { offset: USER_OFFSETS.hasPerp, bytes: bs58.encode(Buffer.from([1])) } }]) });
-      return Promise.all(accs.map((a) => toSnapshot(a.pubkey, decodeUserAccount(a.account.data))));
+    async keeperBalance() {
+      return o.keeper ? (await conn.getBalance(o.keeper.publicKey, 'confirmed')) / 1e9 : Number.NaN;
+    },
+
+    async listAccounts(opts?: { all?: boolean }) {
+      const accs = (await scan('users')).filter((a) => opts?.all === true || a.data[USER_OFFSETS.hasPerp] === 1);
+      return Promise.all(accs.map((a) => toSnapshot(a.pubkey, decodeUserAccount(a.data))));
     },
 
     async liquidate(address) {
       const keeper = need(o.keeper, 'keeper');
       const target = new PublicKey(address);
-      const tu = await fetchUser(target);
-      if (!tu) throw new Error(`target ${address} missing`);
-      const p = [...tu.perps].filter((x) => x.baseLots !== 0n).sort((a, b) => Number((b.baseLots < 0n ? -b.baseLots : b.baseLots) - (a.baseLots < 0n ? -a.baseLots : a.baseLots)))[0];
-      if (!p) throw new Error(`target ${address} has no perp`);
-      const asset = assetFromId(p.assetId);
       const liquidator = await ensureSub(keeper, 1, o.liquidatorUsdc ?? 20_000);
-      const lu = await fetchUser(liquidator);
-      const remaining = new Map<string, AccountMeta>();
-      for (const meta of [...(await marginAccounts(tu)), ...(await marginAccounts(lu, [p.assetId]))]) remaining.set(meta.pubkey.toBase58(), meta);
-      const maxLots = p.baseLots < 0n ? -p.baseLots : p.baseLots;
-      const ix = await program.methods
-        .liquidate(bn(maxLots))
-        .accountsPartial({ liquidatorOwner: keeper.publicKey, config, liquidator, target, perpMarket: perpMarketPda(asset), vault: vaultPda(), insurance: insurancePda(), tokenProgram: TOKEN_PROGRAM })
-        .remainingAccounts([...remaining.values()])
-        .instruction();
-      return send([ix], [keeper], 1_000_000);
+      // Program v0.3 (H1): insurance and socialized loss only cover a deficit once the target
+      // holds no perp on ANY asset. So liquidate every perp, largest first, while the program
+      // still allows it (it answers NotLiquidatable once the account is healthy again).
+      const sigs: string[] = [];
+      for (let round = 0; round < 4; round++) {
+        invalidate(target);
+        const tu = await fetchUser(target);
+        if (!tu) throw new Error(`target ${address} missing`);
+        const abs = (x: bigint) => (x < 0n ? -x : x);
+        const p = [...tu.perps].filter((x) => x.baseLots !== 0n).sort((a, b) => Number(abs(b.baseLots) - abs(a.baseLots)))[0];
+        if (!p) break;
+        const asset = assetFromId(p.assetId);
+        invalidate(liquidator);
+        const lu = await fetchUser(liquidator);
+        const remaining = new Map<string, AccountMeta>();
+        for (const meta of [...(await marginAccounts(tu)), ...(await marginAccounts(lu, [p.assetId]))]) remaining.set(meta.pubkey.toBase58(), meta);
+        const ix = await program.methods
+          .liquidate(bn(abs(p.baseLots)))
+          .accountsPartial({ liquidatorOwner: keeper.publicKey, config, liquidator, target, perpMarket: perpMarketPda(asset), vault: vaultPda(), insurance: insurancePda(), tokenProgram: TOKEN_PROGRAM })
+          .remainingAccounts([...remaining.values()])
+          .instruction();
+        try {
+          sigs.push(await send([ix], [keeper], 1_000_000));
+        } catch (e) {
+          const msg = e instanceof Error ? e.message : String(e);
+          if (sigs.length && /0x1783|6019|NotLiquidatable/.test(msg)) break; // healthy again
+          throw e;
+        }
+        invalidate(target, liquidator);
+      }
+      if (!sigs.length) throw new Error(`target ${address} has no perp`);
+      if (sigs.length > 1) o.log?.info('liquidation: several perps closed', { target: address, sigs });
+      return sigs[0]!;
     },
 
     async unwindLiquidatorInventory() {
@@ -696,25 +849,54 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
       const remaining = new Map<string, AccountMeta>();
       for (const meta of await marginAccounts(u, [assetId(mo.bot.asset)])) remaining.set(meta.pubkey.toBase58(), meta);
       remaining.set(toId, { pubkey: mn.pk, isSigner: false, isWritable: false });
-      const ix = await program.methods
-        .rollProtection({ closePriceTicks: bn(yesHeld ? 1 : 99), openPriceTicks: bn(yesHeld ? 99 : 1), contracts: bn(0) })
-        .accountsPartial({ keeper: keeper.publicKey, config, user, oldMarket: mo.pk, newMarket: mn.pk })
-        .remainingAccounts([...remaining.values(), ...makers.values()])
-        .instruction();
-      const sig = await send([ix], [keeper], 600_000);
-      invalidate(user, mo.pk, mn.pk);
+      // Program M2: the expiring leg may only be closed at >= 90% of its model value. The limit is
+      // set from the same model (program σ, oracle now) at 92%, so small differences pass; the
+      // open side stays "any price" (the user's per-leg premium cap is enforced on chain).
+      if (mo.bot.kind !== 'outcome') throw new Error(`${fromId} is not an outcome market`);
+      const ob = mo.bot;
+      const spotNow = (await readPriceUpdate(conn, ob.asset, await oracleOf(assetId(ob.asset)))).price;
+      const sig0 = ob.sigma ?? (await engine.getSigma(ob.asset));
+      const closeTicks = rollCloseTicks(yesHeld, { spot: spotNow, strike: ob.strike, sigma: sig0, tauSeconds: ob.expiry - Date.now() / 1000, side: ob.side });
+      const build = (close: number) =>
+        program.methods
+          .rollProtection({ closePriceTicks: bn(close), openPriceTicks: bn(yesHeld ? 99 : 1), contracts: bn(0) })
+          .accountsPartial({ keeper: keeper.publicKey, config, user, oldMarket: mo.pk, newMarket: mn.pk })
+          .remainingAccounts([...remaining.values(), ...makers.values()])
+          .instruction();
+      let sig: string;
       try {
-        const tx = await conn.getTransaction(sig, { commitment: 'confirmed', maxSupportedTransactionVersion: 0 });
+        sig = await send([await build(closeTicks)], [keeper], 600_000);
+      } catch (e) {
+        // Still below the program's floor (model drift): roll without selling the old leg; it
+        // settles at expiry and the holder claims its value then.
+        if (!/0x177a|"Custom":\s*6010|Custom: 6010|BadPrice/.test(e instanceof Error ? e.message : String(e))) throw e;
+        o.log?.warn('roll: close below the 90% model floor; rolling without closing the old leg', { account, closeTicks });
+        sig = await send([await build(0)], [keeper], 600_000);
+      }
+      invalidate(user, mo.pk, mn.pk);
+      // The outcome is in the program's events: ProtectionRolled or RollSkipped.
+      let result: RollResult = { sig, rolled: true };
+      try {
+        let tx = null;
+        for (let i = 0; i < 4 && !tx; i++) {
+          tx = await conn.getTransaction(sig, { commitment: 'confirmed', maxSupportedTransactionVersion: 0 });
+          if (!tx) await new Promise((r) => setTimeout(r, 1000));
+        }
         const parser = new EventParser(PROGRAM_ID, new BorshCoder(idlJson as unknown as Abhaya));
         for (const ev of parser.parseLogs(tx?.meta?.logMessages ?? [])) {
-          if (ev.name !== 'protectionRolled' && ev.name !== 'rollSkipped' && ev.name !== 'ProtectionRolled' && ev.name !== 'RollSkipped') continue;
+          const name = ev.name.toLowerCase();
+          if (name !== 'protectionrolled' && name !== 'rollskipped') continue;
           const data = Object.fromEntries(Object.entries(ev.data as Rec).map(([k, v]) => [k, v instanceof PublicKey ? v.toBase58() : BN.isBN(v) ? (v as BN).toString() : v]));
-          (ev.name.toLowerCase().includes('skipped') ? o.log?.warn : o.log?.info)?.(`roll: ${ev.name}`, { sig, ...data });
+          if (name === 'rollskipped') {
+            result = { sig, rolled: false, reason: Number(data.reason), estPremium: Number(data.est_premium_e6 ?? data.estPremiumE6) / 1e6, maxPremium: Number(data.max_premium_e6 ?? data.maxPremiumE6) / 1e6 };
+          } else {
+            result = { sig, rolled: true, premium: Number(data.premium_e6 ?? data.premiumE6) / 1e6 };
+          }
         }
       } catch (e) {
         o.log?.warn('roll: could not read events', { sig, err: e instanceof Error ? e.message : String(e) });
       }
-      return sig;
+      return result;
     },
   };
   return engine;
