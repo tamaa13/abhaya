@@ -6,7 +6,7 @@ const KEY = "abhaya-seen";
 
 /**
  * First visit only: one hairline (the liquidation line) draws across the screen, the real 10 Oct 2025 SOL line runs
- * and plunges through it, the lower line (with protection) draws and holds; then the screen opens onto the hero, whose
+ * (green where it rose, red where it fell) and plunges through it, the lower line (with protection) draws and holds; then the screen opens onto the hero, whose
  * photograph is the same three things as an object. No spinner. Skipped on later visits and under reduced motion.
  */
 export function Loader({ tape }: { tape: LandingTape }) {
@@ -34,7 +34,7 @@ export function Loader({ tape }: { tape: LandingTape }) {
 
   if (phase === "gone") return null;
   const y = (p: number) => 100 - ((p - tape.lo) / (tape.hi - tape.lo)) * 100;
-  const d = tape.points.map(([x, p], i) => `${i ? "L" : "M"}${(x * 100).toFixed(2)},${y(p).toFixed(2)}`).join("");
+  const path = (points: [number, number][]) => points.map(([x, p], i) => `${i ? "L" : "M"}${(x * 100).toFixed(2)},${y(p).toFixed(2)}`).join("");
   const run = phase !== "wait";
 
   return (
@@ -49,7 +49,10 @@ export function Loader({ tape }: { tape: LandingTape }) {
           <>
             <span className="ld-line absolute inset-x-0 h-px bg-fg/55" style={{ top: `${y(tape.bare)}%` }} />
             <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="ld-path absolute inset-0 size-full overflow-visible">
-              <path d={d} fill="none" stroke="var(--fg)" strokeWidth="1.5" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+              {/* one colour per swing, as the block in the photograph is cut: green rose, red fell */}
+              {tape.swings.map((s, i) => (
+                <path key={i} d={path(s.points)} fill="none" stroke={s.up ? "var(--up)" : "var(--down)"} strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+              ))}
             </svg>
             <span className="ld-floor absolute inset-x-0 h-px bg-fg" style={{ top: `${y(tape.covered)}%` }} />
           </>

@@ -1,9 +1,11 @@
-// MOCK SOURCE: the last three hours of one-minute closes from Coinbase, to draw the chart before the first live tick.
+// MOCK SOURCE: the last three hours of one-minute candles from Coinbase, to draw the chart before the first live tick.
 
 import { NextResponse, type NextRequest } from "next/server";
 
 const PRODUCT = { SOL: "SOL-USD", BTC: "BTC-USD" } as const;
-const cache = new Map<string, { at: number; points: [number, number][] }>();
+/** [time ms, open, high, low, close] */
+type Candle = [number, number, number, number, number];
+const cache = new Map<string, { at: number; candles: Candle[] }>();
 
 export async function GET(req: NextRequest) {
   const asset = req.nextUrl.searchParams.get("asset") === "BTC" ? "BTC" : "SOL";
@@ -17,12 +19,12 @@ export async function GET(req: NextRequest) {
       { headers: { "User-Agent": "generic-client" }, cache: "no-store", signal: AbortSignal.timeout(5000) },
     );
     if (!r.ok) throw new Error(String(r.status));
-    // [time s, low, high, open, close, volume], newest first
+    // Coinbase rows: [time s, low, high, open, close, volume], newest first
     const rows = (await r.json()) as number[][];
-    const body = { at: Date.now(), points: rows.map((c) => [c[0] * 1000, c[4]] as [number, number]).reverse() };
+    const body = { at: Date.now(), candles: rows.map((c) => [c[0] * 1000, c[3], c[2], c[1], c[4]] as Candle).reverse() };
     cache.set(asset, body);
     return NextResponse.json(body);
   } catch {
-    return hit ? NextResponse.json(hit) : NextResponse.json({ at: Date.now(), points: [] });
+    return hit ? NextResponse.json(hit) : NextResponse.json({ at: Date.now(), candles: [] });
   }
 }

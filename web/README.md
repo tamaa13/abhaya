@@ -119,7 +119,17 @@ To do before submission.
 Tokens, type scale, rules and motion come from the Canary Court site (same owner). Fonts: Apfel Grotezk (SIL OFL,
 `src/fonts/OFL.txt`) and Erode (served by Fontshare).
 
-The hero photograph (`public/hero/wick.webp`) is rendered by `assets/blender/hero.py` (Blender 5.2, Cycles): the real
-SOL tape of 10 Oct 2025 as a machined strip, a dark plate at the unprotected liquidation level and a brass rail at the
-protected one. The script reads ab-bots' fixture and imports materials and lights from the Canary Court repo, so it
-does not run from this repo alone yet. `concepts*.py` are earlier, rejected rounds.
+The hero photograph (`public/hero/wick.webp`) is rendered by `assets/blender/hero.py` (Blender 5.2, Cycles; variant B,
+picked by Tama): the real SOL tape of 10 Oct 2025 milled as a block of anodised aluminium, in slabs coloured by the
+direction of each swing (green rose, red fell; muted oxide tones), cut by a smoked-glass plate at the unprotected
+liquidation level and standing on a brass rail at the protected one. Studio light only: no emissive material, no glow,
+no compositing. The two levels are read from `assets/blender/levels.json`, which `scripts/hero-levels.ts` writes from
+the same evidence the landing quotes, so the picture and the page cannot disagree; re-run both when the engine's or the
+bots' rules change. The script imports materials and lights from the Canary Court repo and reads the fixture from
+`bots/fixtures`, so it does not run from `web/` alone yet. `concepts*.py` are earlier, rejected rounds.
+
+Charts: price direction is the only thing colour encodes (tokens `--up` / `--down` in `globals.css`). Both pairs passed
+the palette validator on every ground they sit on (lightness band, chroma floor, 3:1 contrast, separation under
+simulated deuteranopia and protanopia: 9.1 light, 11.7 dark, target 8). It is never colour alone: up candles are
+hollow, down candles are filled. Levels, labels and numbers stay in ink. Charts have a hover and keyboard readout and
+a table of the same data.

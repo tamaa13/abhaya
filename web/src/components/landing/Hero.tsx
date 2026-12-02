@@ -19,7 +19,9 @@ export function Hero({ tape }: { tape: LandingTape }) {
           className="absolute bottom-0 right-0 h-[112%] w-auto max-w-none object-cover max-lg:h-[46%] max-lg:left-[-55%] lg:left-[26%] lg:h-full lg:w-[82%]"
           style={{ objectPosition: "58% 60%" }}
         />
-        <div className="absolute inset-0 bg-[linear-gradient(90deg,var(--bg)_0%,var(--bg)_24%,rgb(18_18_20/0.72)_44%,rgb(18_18_20/0)_70%)] max-lg:bg-[linear-gradient(180deg,var(--bg)_0%,var(--bg)_56%,rgb(18_18_20/0)_74%)]" />
+        <div className="absolute inset-0 bg-[linear-gradient(90deg,var(--bg)_0%,var(--bg)_40%,rgb(18_18_20/0.55)_48%,rgb(18_18_20/0)_58%)] max-lg:bg-[linear-gradient(180deg,var(--bg)_0%,var(--bg)_56%,rgb(18_18_20/0)_74%)]" />
+        {/* a scrim under the nav, so nothing in the photograph sits behind its words */}
+        <div className="absolute inset-x-0 top-0 h-28 bg-[linear-gradient(180deg,var(--bg)_0%,rgb(18_18_20/0.85)_45%,rgb(18_18_20/0)_100%)]" />
       </div>
 
       <header className="wrap flex h-[var(--header-h)] items-center justify-between gap-6">
@@ -60,8 +62,8 @@ export function Hero({ tape }: { tape: LandingTape }) {
 
         {/* what the photograph is, in the mono voice */}
         <dl className="enter mt-[clamp(28px,6vh,72px)] grid max-w-[720px] grid-cols-2 gap-x-8 gap-y-4 border-t border-rule pt-4 sm:grid-cols-4" style={{ ["--d" as string]: "960ms" }}>
-          <Cap k="The line">SOL, 10 Oct 2025</Cap>
-          <Cap k="Dark plate">Liquidated at {price("SOL", tape.bare)}</Cap>
+          <Cap k="The block">SOL, 10 Oct 2025. Green rose, red fell.</Cap>
+          <Cap k="Glass plate">Liquidated at {price("SOL", tape.bare)}</Cap>
           <Cap k="Brass rail">With protection: {price("SOL", tape.covered)}</Cap>
           <Cap k="The low">
             {price("SOL", tape.low)}.{tape.held ? " It held." : ""}

@@ -10,8 +10,8 @@ import { payoff, quote, type Side } from "@/lib/engine/quote";
 import { cents, left, lev, pct, pctSigned, price as fmtPrice, size as fmtSize, usd, when } from "@/lib/format";
 import { usePrices } from "@/lib/prices/store";
 import { requestSignIn, useSession } from "@/lib/session";
+import { CandleChart, type Level } from "./CandleChart";
 import { PayoffChart } from "./PayoffChart";
-import { PriceChart, type Level } from "./PriceChart";
 
 export function TradeView({ asset }: { asset: Asset }) {
   const prices = usePrices();
@@ -146,10 +146,10 @@ export function TradeView({ asset }: { asset: Asset }) {
         <div className="max-lg:order-3">
           <Rule strong className="lg:mt-6" />
           <div className="mt-6">
-            <PriceChart asset={asset} trail={prices.trail[asset]} levels={levels} band={band} />
+            <CandleChart asset={asset} candles={prices.candles[asset]} levels={levels} band={band} />
           </div>
           <p className="mt-4 max-w-[58ch] text-[14px] leading-snug text-fg-2">
-            The two lines are where this order would be liquidated: without protection, and with it. The hatched band between them is the room protection buys.
+            The two lines are where this order would be liquidated: without protection, and with it. The hatched band between them is the room protection buys. An arrow marks a line that lies beyond the chart.
           </p>
 
           <Rule className="mt-10" />
@@ -267,7 +267,7 @@ export function TradeView({ asset }: { asset: Asset }) {
             <Label className={cx("transition-colors duration-300", !protect && "text-fg")}>Without</Label>
             <Label className={cx("transition-colors duration-300", protect && "text-fg")}>With protection</Label>
           </div>
-          <Row k="Margin required" a={q ? usd(q.without.margin, true) : "—"} b={w ? usd(w.margin, true) : "—"} on={protect} />
+          <Row k="Minimum margin" a={q ? usd(q.without.margin, true) : "—"} b={w ? usd(w.margin, true) : "—"} on={protect} />
           <Row
             k="Liquidation price"
             a={q ? (q.without.allowed ? (q.without.liquidation !== null ? fmtPrice(asset, q.without.liquidation) : "none") : `max ${lev(plain)}`) : "—"}

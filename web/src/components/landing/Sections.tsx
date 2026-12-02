@@ -81,7 +81,7 @@ export function Sections({ n }: { n: Night }) {
             <Label>Without</Label>
             <Label className="text-fg">With protection</Label>
           </div>
-          <Line k="Margin required" a={usd(q.without.margin, true)} b={usd(p.margin, true)} />
+          <Line k="Minimum margin" a={usd(q.without.margin, true)} b={usd(p.margin, true)} />
           <Line k="Liquidation price" a={price(a, q.without.liquidation!)} b={p.liquidation !== null ? price(a, p.liquidation) : "none"} />
           <Line k="Room before liquidation" a={pct(q.without.room!)} b={p.room !== null ? pct(p.room) : "—"} />
           <Line k={`Protection, for ${hours} hours`} a="—" b={`${usd(p.cost, true)} (${pct(p.cost / q.notional, 2)})`} />
@@ -117,7 +117,7 @@ export function Sections({ n }: { n: Night }) {
               <caption className="label pb-3 text-left text-fg-2">Every strike listed that evening, priced by the same rule</caption>
               <thead>
                 <tr className="border-y border-rule">
-                  {["Strike", "Contracts", "Cost", "Margin required", "Liquidation", "After that night"].map((h) => (
+                  {["Strike", "Contracts", "Cost", "Minimum margin", "Liquidation", "After that night"].map((h) => (
                     <th key={h} className="label py-2.5 pr-6 font-normal text-fg-2">
                       {h}
                     </th>

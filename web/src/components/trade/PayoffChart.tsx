@@ -2,12 +2,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Asset } from "@/lib/engine/params";
 import type { PayoffPoint } from "@/lib/engine/quote";
-import { price as fmtPrice, usd } from "@/lib/format";
+import { price as fmtPrice, usd, usdSigned } from "@/lib/format";
 
 /** Profit or loss when the protection ends, across prices: the perp alone (dashed) and with protection (solid). */
 export function PayoffChart({ asset, points, entry, strike, protect }: { asset: Asset; points: PayoffPoint[]; entry: number; strike: number; protect: boolean }) {
   const box = useRef<HTMLDivElement>(null);
   const [w, setW] = useState(0);
+  const [at, setAt] = useState<number | null>(null);
   const H = 210;
   useEffect(() => {
     const el = box.current;
@@ -38,8 +39,55 @@ export function PayoffChart({ asset, points, entry, strike, protect }: { asset: 
     return { x, y, without: line("without"), with: line("with"), lo, hi, x0, x1, plotR: w - padR };
   }, [w, points]);
 
+  const hovered = g && at !== null ? points[Math.max(0, Math.min(points.length - 1, at))] : null;
   return (
-    <div ref={box} className="w-full" style={{ height: H }}>
+    <div
+      ref={box}
+      className="relative w-full outline-offset-4"
+      style={{ height: H }}
+      tabIndex={0}
+      role="group"
+      aria-label="Profit or loss by closing price. Arrow keys move along the price."
+      onPointerMove={(e) => {
+        if (!g) return;
+        const r = e.currentTarget.getBoundingClientRect();
+        const f = (e.clientX - r.left) / g.plotR;
+        setAt(f >= 0 && f <= 1 ? Math.round(f * (points.length - 1)) : null);
+      }}
+      onPointerLeave={() => setAt(null)}
+      onFocus={() => at === null && setAt(Math.floor(points.length / 2))}
+      onBlur={() => setAt(null)}
+      onKeyDown={(e) => {
+        if (e.key === "ArrowLeft") setAt((v) => Math.max(0, (v ?? 0) - 1));
+        else if (e.key === "ArrowRight") setAt((v) => Math.min(points.length - 1, (v ?? 0) + 1));
+        else if (e.key === "Escape") setAt(null);
+        else return;
+        e.preventDefault();
+      }}
+    >
+      {g && hovered && (
+        <div className="pointer-events-none absolute top-0 z-10 border border-rule-strong bg-raised px-3 py-2" style={g.x(hovered.price) > g.plotR - 230 ? { right: `calc(100% - ${g.x(hovered.price) - 10}px)` } : { left: g.x(hovered.price) + 10 }}>
+          <span className="font-mono text-[11px] text-fg-2">
+            if {asset} ends at {fmtPrice(asset, hovered.price)}
+          </span>
+          <dl className="mt-1.5 grid grid-cols-[auto_auto] items-center gap-x-4 gap-y-0.5">
+            <dt className="inline-flex items-center gap-2 text-[12px] text-fg-2">
+              <svg width="16" height="2" aria-hidden>
+                <line x1="0" x2="16" y1="1" y2="1" stroke="var(--fg)" strokeOpacity="0.55" strokeWidth="1.25" strokeDasharray="4 4" />
+              </svg>
+              Position alone
+            </dt>
+            <dd className="tabular text-right text-[13px] font-medium text-fg">{usdSigned(hovered.without)}</dd>
+            <dt className="inline-flex items-center gap-2 text-[12px] text-fg-2">
+              <svg width="16" height="2" aria-hidden>
+                <line x1="0" x2="16" y1="1" y2="1" stroke="var(--fg)" strokeWidth="1.75" />
+              </svg>
+              With protection
+            </dt>
+            <dd className="tabular text-right text-[13px] font-medium text-fg">{usdSigned(hovered.with)}</dd>
+          </dl>
+        </div>
+      )}
       {g && (
         <svg width={w} height={H} className="block overflow-visible" role="img" aria-label="Profit or loss at the end of the protection, without and with protection">
           <line x1="0" x2={g.plotR} y1={g.y(0)} y2={g.y(0)} stroke="var(--rule-strong)" />
@@ -63,6 +111,7 @@ export function PayoffChart({ asset, points, entry, strike, protect }: { asset: 
               pays {strike < entry ? "below" : "above"} {fmtPrice(asset, strike)}
             </text>
           </g>
+          {hovered && <line x1={g.x(hovered.price)} x2={g.x(hovered.price)} y1="6" y2={H - 26} stroke="var(--fg)" strokeOpacity="0.45" />}
           <path d={g.without} fill="none" stroke="var(--fg)" strokeOpacity="0.55" strokeWidth="1.25" strokeDasharray="4 4" />
           <path d={g.with} fill="none" stroke="var(--fg)" strokeWidth={protect ? 1.75 : 1} strokeOpacity={protect ? 1 : 0.35} strokeLinejoin="round" style={{ transition: "stroke-opacity 400ms var(--ease-out)" }} />
         </svg>

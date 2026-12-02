@@ -3,12 +3,13 @@
 // 20:00 UTC. Computed once, on the server.
 
 import { SOURCE, type Night } from "@/lib/evidence/oct10";
+import { swings } from "@/lib/evidence/swings";
 
 export type LandingTape = {
   /** [x 0..1, open, high, low, close] per minute */
   candles: [number, number, number, number, number][];
-  /** [x 0..1, price]: closes, with the night's low itself */
-  points: [number, number][];
+  /** the line in swings: [x 0..1, price] points per swing, and whether the price rose over it */
+  swings: { points: [number, number][]; up: boolean }[];
   entry: number;
   bare: number;
   covered: number;
@@ -25,17 +26,14 @@ export function landingTape(n: Night): LandingTape {
   const to = Date.UTC(2025, 9, 10, 22, 30);
   const bars = n.bars.filter((b) => b.t >= from && b.t <= to);
   const lowBar = bars.reduce((a, b) => (b.low < a.low ? b : a));
-  const points: [number, number][] = [];
-  for (const b of bars) {
-    const x = (b.t - from) / (to - from);
-    if (b === lowBar) points.push([x - 0.5 / bars.length, b.low]);
-    points.push([x, b.close]);
-  }
+  // one point per minute: its close, and for the minute of the low, the low itself (as the hero's block is cut)
+  const line: [number, number][] = bars.map((b) => [(b.t - from) / (to - from), b === lowBar ? b.low : b.close]);
+  const parts = swings(line.map((p) => p[1])).map((s) => ({ points: line.slice(s.from, s.to + 1), up: s.up }));
   const bare = n.quote.without.liquidation!;
   const covered = n.protection.liquidation ?? lowBar.low * 0.9;
   return {
     candles: bars.map((b) => [(b.t - from) / (to - from), b.open, b.high, b.low, b.close]),
-    points,
+    swings: parts,
     entry: n.price,
     bare,
     covered,
