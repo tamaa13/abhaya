@@ -30,6 +30,7 @@ async function pass(): Promise<void> {
   for (const a of ASSETS) {
     try {
       const est = await estimateSigma(a, now);
+      if (est.fellBackFrom) log.warn('σ source fell back (disclosed in the README)', { asset: a, used: est.source, failed: est.fellBackFrom.map((x) => x.slice(0, 200)) });
       // Staleness comes from the on-chain sigma_updated_ts, so a restart can't skip a refresh.
       const state = await engine.getSigmaState(a).catch(() => null);
       const current = state?.sigma ?? null;
