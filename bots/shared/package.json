@@ -1,0 +1,11 @@
+{
+  "name": "@abhaya/shared",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Pure TypeScript math shared by the Abhaya bots and web app: outcome fair value, margin credit, realized vol, strike ladders. No Node or browser APIs.",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts"
+  }
+}

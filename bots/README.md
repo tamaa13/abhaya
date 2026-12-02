@@ -1,0 +1,250 @@
+# Abhaya bots
+
+Off-chain services for Abhaya, written in TypeScript and run on Node 24 with pnpm:
+
+| Service | What it does | Entry |
+|---|---|---|
+| **keeper** | Lists outcome markets on schedule (Predict hourly; Protect daily + weekly; 10-minute demo series with `DEMO_MODE=1`). Settles them at expiry with the Pyth price, cranks hourly funding, scans for liquidations, auto-rolls opted-in protection, and closes settled markets to reclaim rent. | `src/keeper/main.ts` |
+| **mm** | Market maker. Quotes SOL-PERP and BTC-PERP around Pyth with inventory limits, and quotes every outcome book around the lognormal fair value ± a spread. | `src/mm/main.ts` |
+| **vol** | Posts σ per asset: 30-day realized vol of hourly closes. | `src/vol/main.ts` |
+| **replay** | Drives the **"Replay 10 Oct 2025"** markets with real historical prices on a replay clock. | `src/replay/main.ts` |
+| **@abhaya/shared** | Pure math that `web/` imports too: outcome fair value, margin credit, the reference scenario margin, realized vol, strike ladders, expiry schedule and Pyth feed IDs. | `shared/src/index.ts` |
+
+## Status (be precise about what runs today)
+
+- **Runs today, against real devnet prices, with `--dry-run`:** every service. Dry-run uses `SimEngine`, an in-memory stand-in for the program (see [Mocks](#mocks-and-fallbacks)). It records what the bots *would* send. It does no matching and no margin.
+- **Pending:** the Anchor adapter (`ENGINE=anchor`, the default). It lands when ab-program publishes the IDL. Until then `ENGINE=anchor` exits with an explicit error (`src/chain/index.ts`). The bots code against `src/chain/engine.ts`, so the adapter is a thin translation layer.
+- **Tests:** `pnpm test` runs 49 tests, covering the shared math, keeper planning, settlement, MM quoting, the replay player and the cluster guard.
+
+## Quick start
+
+```sh
+cd bots
+pnpm install
+cp .env.example .env          # all optional for dry-run; never commit .env
+pnpm test && pnpm typecheck
+
+pnpm keeper --dry-run         # lists the upcoming ladders off live devnet prices (50 markets at 14:08Z on 2 Dec), then settles as expiries pass
+pnpm mm --dry-run             # quotes the two perps (SimEngine has no outcome markets of its own)
+pnpm vol --dry-run --once     # σ from Coinbase hourly closes
+REPLAY_SPEED=900 pnpm replay --dry-run   # whole 2-hour replay in ~8 s
+
+pnpm spike:pyth               # Pyth feed IDs, Hermes latest/historical (key), devnet sponsored feeds
+pnpm sample:sponsored 90      # measure the sponsored-feed update cadence
+pnpm fixture:replay           # re-fetch the 10–11 Oct 2025 fixtures + cross-check report
+```
+
+Every service refuses to run unless the RPC's genesis hash is devnet or a local validator; mainnet and testnet are rejected (`src/lib/cluster.ts:18`). Logs are one JSON object per line.
+
+## Services
+
+### keeper
+
+**Command:** `pnpm keeper [--dry-run]`. The tick runs every `KEEPER_TICK_MS` (default 5000). The logic is in `src/keeper/tick.ts`.
+
+**1. Listing** (`src/keeper/plan.ts:64`)
+- Each ladder has 5 strikes per asset per expiry, centered on spot at listing time.
+- Strike steps are 0.5σ√τ (Predict) or 0.75σ√τ (Protect).
+- Strikes never move after listing.
+- There is one market per strike:
+  - In the merged YES/NO book, "above K" YES is "below K" NO, so listing both would split liquidity.
+  - Protect ladders use "below K" at or under the center (protects longs) and "above K" over it (protects shorts).
+- The listing unit is (asset, expiry). Friday 08:00 UTC is both a daily and a weekly expiry; their ladders are merged and labelled `protect-weekly`. Without this, identical market PDAs would collide. The keeper dry run found exactly that collision.
+- Expiries (`shared/src/schedule.ts`):
+
+  | Series | Expiry | Enabled |
+  |---|---|---|
+  | Predict hourly | every :00 | always |
+  | Protect daily | 08:00 UTC (15:00 WIB) | always |
+  | Protect weekly | Friday 08:00 UTC | always |
+  | Demo | every 10 min | only with `DEMO_MODE=1` |
+
+**2. Settlement** (`src/keeper/settlement.ts`)
+- The keeper settles on the **first** update with `publish_time ≥ T` that it sees, read from the Pyth-sponsored devnet price account.
+- If that update is later than T+120 s, it still settles, with the program's `late` flag and an event. That happens when the keeper was down or there was an RPC gap.
+- **No admin-entered prices, ever.**
+- If the feed itself is stale for more than 30 minutes, the keeper logs an error. Only then may the admin pause the market, on the program side.
+
+**3. Funding.** Every live perp is cranked once per hour boundary.
+
+**4. Liquidations** (`src/keeper/risk.ts`)
+- A pre-filter using the shared margin model picks accounts with equity < MM, worst first, at most 5 per tick. The program re-checks each one.
+- Replay accounts are skipped here; the replay service values them at replay prices.
+
+**5. Auto-roll**
+- Only for accounts that opted in on-chain.
+- Protection is rolled within the last 10% of its period (at least 2 minutes) before expiry, and only while the perp it protects is still open.
+- It rolls into the **nearest** next protect expiry, at the listed strike nearest the original. Coverage stays continuous at the lowest premium, so a weekly position can roll into a daily one.
+- The program enforces the user's max premium per contract.
+
+**6. Close.** Settled, closable markets are closed to reclaim devnet rent.
+
+### mm
+
+**Command:** `pnpm mm [--dry-run]`. The tick runs every `MM_TICK_MS` (default 3000). The logic is in `src/mm/tick.ts` and `src/mm/quotes.ts`.
+
+**Perps**
+- 3 levels per side around the Pyth price.
+- The half-spread is the larger of 5 bps (SOL) / 3 bps (BTC) and 1.5× the Pyth confidence.
+- Quotes skew against inventory, and the side that grows inventory is switched off at the limit.
+
+**Outcomes**
+- 2 levels per side around `yesFairValue`, at the 0.01 tick, clamped to [0.01, 0.99].
+- The spread widens with |Δ|·S·0.2% (near the strike, near expiry).
+- Deep out-of-the-money contracts get one-sided quotes.
+- All quotes are pulled 30 s before expiry.
+
+**Requoting**
+- A market is requoted only when its quote set changed, and no sooner than every 3 s (perps) or 10 s (outcomes).
+- If the asset's price is older than 150 s, all of its quotes are pulled.
+- All quotes are cancelled on shutdown.
+
+**Accounts.** The MM uses **one sub-account per market**: PDA `["user", owner, sub_id]`, approved by the PM on 2 Dec 2026. A UserAccount holds only 1 perp and ≤8 outcome positions, and the MM is the counterparty on every book.
+
+### vol
+
+**Command:** `pnpm vol [--once] [--dry-run]`. It runs hourly; the logic is in `src/vol/estimate.ts`.
+
+- **Estimate:** σ is the 30-day realized vol of hourly closes: sample stdev of log returns, annualized ×√8760.
+- **Sources:** Pyth Pro history if `PYTH_API_KEY` is set, else Coinbase, else Binance. A source is used only if it returns at least 90% of the bars.
+- **Clamp:** σ is clamped to [0.2, 3.0].
+- **When it posts:** on start, on a ≥2% change, or at least every 6 h.
+- **Dry run on 2 Dec 2026:** SOL 0.737 and BTC 0.582, from 720 Coinbase hourly bars.
+
+### replay
+
+**Command:** `pnpm replay [--dry-run]`. The logic is in `src/replay/main.ts` and `src/replay/player.ts`.
+
+**Defaults**
+- Window: 10 Oct 2025 20:30 to 22:30 UTC, played at 10× (12 minutes of wall time).
+- Source: Coinbase 1-minute bars.
+- Expiries: every 30 replay-minutes (21:00, 21:30, 22:00, 22:30).
+- Strikes: "below K" at −10%, −7.5%, −5%, −2.5% and 0% of the 20:30 price.
+- σ: the fixture's pre-event 30-day vol, SOL 62.2% and BTC 28.2%.
+
+**Settlement**
+- On crossing an expiry, it first pushes the price **at** T, then settles that expiry, then moves on: the replay analogue of "first update at or after T".
+- In the dry run at 900×, SOL settled at 197.12 / 190.01 / 200.01 / 193.10.
+
+**Other duties.** It also cranks replay funding, liquidates replay accounts at replay prices, and quotes the replay books.
+
+**Env:** `REPLAY_SOURCE`, `REPLAY_PATH=ohlc|close`, `REPLAY_SPEED`, `REPLAY_START`, `REPLAY_END`, `REPLAY_TICK_MS`, `REPLAY_EXPIRY_EVERY`.
+
+### @abhaya/shared (for web)
+
+There are no Node or browser APIs, so it imports anywhere: `import { yesFairValue, margin, liquidationPrice, DEFAULT_MARGIN_PARAMS } from '@abhaya/shared'` (source in `bots/shared/src`; in Next.js add it to `transpilePackages`).
+
+**Outcome fair value** (`shared/src/fairValue.ts:66`)
+- YES "above K" is `v = N(d)`; YES "below K" is `N(−d)`, with `d = [ln(S/K) − σ²τ/2] / (σ√τ)`.
+- τ is measured in years of 365 days.
+- It falls back to intrinsic value at expiry.
+- Settlement convention: "above K" pays iff S_T > K, "below K" iff S_T < K, and both pay 0 at S_T == K.
+
+**Normal CDF** (`shared/src/normal.ts:10`): Hart/West double precision, checked against Python `erfc` to 1e-14 (`shared/test/shared.test.ts:39`).
+
+**Margin credit** (`shared/src/credit.ts:39`): `min(best bid, model) × (1 − h)`, with an optional cap.
+
+**Reference scenario margin** (`shared/src/margin.ts:169`). This is a float mirror of the program's fixed-point `asset_risk` (`program/programs/abhaya/src/math/margin.rs`). The program is the source of truth; this mirror is for the web ticket's "without vs with protection" preview and for the keeper's pre-filter.
+- **Same rules as the program:**
+  - a 13-point grid over ±range (`grid_n`), plus scenario points at K(1±5 bps) for each strike inside the grid;
+  - the interval bound;
+  - YES and NO netted per market;
+  - model error 1e-5 per contract, widened against the account;
+  - haircut 10%;
+  - IM = buffer + max(worst loss, floor), MM = IM / 2;
+  - IM = 0 with no perp.
+- **The constants reproduce the locked caps.** SOL: range 7.5%, buffer = floor = 2.5%, so 10x unprotected and 20x maximum. BTC: 3.75% and 1.25%, so 20x and 40x.
+- **Interval-bound scenarios.** IM evaluated only at grid points can be gamed with near-expiry outcomes, which behave almost like steps.
+  - Example: short 5.39 SOL + 247 YES "above 76.04" (+5.2%), 262 s to expiry, costing ~$0.00. At the +5% grid point the contract is still worth ~0.22, so a 7-point grid grants the full **20x**. Just below that point it is worth ~0, and the true worst case (4001-point brute force) supports only **14.3x**. The interval bound gives **13.3x**.
+  - Over 3,000 random protected portfolios, a points-only 7-point grid understated the true IM by up to 44%. The interval bound was never below the brute force, and overstated it by up to 25%.
+  - Smooth (longer-dated) protection inside the range is real, not an artefact. 60× "below 67", 1 day ($0.78) on a 10-SOL long gives the same IM on the 7-point grid and the brute force (16.2x); the bound gives 14.0x.
+  - Soundness proofs (200 random portfolios vs a 1501-point brute force, plus the two cases above): `shared/test/margin.test.ts:88`, `:114` and `:128`.
+
+## Data sources
+
+### Pyth needs an API key since 26 Aug 2026
+
+As of the Pyth Core upgrade (https://docs.pyth.network/pro/pyth-core-upgrade), these all return **HTTP 401 without `Authorization: Bearer <key>`**:
+- Hermes (`/v2/updates/price/latest`, `/v2/updates/price/{T}`)
+- Benchmarks
+- Pyth Pro history
+
+The old Benchmarks TradingView shim is retired (404). Only feed metadata is open. Verified 2 Dec 2026 by `pnpm spike:pyth`, whose keyed steps print `SKIPPED` without a key.
+
+The PM decided on 2 Dec 2026 that the bots run **without a key**. The key path stays in the code, behind `PYTH_API_KEY`.
+
+**Feed IDs** (verified via the open `/v2/price_feeds` endpoint):
+- SOL/USD: `0xef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d`
+- BTC/USD: `0xe62df6c8b4a85fe1a67db44dc12de5db330f7ac66b72dc658afedf0f4a415b43`
+
+**Spot and settlement without a key.** The bots use the Pyth-sponsored `PriceUpdateV2` accounts on devnet, owned by the Pyth receiver `rec5EKMGg6MxZYaMdyBfgwp4d5rB9T1VQH5pJv5LtFJ`:
+- SOL: `7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE`
+- BTC: `4cSM2e6rvbGQUFiJbqytoVMi5GgghSMr8LwVrT9VPSPo`
+
+Measured cadence over 90 s on 2 Dec 2026 (`scripts/sample-sponsored.ts`): **SOL ~32 s, BTC ~65 s.**
+
+**Residual risk, disclosed.** Settlement is permissionless. Within [T, T+120 s] there are ~3–4 SOL updates (~1–2 BTC), so a settler who waits could choose among them. The keeper settles on the first one, and the first settlement is final.
+
+### Replay: Coinbase primary, Binance cross-check
+
+**Fixtures.** `fixtures/replay-2025-10-10.{coinbase,binance}.json` hold 1-minute bars for 10 Oct 2025 00:00Z to 12 Oct 2025 00:00Z:
+- 2,880 bars per asset per source, no gaps.
+- Every request URL is stored inside the fixture (`sourceUrls`).
+- The cross-check report is `fixtures/replay-2025-10-10.diff.md`.
+
+**Sources**
+- Coinbase Exchange public candles: SOL-USD and BTC-USD, quoted in **USD**.
+- Binance spot klines via `data-api.binance.vision`: SOLUSDT and BTCUSDT, quoted in **USDT**.
+
+**The venues diverged during the cascade.**
+- Outside 20:50–22:30Z they agree: median close diff ~9 bps; 1-minute return correlation SOL 0.958, BTC 0.985; best alignment at 0 minutes lag.
+- Inside the crash they diverged:
+  - **SOL**, max divergence at **21:33Z on 10 Oct 2025**: Coinbase **207.34** vs Binance **185.48**, a **10.5%** gap.
+  - **BTC**, max divergence at **21:19Z**: Coinbase **108,922.31** vs Binance **103,975.26**, a **4.5%** gap.
+  - Crash lows: SOL Coinbase 176.85 (21:25Z) vs Binance 168.79 (21:28Z); BTC Coinbase 107,000 (21:26Z) vs Binance 102,000 (21:20Z).
+- Wicks are venue-specific, and that is how traders get "liquidated by a wick".
+- A blend of the two would be a price that never traded anywhere, so the replay uses one venue: Coinbase, which is USD-quoted like Pyth's USD feeds.
+- The SOL wick in the replay: 207.56 at 20:45Z → 176.85 at 21:25Z (−14.8% in 40 minutes) → back to ~200 by 21:45Z.
+
+**30-day realized vol** (1h closes, Coinbase / Binance):
+
+| Window | SOL | BTC |
+|---|---|---|
+| Before the event (to 10 Oct 2025) | 62.2% / 62.3% | 28.2% / 28.0% |
+| Trailing (to 2 Dec 2026) | 73.7% / 73.5% | 58.2% / 57.9% |
+
+**Why not Pyth for the replay?**
+- Historical Pyth data now needs a key (above).
+- October 2025 Pyth updates can no longer pass on-chain verification. Per ab-program's spike (`program/README.md`, "Settlement at an exact timestamp"), the Pyth receiver's Wormhole guardian sets were re-created on 26 Aug 2026.
+- So replay markets read a **ReplayOracle** written by the replay authority, on a **replay clock**, not Pyth.
+- Replay markets are labelled as a replay everywhere.
+
+## Mocks and fallbacks
+
+Every one is listed here, per the repo rules.
+
+| What | Where | Used for |
+|---|---|---|
+| `SimEngine`, an in-memory program stand-in (no matching, no margin) | `src/chain/sim.ts` | unit tests and `--dry-run` only; never the demo or any claim |
+| Devnet sponsored Pyth accounts instead of posting a Hermes update for T | `src/keeper/settlement.ts` | live settlement (no Pyth key) |
+| Coinbase/Binance public candles instead of Pyth history | `src/lib/candles.ts`, `src/vol/estimate.ts` | replay fixture, σ |
+| Replay prices from Coinbase via the ReplayOracle, not Pyth | `src/replay/*` | "Replay 10 Oct 2025" mode only |
+| `ohlc` replay path assumes intra-minute order: O→H→L→C for down bars, O→L→H→C for up bars (`REPLAY_PATH=close` uses closes only) | `src/replay/player.ts:29` | showing wicks inside a minute |
+| Float mirror of the program's fixed-point margin (constants per `program/INTERFACE.md` v0 §4) | `shared/src/margin.ts`, `shared/vectors/abhaya-math.json` | web previews and keeper pre-filter only; the program decides |
+
+## Proof index
+
+| Claim | Proof |
+|---|---|
+| normCdf accurate to 1e-14 | `shared/test/shared.test.ts:39` |
+| Fair value matches the closed form | `shared/test/shared.test.ts:56` |
+| Locked caps: SOL 10x/20x, BTC 20x/40x | `shared/test/margin.test.ts:22`, `:41` |
+| Protection lowers IM and moves liquidation away | `shared/test/margin.test.ts:41` |
+| Interval-bound IM is sound and closes the grid gap | `shared/test/margin.test.ts:88`, `:114`, `:128` |
+| Cross-check vectors stay in sync with the code | `shared/test/vectors.test.ts:6` (`pnpm vectors`) |
+| No colliding markets; ladders listed once | `test/keeper.test.ts:16` |
+| Settlement: first update ≥ T, `late` past T+120 s, no admin price | `test/keeper.test.ts:110`, `:121` |
+| Keeper end to end on SimEngine (list → settle → fund → close) | `test/keeper.test.ts:121` |
+| MM pulls quotes on stale price and near expiry | `test/mm.test.ts:73` |
+| Replay path never invents prices; real wick in the fixture | `test/replay.test.ts:18`, `:36` |
+| Mainnet refused | `test/infra.test.ts:6` |

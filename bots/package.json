@@ -1,0 +1,31 @@
+{
+  "name": "@abhaya/bots",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "packageManager": "pnpm@9.15.9",
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "node --test 'shared/test/**/*.test.ts' 'test/**/*.test.ts'",
+    "spike:pyth": "node --env-file-if-exists=.env scripts/spike-pyth.ts",
+    "fixture:replay": "node --env-file-if-exists=.env scripts/fetch-replay-fixture.ts",
+    "keeper": "node --env-file-if-exists=.env src/keeper/main.ts",
+    "mm": "node --env-file-if-exists=.env src/mm/main.ts",
+    "vol": "node --env-file-if-exists=.env src/vol/main.ts",
+    "replay": "node --env-file-if-exists=.env src/replay/main.ts",
+    "sample:sponsored": "node --env-file-if-exists=.env scripts/sample-sponsored.ts",
+    "vectors": "node scripts/gen-vectors.ts"
+  },
+  "dependencies": {
+    "@abhaya/shared": "workspace:*",
+    "@pythnetwork/hermes-client": "^3",
+    "@solana/web3.js": "^1"
+  },
+  "devDependencies": {
+    "@types/node": "^24",
+    "typescript": "^7"
+  }
+}

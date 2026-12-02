@@ -1,0 +1,131 @@
+/**
+ * SimEngine: an in-memory Engine for unit tests and `--dry-run` ONLY.
+ *
+ * It records what the bots would send (markets created, quotes, settlements, cranks) so
+ * the loops can be exercised before the program is deployed. It does no matching and no
+ * margin, and it is never used for the demo or for any claim in the README.
+ */
+import type { Asset } from '@abhaya/shared';
+import type {
+  AccountSnapshot,
+  BookSnapshot,
+  Engine,
+  Market,
+  NewOutcomeMarket,
+  OutcomeMarket,
+  PerpMarket,
+  QuoteOrder,
+  ReplayPricePoint,
+  SettlementPrice,
+} from './engine.ts';
+
+export interface SimEvent {
+  kind: string;
+  [k: string]: unknown;
+}
+
+export interface SimEngine extends Engine {
+  readonly events: SimEvent[];
+  seedAccount(a: AccountSnapshot): void;
+}
+
+export function simEngine(opts: { sigma?: Partial<Record<Asset, number>>; now?: () => number; collateral?: number } = {}): SimEngine {
+  const now = opts.now ?? (() => Math.floor(Date.now() / 1000));
+  const markets = new Map<string, Market>();
+  const books = new Map<string, BookSnapshot>();
+  const sigma = new Map<Asset, number>(Object.entries(opts.sigma ?? { SOL: 0.7, BTC: 0.55 }) as Array<[Asset, number]>);
+  const accounts = new Map<string, AccountSnapshot>();
+  const events: SimEvent[] = [];
+  let n = 0;
+  const sig = (kind: string, data: Record<string, unknown>) => {
+    events.push({ kind, ...data });
+    return `sim:${++n}`;
+  };
+  for (const asset of ['SOL', 'BTC'] as const) {
+    for (const replay of [false, true]) {
+      const id = `${asset}-PERP${replay ? '-REPLAY' : ''}`;
+      const m: PerpMarket = { kind: 'perp', id, asset, replay, lastFundingTs: now() };
+      markets.set(id, m);
+    }
+  }
+
+  return {
+    cluster: 'sim',
+    events,
+    seedAccount(a) {
+      accounts.set(a.address, a);
+    },
+    async listMarkets() {
+      return [...markets.values()].map((m) => ({ ...m }));
+    },
+    async createOutcomeMarkets(list: NewOutcomeMarket[]) {
+      const sigs: string[] = [];
+      for (const m of list) {
+        const id = `${m.asset}-${m.side}-${m.strike}-${m.expiry}${m.replay ? '-R' : ''}`;
+        if (markets.has(id)) continue;
+        const om: OutcomeMarket = { kind: 'outcome', id, settled: false, replay: m.replay ?? false, ...m };
+        markets.set(id, om);
+        sigs.push(sig('createOutcomeMarket', { id }));
+      }
+      return sigs;
+    },
+    async closeMarket(id) {
+      markets.delete(id);
+      books.delete(id);
+      return sig('closeMarket', { id });
+    },
+    async getSigma(asset) {
+      const s = sigma.get(asset);
+      if (s === undefined) throw new Error(`no σ for ${asset}`);
+      return s;
+    },
+    async setSigma(asset, s) {
+      sigma.set(asset, s);
+      return sig('setSigma', { asset, sigma: s });
+    },
+    async settleOutcomes(ids: string[], price: SettlementPrice) {
+      for (const id of ids) {
+        const m = markets.get(id);
+        if (!m || m.kind !== 'outcome' || m.settled) throw new Error(`cannot settle ${id}`);
+        m.settled = true;
+        m.settlementPrice = price.price;
+        m.closable = true;
+      }
+      return sig('settleOutcomes', { ids, price: price.price, publishTime: price.publishTime, late: price.late, priceKind: price.kind });
+    },
+    async crankFunding(id) {
+      const m = markets.get(id);
+      if (!m || m.kind !== 'perp') throw new Error(`no perp ${id}`);
+      m.lastFundingTs = now();
+      return sig('crankFunding', { id });
+    },
+    async getBook(id) {
+      return books.get(id) ?? { marketId: id, bids: [], asks: [] };
+    },
+    async replaceQuotes(id, orders: QuoteOrder[]) {
+      const bids = orders.filter((o) => o.side === 'bid').map(({ price, size }) => ({ price, size })).sort((a, b) => b.price - a.price);
+      const asks = orders.filter((o) => o.side === 'ask').map(({ price, size }) => ({ price, size })).sort((a, b) => a.price - b.price);
+      books.set(id, { marketId: id, bids, asks });
+      return sig('replaceQuotes', { id, orders: orders.length });
+    },
+    async cancelAll(id) {
+      books.set(id, { marketId: id, bids: [], asks: [] });
+      return sig('cancelAll', { id });
+    },
+    async ownAccount(marketId) {
+      return accounts.get(`mm:${marketId}`) ?? { address: `mm:${marketId}`, owner: 'mm', collateral: opts.collateral ?? 10_000, outcomes: [] };
+    },
+    async listAccounts() {
+      return [...accounts.values()];
+    },
+    async liquidate(address) {
+      return sig('liquidate', { address });
+    },
+    async rollProtection(address, from, to) {
+      return sig('rollProtection', { address, from, to });
+    },
+    async pushReplayPrices(points: ReplayPricePoint[]) {
+      return sig('pushReplayPrices', { points });
+    },
+  };
+}

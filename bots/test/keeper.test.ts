@@ -1,0 +1,175 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { DEFAULT_SERIES, closable, dueForSettlement, fundingDue, planNewMarkets } from '../src/keeper/plan.ts';
+import type { SeriesConfig } from '../src/keeper/plan.ts';
+import { planRolls, scanLiquidations } from '../src/keeper/risk.ts';
+import type { AccountSnapshot, Market, OutcomeMarket } from '../src/chain/engine.ts';
+
+const NOW = Date.UTC(2026, 11, 2, 13, 44) / 1000;
+const spot = { SOL: 72.31, BTC: 59750 };
+const sigma = { SOL: 0.65, BTC: 0.45 };
+
+function om(p: Partial<OutcomeMarket> & Pick<OutcomeMarket, 'id' | 'strike' | 'expiry' | 'side'>): OutcomeMarket {
+  return { kind: 'outcome', asset: 'SOL', series: 'protect-daily', replay: false, settled: false, ...p };
+}
+
+test('plan lists every enabled series ladder once, and is idempotent', () => {
+  const series: SeriesConfig[] = DEFAULT_SERIES.map((s) => ({ ...s, enabled: s.series !== 'demo-10m' }));
+  const first = planNewMarkets({ now: NOW, assets: ['SOL', 'BTC'], spot, sigma, series, existing: [] });
+  // 5 strikes per asset per expiry, one market per strike. Expiries at Wed 13:44Z:
+  // hourly 14:00, 15:00; daily Thu 08:00, Fri 08:00; weekly Fri 08:00 (shared → merged), Fri 11 Dec 08:00
+  // → 5 distinct expiries × 2 assets × 5 strikes = 50
+  assert.equal(first.length, 50);
+  const keys = first.map((m) => `${m.asset}:${m.side}:${m.strike}:${m.expiry}`);
+  assert.equal(new Set(keys).size, keys.length, 'no duplicate (asset, side, strike, expiry): PDAs would collide');
+  const fri = Date.UTC(2026, 11, 4, 8) / 1000;
+  assert.ok(first.filter((m) => m.expiry === fri).every((m) => m.series === 'protect-weekly'), 'shared expiry labelled with the longest series');
+  assert.ok(first.filter((m) => m.series === 'predict-hourly').every((m) => m.side === 'above'));
+  const prot = first.filter((m) => m.series.startsWith('protect') && m.asset === 'SOL');
+  const maxBelow = Math.max(...prot.filter((m) => m.side === 'below').map((m) => m.strike));
+  const minAbove = Math.min(...prot.filter((m) => m.side === 'above').map((m) => m.strike));
+  assert.ok(maxBelow < minAbove, 'below strikes sit under above strikes');
+  assert.equal(new Set(prot.map((m) => `${m.expiry}:${m.strike}`)).size, prot.length, 'one market per strike');
+  const existing: Market[] = first.map((m, i) => ({ kind: 'outcome', id: `m${i}`, replay: false, settled: false, ...m }));
+  assert.equal(planNewMarkets({ now: NOW, assets: ['SOL', 'BTC'], spot, sigma, series, existing }).length, 0);
+  // an hour later only the new hourly expiry is missing
+  const later = planNewMarkets({ now: NOW + 3600, assets: ['SOL', 'BTC'], spot, sigma, series, existing });
+  assert.equal(later.length, 10);
+  assert.ok(later.every((m) => m.series === 'predict-hourly'));
+});
+
+test('demo series is off by default and small when on', () => {
+  const off = planNewMarkets({ now: NOW, assets: ['SOL'], spot, sigma, series: DEFAULT_SERIES, existing: [] });
+  assert.ok(off.every((m) => m.series !== 'demo-10m'));
+  const demo = DEFAULT_SERIES.filter((s) => s.series === 'demo-10m').map((s) => ({ ...s, enabled: true }));
+  const on = planNewMarkets({ now: NOW, assets: ['SOL'], spot, sigma, series: demo, existing: [] });
+  assert.equal(on.length, 2 * 5); // 2 expiries × 5 strikes
+});
+
+test('settlement groups by asset+expiry after the grace period; replay uses replay clock', () => {
+  const T = Date.UTC(2026, 11, 2, 14) / 1000;
+  const ms: Market[] = [
+    om({ id: 'a', strike: 70, expiry: T, side: 'below' }),
+    om({ id: 'b', strike: 72, expiry: T, side: 'above' }),
+    om({ id: 'c', strike: 72, expiry: T, side: 'above', asset: 'BTC' }),
+    om({ id: 'd', strike: 72, expiry: T, side: 'above', settled: true }),
+    om({ id: 'r', strike: 72, expiry: T - 1000, side: 'above', replay: true, series: 'replay' }),
+  ];
+  assert.deepEqual(dueForSettlement(ms, T + 2), []);
+  const due = dueForSettlement(ms, T + 6);
+  assert.deepEqual(due.map((g) => [g.asset, g.marketIds.sort()]), [['SOL', ['a', 'b']], ['BTC', ['c']]]);
+  const withReplay = dueForSettlement(ms, T + 6, 5, { SOL: T - 999 });
+  assert.ok(withReplay.some((g) => g.replay && g.marketIds[0] === 'r'));
+  assert.equal(closable([{ ...ms[3]!, closable: true } as Market]).length, 1);
+});
+
+test('funding is due once per hour boundary', () => {
+  const h = Date.UTC(2026, 11, 2, 14) / 1000;
+  assert.equal(fundingDue(h - 10, h - 1), false);
+  assert.equal(fundingDue(h - 10, h), true);
+  assert.equal(fundingDue(h, h + 3599), false);
+});
+
+test('liquidation scan flags under-margined accounts, worst first; protection helps', () => {
+  const perp = { marketId: 'SOL-PERP', asset: 'SOL' as const, entry: 80, fundingOwed: 0 };
+  const accounts: AccountSnapshot[] = [
+    { address: 'healthy', owner: 'x', collateral: 1000, perp: { ...perp, size: 1 }, outcomes: [] },
+    { address: 'bad', owner: 'x', collateral: 70, perp: { ...perp, size: 10 }, outcomes: [] },
+    { address: 'worse', owner: 'x', collateral: 60, perp: { ...perp, size: 10 }, outcomes: [] },
+    { address: 'hedged', owner: 'x', collateral: 70, perp: { ...perp, size: 10 }, outcomes: [{ marketId: 'p', yes: 200, no: 0 }] },
+    { address: 'noperp', owner: 'x', collateral: 0, outcomes: [] },
+  ];
+  const markets = new Map<string, Market>([['p', om({ id: 'p', strike: 74, expiry: NOW + 86400, side: 'below' })]]);
+  const c = scanLiquidations(accounts, { now: NOW, spot, sigma, markets });
+  assert.deepEqual(c.map((x) => x.address), ['worse', 'bad']);
+  assert.ok(c.every((x) => x.healthRatio < 1));
+});
+
+test('auto-roll moves expiring protection to the next expiry, nearest strike, only for opted-in open perps', () => {
+  const T1 = Date.UTC(2026, 11, 3, 8) / 1000;
+  const T2 = T1 + 86400;
+  const markets: Market[] = [
+    om({ id: 'old', strike: 69, expiry: T1, side: 'below' }),
+    om({ id: 'n68', strike: 68, expiry: T2, side: 'below' }),
+    om({ id: 'n70', strike: 70, expiry: T2, side: 'below' }),
+    om({ id: 'n72', strike: 72, expiry: T2, side: 'below' }),
+    om({ id: 'far', strike: 69, expiry: T2 + 86400, side: 'below' }),
+  ];
+  const perp = { marketId: 'SOL-PERP', asset: 'SOL' as const, size: 5, entry: 72, fundingOwed: 0 };
+  const accounts: AccountSnapshot[] = [
+    { address: 'opt', owner: 'x', collateral: 100, perp, outcomes: [{ marketId: 'old', yes: 40, no: 0 }], autoRoll: { enabled: true, maxPremiumPerContract: 0.3 } },
+    { address: 'off', owner: 'x', collateral: 100, perp, outcomes: [{ marketId: 'old', yes: 40, no: 0 }], autoRoll: { enabled: false, maxPremiumPerContract: 0.3 } },
+    { address: 'flat', owner: 'x', collateral: 100, outcomes: [{ marketId: 'old', yes: 40, no: 0 }], autoRoll: { enabled: true, maxPremiumPerContract: 0.3 } },
+  ];
+  assert.deepEqual(planRolls(accounts, markets, T1 - 3 * 3600), [], 'outside the window');
+  const r = planRolls(accounts, markets, T1 - 600);
+  // 68 and 70 tie at distance 1 from 69; "below" prefers the lower strike
+  assert.deepEqual(r, [{ account: 'opt', from: 'old', to: 'n68', contracts: 40 }]);
+});
+
+test('settlement classification: wait before T, ready in window, late after (never an admin price)', async () => {
+  const { classify, feedStale } = await import('../src/keeper/settlement.ts');
+  const T = 1_000_000;
+  assert.equal(classify(T - 1, T, 120), 'wait');
+  assert.equal(classify(T, T, 120), 'ready');
+  assert.equal(classify(T + 120, T, 120), 'ready');
+  assert.equal(classify(T + 121, T, 120), 'late');
+  assert.equal(feedStale(T, T + 1800), false);
+  assert.equal(feedStale(T, T + 1801), true);
+});
+
+test('keeper tick on SimEngine: lists, settles after T (late flagged), cranks funding, closes', async () => {
+  const { simEngine } = await import('../src/chain/sim.ts');
+  const { keeperTick } = await import('../src/keeper/tick.ts');
+  const { DEFAULT_SERIES: S } = await import('../src/keeper/plan.ts');
+  const quiet = { debug() {}, info() {}, warn() {}, error() {} };
+  let clock = Date.UTC(2026, 11, 2, 13, 44) / 1000;
+  const engine = simEngine({ now: () => clock });
+  let publish = clock;
+  const prices = { get: async (a: 'SOL' | 'BTC') => ({ price: a === 'SOL' ? 72.31 : 59750, conf: 0.02, publishTime: publish, source: 'sponsored' as const }) };
+  const settlement = {
+    resolve: async (asset: 'SOL' | 'BTC', expiry: number) =>
+      publish < expiry
+        ? { status: 'wait' as const, publishTime: publish }
+        : { status: 'ready' as const, price: { asset, expiry, kind: 'pyth-sponsored' as const, priceAccount: 'feed', price: 72, publishTime: publish, late: publish > expiry + 120 } },
+  };
+  const deps = { engine, prices, settlement, log: quiet, assets: ['SOL', 'BTC'] as const, series: S };
+  const r1 = await keeperTick(deps, clock);
+  assert.equal(r1.listed, 50);
+  assert.equal(r1.errors.length, 0);
+  // 14:00 expiry passes; feed publishes at 14:00:31 → normal settle of both assets' hourly ladders
+  clock = Date.UTC(2026, 11, 2, 14, 0, 40) / 1000;
+  publish = clock - 9;
+  const r2 = await keeperTick(deps, clock);
+  assert.equal(r2.settledGroups, 2);
+  assert.equal(r2.late, 0);
+  assert.equal(r2.funded, 2, 'hour boundary crossed → SOL-PERP and BTC-PERP cranked (replay perps skipped)');
+  const r3 = await keeperTick(deps, clock + 5);
+  assert.equal(r3.closed, 10, 'settled markets are closed for rent');
+  assert.equal(r3.funded, 0);
+  // keeper was down across 15:00; first update it sees is 5 minutes late → late flag
+  clock = Date.UTC(2026, 11, 2, 15, 6) / 1000;
+  publish = clock - 60;
+  const r4 = await keeperTick(deps, clock);
+  assert.equal(r4.late, r4.settledGroups);
+  assert.ok(r4.settledGroups >= 2);
+  assert.ok(engine.events.some((e) => e.kind === 'settleOutcomes' && e.late === true));
+});
+
+test('auto-roll crosses daily → weekly label for continuous cover, never into predict or demo', () => {
+  const thu = Date.UTC(2026, 11, 3, 8) / 1000;
+  const fri = thu + 86400;
+  const markets: Market[] = [
+    om({ id: 'thu', strike: 69, expiry: thu, side: 'below' }),
+    om({ id: 'demo', strike: 69, expiry: thu + 600, side: 'below', series: 'demo-10m' }),
+    om({ id: 'pred', strike: 69, expiry: thu + 3600, side: 'below', series: 'predict-hourly' }),
+    om({ id: 'fri', strike: 69, expiry: fri, side: 'below', series: 'protect-weekly' }),
+  ];
+  const acct: AccountSnapshot = {
+    address: 'a', owner: 'x', collateral: 100,
+    perp: { marketId: 'SOL-PERP', asset: 'SOL', size: 2, entry: 72, fundingOwed: 0 },
+    outcomes: [{ marketId: 'thu', yes: 10, no: 0 }],
+    autoRoll: { enabled: true, maxPremiumPerContract: 0.5 },
+  };
+  assert.deepEqual(planRolls([acct], markets, thu - 300), [{ account: 'a', from: 'thu', to: 'fri', contracts: 10 }]);
+});

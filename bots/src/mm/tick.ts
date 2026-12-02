@@ -1,0 +1,124 @@
+/**
+ * One market-maker pass. Requotes a market only when its quote set changed and its
+ * minimum requote interval has passed (saves devnet fees and RPC quota); pulls outcome
+ * quotes before expiry; pulls everything for an asset whose price is stale.
+ */
+import type { Asset } from '@abhaya/shared';
+import type { Engine, Market, OutcomeMarket, QuoteOrder } from '../chain/engine.ts';
+import type { PriceSource, Quote } from '../price/sources.ts';
+import type { Logger } from '../lib/log.ts';
+import { errMsg } from '../lib/log.ts';
+import { DEFAULT_OUTCOME_QUOTES, DEFAULT_PERP_QUOTES, outcomeQuotes, perpQuotes, sameQuotes } from './quotes.ts';
+import type { OutcomeQuoteConfig, PerpQuoteConfig } from './quotes.ts';
+
+export interface MmDeps {
+  engine: Engine;
+  prices: PriceSource;
+  log: Logger;
+  assets: readonly Asset[];
+  /** Quote replay markets (replay mode) instead of live ones. */
+  replay: boolean;
+  /** "Now" for outcome τ: wall clock live, replay clock in replay mode. */
+  clock: () => number | null;
+  perpCfg?: Partial<Record<Asset, PerpQuoteConfig>>;
+  outcomeCfg?: OutcomeQuoteConfig;
+  /** Max price age (wall seconds) before quotes are pulled. Sponsored BTC updates ~every 65 s. */
+  maxPriceAge?: number;
+  minRequoteSec?: { perp: number; outcome: number };
+}
+
+export interface MmState {
+  placed: Map<string, { orders: QuoteOrder[]; at: number }>;
+}
+
+export function newMmState(): MmState {
+  return { placed: new Map() };
+}
+
+export interface MmReport {
+  requoted: number;
+  pulled: number;
+  skipped: number;
+  errors: string[];
+}
+
+export async function mmTick(d: MmDeps, s: MmState, wallNow: number, markets: readonly Market[]): Promise<MmReport> {
+  const r: MmReport = { requoted: 0, pulled: 0, skipped: 0, errors: [] };
+  const minReq = d.minRequoteSec ?? { perp: 3, outcome: 10 };
+  const maxAge = d.maxPriceAge ?? 150;
+  const now = d.clock();
+  if (now === null) return r;
+
+  const quotes = new Map<Asset, Quote | null>();
+  for (const a of d.assets) {
+    try {
+      const q = await d.prices.get(a);
+      quotes.set(a, q.source !== 'replay' && wallNow - q.publishTime > maxAge ? null : q);
+      if (quotes.get(a) === null) d.log.warn('stale price: pulling quotes', { asset: a, age: wallNow - q.publishTime });
+    } catch (e) {
+      quotes.set(a, null);
+      r.errors.push(`price ${a}: ${errMsg(e)}`);
+    }
+  }
+  const sigma = new Map<Asset, number>();
+  for (const a of d.assets) {
+    try {
+      sigma.set(a, await d.engine.getSigma(a));
+    } catch (e) {
+      r.errors.push(`sigma ${a}: ${errMsg(e)}`);
+    }
+  }
+
+  const apply = async (id: string, want: QuoteOrder[], minGap: number) => {
+    const prev = s.placed.get(id);
+    if (prev && sameQuotes(prev.orders, want)) {
+      r.skipped++;
+      return;
+    }
+    if (want.length === 0) {
+      if (!prev || prev.orders.length === 0) return;
+      await d.engine.cancelAll(id);
+      s.placed.set(id, { orders: [], at: wallNow });
+      r.pulled++;
+      return;
+    }
+    if (prev && wallNow - prev.at < minGap) {
+      r.skipped++;
+      return;
+    }
+    await d.engine.replaceQuotes(id, want);
+    s.placed.set(id, { orders: want, at: wallNow });
+    r.requoted++;
+  };
+
+  for (const m of markets) {
+    if (m.replay !== d.replay || !d.assets.includes(m.asset)) continue;
+    const q = quotes.get(m.asset) ?? null;
+    try {
+      if (m.kind === 'perp') {
+        const own = await d.engine.ownAccount(m.id);
+        const inv = own.perp?.marketId === m.id ? own.perp.size : 0;
+        const cfg = d.perpCfg?.[m.asset] ?? DEFAULT_PERP_QUOTES[m.asset];
+        await apply(m.id, q ? perpQuotes(q.price, q.conf, inv, cfg) : [], minReq.perp);
+        continue;
+      }
+      const om = m as OutcomeMarket;
+      if (om.settled) continue;
+      const sg = om.sigma ?? sigma.get(om.asset);
+      if (!q || sg === undefined) {
+        await apply(om.id, [], 0);
+        continue;
+      }
+      const own = await d.engine.ownAccount(om.id);
+      const pos = own.outcomes.find((p) => p.marketId === om.id);
+      const { orders } = outcomeQuotes(
+        { spot: q.price, conf: q.conf, strike: om.strike, side: om.side, sigma: sg, tauSeconds: om.expiry - now, inventory: pos ? pos.yes - pos.no : 0 },
+        d.outcomeCfg ?? DEFAULT_OUTCOME_QUOTES,
+      );
+      await apply(om.id, orders, minReq.outcome);
+    } catch (e) {
+      r.errors.push(`${m.id}: ${errMsg(e)}`);
+    }
+  }
+  return r;
+}

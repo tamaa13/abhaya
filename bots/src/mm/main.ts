@@ -1,0 +1,56 @@
+/**
+ * Market-maker service: quotes SOL-PERP and BTC-PERP around the Pyth price with inventory
+ * limits, and every live outcome book around the lognormal fair value ± a spread.
+ *
+ *   pnpm mm            (ENGINE=anchor, needs the deployed program + funded MM sub-accounts)
+ *   pnpm mm --dry-run  (SimEngine, real devnet prices)
+ * Env: SOLANA_RPC_URL, MM_TICK_MS (3000), PRICE_SOURCE=sponsored|hermes
+ * Replay markets are quoted by the replay service (it owns the replay clock).
+ */
+import type { Asset } from '@abhaya/shared';
+import type { Market } from '../chain/engine.ts';
+import { makeEngine } from '../chain/index.ts';
+import { connectGuarded } from '../lib/cluster.ts';
+import { errMsg, logger } from '../lib/log.ts';
+import { hermesSource, sponsoredSource } from '../price/sources.ts';
+import { mmTick, newMmState } from './tick.ts';
+
+const log = logger('mm');
+const ASSETS: Asset[] = ['SOL', 'BTC'];
+const TICK_MS = Number(process.env.MM_TICK_MS ?? 3000);
+const MARKETS_REFRESH_MS = 30_000;
+
+const { conn, cluster } = await connectGuarded();
+const engine = await makeEngine('mm');
+const prices = process.env.PRICE_SOURCE === 'hermes' ? hermesSource() : sponsoredSource(conn);
+const state = newMmState();
+log.info('mm up', { cluster, engine: engine.cluster, tickMs: TICK_MS });
+
+let stop = false;
+process.on('SIGINT', () => (stop = true));
+process.on('SIGTERM', () => (stop = true));
+let markets: Market[] = [];
+let marketsAt = 0;
+while (!stop) {
+  const started = Date.now();
+  try {
+    if (started - marketsAt > MARKETS_REFRESH_MS) {
+      markets = await engine.listMarkets();
+      marketsAt = started;
+    }
+    const wall = Math.floor(started / 1000);
+    const r = await mmTick({ engine, prices, log, assets: ASSETS, replay: false, clock: () => Math.floor(Date.now() / 1000) }, state, wall, markets);
+    if (r.requoted || r.pulled || r.errors.length) log.info('tick', { ...r, ms: Date.now() - started });
+  } catch (e) {
+    log.error('tick crashed', { err: errMsg(e) });
+  }
+  await new Promise((res) => setTimeout(res, Math.max(0, TICK_MS - (Date.now() - started))));
+}
+for (const id of state.placed.keys()) {
+  try {
+    await engine.cancelAll(id);
+  } catch (e) {
+    log.warn('cancel on shutdown failed', { market: id, err: errMsg(e) });
+  }
+}
+log.info('mm stopped, quotes cancelled');

@@ -1,0 +1,2 @@
+# local devnet keypairs made by scripts/setup-keys.ts — never commit
+.keys/
