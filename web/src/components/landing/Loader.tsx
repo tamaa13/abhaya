@@ -5,6 +5,8 @@ import { LOADER_OPEN } from "./HeroFilm";
 import type { LandingTape } from "./tape";
 
 const KEY = "abhaya-seen";
+/** whether this tab had seen the loader before this page load (null until asked) */
+let visited: boolean | null = null;
 
 /**
  * First visit only: one hairline (the liquidation line) draws across the screen, the real 10 Oct 2025 SOL line runs
@@ -19,11 +21,16 @@ export function Loader({ tape }: { tape: LandingTape }) {
 
   useEffect(() => {
     const rm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    let seen = false;
-    try {
-      seen = sessionStorage.getItem(KEY) === "1";
-      sessionStorage.setItem(KEY, "1");
-    } catch {}
+    // (read once per page load: in development React runs this effect twice, and the second run must not take the
+    //  first one's own mark for an earlier visit)
+    if (visited === null) {
+      visited = false;
+      try {
+        visited = sessionStorage.getItem(KEY) === "1";
+        sessionStorage.setItem(KEY, "1");
+      } catch {}
+    }
+    const seen = visited;
     if (rm || (seen && !new URLSearchParams(location.search).has("loader"))) {
       setPhase("gone");
       return;
