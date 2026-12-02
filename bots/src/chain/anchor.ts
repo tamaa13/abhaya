@@ -346,7 +346,8 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
     },
 
     async oracleAccount(asset) {
-      return (await oracleOf(assetId(asset))).toBase58();
+      // Re-read Config often: if the admin ever repoints an oracle, quotes must follow within seconds.
+      return (((await getConfig(5_000)).assets as Rec[])[assetId(asset)]!.oracle as PublicKey).toBase58();
     },
 
     async getSigma(asset) {
