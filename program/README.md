@@ -102,8 +102,9 @@ Smoke test (`scripts/devnet/smoke.ts`). The test owner holds **0 SOL** throughou
 | close reduce-only (realized −0.00289 USDC = the 0.4% spread) | [5t69nb…](https://explorer.solana.com/tx/5t69nb9GSE5R7nxy4KQCkGEmw9YvvALbd7JA3p2Rf4qc8hLkz6aiaAHnb37mGzjRefRyRWnfo9WJzUdR37Ywcb7d?cluster=devnet) |
 | `withdraw` 100 | [31VfWD…](https://explorer.solana.com/tx/31VfWD9WfX5Pj8v8K8CVdnBU9p2VaT9ujsk6HhwnZfx1phyjmm6VvtherGeJis9vZpqWDuNeDhmDZ9SwzmkgjU95?cluster=devnet) |
 
+On-chain IDL: program-metadata account `F6iavihMXxGeAgL49G8kC1NZDgmC9qrnQDDZYcwkVhaf` (seed `idl`, zlib). It decompresses byte-for-byte to `client/src/idl/abhaya.json`, so explorers can decode Abhaya transactions. The first three upload attempts hit HTTP 429 on the public RPC; their partial accounts were closed and the rent reclaimed. The upload then succeeded through a rate-limited private RPC.
+
 Not yet done:
-- **The on-chain IDL is not uploaded yet.** `anchor idl init` / `program-metadata write` failed on the public devnet RPC (HTTP 429 during the chunked writes). Every partial metadata and buffer account was closed and its rent reclaimed; the upload will be retried with a non-rate-limited RPC. Until then the IDL is in `client/src/idl/abhaya.json`.
 - **`roll_protection` is still a stub** (stretch goal).
 
 ### Disclosures (mocks and fallbacks)
