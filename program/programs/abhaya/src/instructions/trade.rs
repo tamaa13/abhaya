@@ -108,7 +108,8 @@ pub fn execute_order<'info>(
         if best.user == user_key {
             // self-trade: cancel the resting order
             let o = book::remove(m, opp, 0);
-            release_order(u, m, &market_key, opp, &o)?;
+            // don't free the taker's leg slot mid-match: it is still in use below
+            release_order(u, m, &market_key, opp, &o, false)?;
             emit!(OrderCancelled { market: market_key, user: user_key, order_id: o.order_id, client_order_id: o.client_order_id, remaining_lots: o.qty_lots });
             continue;
         }
@@ -224,8 +225,9 @@ pub fn execute_order<'info>(
     Ok(res)
 }
 
-/// Release what a resting order reserved (its owner is `u`).
-pub fn release_order(u: &mut UserAccount, m: &mut Market, market_key: &Pubkey, side: u8, o: &Order) -> Result<()> {
+/// Release what a resting order reserved (its owner is `u`). `free_slot`: free the outcome leg
+/// slot if it is now flat with no orders (false while that slot is still being used).
+pub fn release_order(u: &mut UserAccount, m: &mut Market, market_key: &Pubkey, side: u8, o: &Order, free_slot: bool) -> Result<()> {
     if m.is_perp() {
         let p = &mut u.perps[m.asset as usize];
         if side == ORDER_BID {
@@ -241,7 +243,9 @@ pub fn release_order(u: &mut UserAccount, m: &mut Market, market_key: &Pubkey, s
             } else {
                 u.legs[i].open_ask_lots = u.legs[i].open_ask_lots.saturating_sub(o.qty_lots);
             }
-            maybe_free_leg(u, i, m);
+            if free_slot {
+                maybe_free_leg(u, i, m);
+            }
         }
     }
     Ok(())
@@ -299,7 +303,7 @@ pub fn handle_cancel_order(ctx: Context<CancelOrder>, order_id: u64, client_orde
     let mut u = ctx.accounts.user.load_mut()?;
     let (side, i) = book::find(&m, &user_key, order_id, client_order_id).ok_or(AbhayaError::OrderNotFound)?;
     let o = book::remove(&mut m, side, i);
-    release_order(&mut u, &mut m, &market_key, side, &o)?;
+    release_order(&mut u, &mut m, &market_key, side, &o, true)?;
     emit!(OrderCancelled { market: market_key, user: user_key, order_id: o.order_id, client_order_id: o.client_order_id, remaining_lots: o.qty_lots });
     Ok(())
 }
@@ -321,7 +325,7 @@ pub fn cancel_all_of(m: &mut Market, market_key: &Pubkey, u: &mut UserAccount, u
             let o = if side == ORDER_BID { m.bids[i] } else { m.asks[i] };
             if o.user == *user_key {
                 book::remove(m, side, i);
-                release_order(u, m, market_key, side, &o)?;
+                release_order(u, m, market_key, side, &o, true)?;
                 emit!(OrderCancelled { market: *market_key, user: *user_key, order_id: o.order_id, client_order_id: o.client_order_id, remaining_lots: o.qty_lots });
             }
         }
