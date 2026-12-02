@@ -18,7 +18,7 @@ pnpm typecheck
 | `/predict` | hourly outcome markets, standalone |
 | `/portfolio` | equity, margin, positions, protection countdown and auto-renew, history |
 | `/replay` | the 10 Oct 2025 crash, the same position run without and with protection. Labelled as a replay |
-| `/` | landing: not built yet (redirects to Trade) |
+| `/` | landing: first-visit loader, hero (a still for now; the scroll film is not rendered yet), the problem in numbers, the same order priced twice, replay teaser |
 
 ## What is mocked today
 
@@ -41,10 +41,15 @@ computed by the engine mirror with the parameters above; they are not on-chain t
 10x SOL long opened at 20:00 UTC is liquidated at 20:59 UTC without protection and stays open with it; a 20x BTC long
 is liquidated at 20:56 UTC without protection and at 21:17 UTC with it, and the page says so.
 
-The "$19 billion liquidated" figure on that page is not yet linked to a source.
+The "$19 billion liquidated" figure (landing and replay) is attributed to CoinGlass in the text but is not yet linked
+to a source page. To do before submission.
 
 ## Design
 
 Tokens, type scale, rules and motion come from the Canary Court site (same owner). Fonts: Apfel Grotezk (SIL OFL,
-`src/fonts/OFL.txt`) and Erode (served by Fontshare). Hero concept scripts live in `assets/blender/` (drafts; the hero
-film is not rendered yet).
+`src/fonts/OFL.txt`) and Erode (served by Fontshare).
+
+The hero photograph (`public/hero/wick.webp`) is rendered by `assets/blender/hero.py` (Blender 5.2, Cycles): the real
+SOL tape of 10 Oct 2025 as a machined strip, a dark plate at the unprotected liquidation level and a brass rail at the
+protected one. The script reads ab-bots' fixture and imports materials and lights from the Canary Court repo, so it
+does not run from this repo alone yet. `concepts*.py` are earlier, rejected rounds.

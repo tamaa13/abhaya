@@ -33,6 +33,8 @@ export type Run = {
   strike: number;
   contracts: number;
   cost: number;
+  /** the least margin the engine asks for this order: without / with protection */
+  minMargin: { bare: number; covered: number };
   bare: Leg;
   covered: Leg;
   low: { i: number; price: number };
@@ -85,6 +87,7 @@ export function run(asset: Asset): Run {
     strike,
     contracts: q.with.contracts,
     cost: q.with.cost,
+    minMargin: { bare: q.without.minMargin, covered: q.with.minMargin },
     bare: play({ collateral: margin, perp, covers: [] }, q.without.liquidation),
     covered: play({ collateral: margin, perp, covers: [{ kind: "below", strike, expiry: now + DAY_MS, contracts: q.with.contracts }] }, q.with.liquidation),
     low,
