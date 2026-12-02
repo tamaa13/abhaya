@@ -160,7 +160,7 @@ From `cu_report_per_instruction` and `worst_case_compute_units`. All values are 
   - Many 1-lot top-of-book orders from distinct sub-accounts can make Limit orders fail (a maker account is missing) or stop IOC orders early.
   - Socialized loss has no per-account cap, so it can cascade into further liquidations.
   - Liquidation cancels the target's orders only on the liquidated market.
-- **L14. The devnet insurance fund is empty** (nobody has funded it), so any bad debt there goes straight to step 3 (socialized loss). `fund_insurance` is permissionless.
+- **L14. The insurance fund is team-funded with devnet mock USDC** (50,000, tx `C4e3zbf1…`). Mainnet would need a real fund. Until 2 Dec ~23:25 WIB it was empty, so bad debt would have gone straight to step 3 (socialized loss). `fund_insurance` is permissionless.
 - **L11. Not covered:** formal verification, economic attack simulation (for example oracle manipulation on mainnet liquidity), and audits of the off-chain keeper, market maker and web relay.
 
 ## 8. Independent review

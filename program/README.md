@@ -237,8 +237,16 @@ Commit `d9fa6e2` fixes the independent review's C1 (critical), H1, H2 and M2 (se
 | `c1_refused_bid_u32max_ticks` | refused: badPrice (priceTicks 4294967295) | [5yvab5…](https://explorer.solana.com/tx/5yvab56bM1RfgGqYoaiAMe1WYg6eXY2hnhVwXB6wM4saGwwGybCxgJtw7QqsqEX3gyAUvRB4yUHjXg26o9mT2stp?cluster=devnet) |
 | `c1_refused_bid_10pct_above_oracle` | refused: badPrice (priceTicks 79326) | [2XiKgJ…](https://explorer.solana.com/tx/2XiKgJKfxHvxGShHHtHb4MLCmtdQvMUk8XbsZjDozVCuFCut583Q3sGZ5PPwHt6MuMkYewvjA5jzskbMAfhMydkz?cluster=devnet) |
 
+### Insurance fund (2 Dec 2026 ~23:25 WIB)
+
+- **The insurance fund was funded by the team with devnet mock USDC; mainnet would need a real fund.**
+- 50,000 mock USDC came from the deployer: faucet, then `fund_insurance` ([C4e3zb…](https://explorer.solana.com/tx/C4e3zbf1E7daY2M4uxFmBj84JVas8kTmYht4zAiATELnbRseSLwZrB6uvTht3s3xYF9eKEDbZ2ak8BjRbujTSpj?cluster=devnet)).
+- Insurance went 0 → 50,000 USDC.
+- Solvency right after (`check_solvency.ts`, 97 accounts): vault 397,997.19 USDC = everything owed (surplus 0); insurance 50,000 USDC, held separately.
+
 ### Disclosures (mocks and fallbacks)
 
+- **The insurance fund is team-funded with devnet mock USDC** (50,000, see above); mainnet would need a real fund.
 - **USDC is a mock** SPL mint (`["usdc_mint"]` PDA, 6 dp) with a `faucet` instruction (≤ 10,000 per call). The faucet only exists in builds with the `devnet` feature.
 - **Live prices** come from Pyth's sponsored devnet `PriceUpdateV2` accounts. They update about every 32 s (SOL) and 65 s (BTC), so settlement lands at the first update with publish_time ≥ T, typically within T+65 s. If it lands later than T+120 s, the market is flagged `settled_late`. Nobody can enter a price by hand.
 - **σ (volatility)** is a keeper-set parameter (`set_sigma`). If it goes stale (> 6 h), new model-reliant risk pauses.

@@ -253,6 +253,15 @@
       "at": "2026-12-02T16:19:25.445Z",
       "priceTicks": 79326,
       "outcome": "refused: badPrice"
+    },
+    {
+      "step": "fund_insurance_team_mock_usdc",
+      "sig": "C4e3zbf1E7daY2M4uxFmBj84JVas8kTmYht4zAiATELnbRseSLwZrB6uvTht3s3xYF9eKEDbZ2ak8BjRbujTSpj",
+      "explorer": "https://explorer.solana.com/tx/C4e3zbf1E7daY2M4uxFmBj84JVas8kTmYht4zAiATELnbRseSLwZrB6uvTht3s3xYF9eKEDbZ2ak8BjRbujTSpj?cluster=devnet",
+      "at": "2026-12-02T16:21:22.919Z",
+      "usdc": 50000,
+      "insuranceBeforeE6": "0",
+      "insuranceAfterE6": "50000000000"
     }
   ]
 }
