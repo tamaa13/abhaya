@@ -12,6 +12,7 @@ const READS = new Set([
   "getLatestBlockhash",
   "getSignatureStatuses",
   "getTransaction",
+  "getSignaturesForAddress",
   "getBalance",
   "getTokenAccountBalance",
   "getSlot",

@@ -3,7 +3,7 @@ import Link from "next/link";
 import { useState, useRef } from "react";
 import { Arrow, Button, Label, Rule, Status, Switch } from "@/components/ui";
 import { Odometer } from "@/components/ui/Odometer";
-import { client, protectionOf, summarize, useAccount, useVenue, type AccountEvent, type Leg } from "@/lib/client";
+import { client, protectionOf, skippedLine, summarize, useAccount, useVenue, type AccountEvent, type Leg } from "@/lib/client";
 import { cx } from "@/lib/cx";
 import { ASSETS, rollCeiling, type Asset } from "@/lib/engine/params";
 import { rollWindow } from "@/lib/engine/quote";
@@ -160,8 +160,9 @@ export function PortfolioView() {
                   </span>
                 </div>
                 <div className="flex flex-col gap-1 sm:items-end">
-                  <Status tone={soon ? "bad" : "ok"}>{soon ? (l.roll ? "Renewing" : "Ending soon") : "Active"}</Status>
+                  <Status tone={soon ? "bad" : "ok"}>{soon ? (l.roll ? (l.skipped ? "Not renewed yet" : "Renewing") : "Ending soon") : "Active"}</Status>
                   <span className="tabular text-[15px] text-fg">{venue.now ? left(ms) : "—"} left</span>
+                  {l.skipped && l.market.expiry > venue.now && <span className="max-w-[40ch] text-[13px] leading-snug text-fg sm:text-right">{skippedLine(l.skipped, l.market.expiry, venue.now, (x) => usd(x, true), clock)}</span>}
                   {/* auto-renew is set per protection, as on chain */}
                   <label className="mt-1 flex items-center gap-3">
                     <span className={cx("text-[13px]", l.roll ? "text-fg" : "text-fg-2")}>{l.roll ? `Renews by itself, up to ${usd(l.roll, true)} a renewal` : "Does not renew"}</span>

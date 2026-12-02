@@ -10,15 +10,17 @@ import { Connection, PublicKey, type TransactionInstruction } from "@solana/web3
 import type { Program } from "@anchor-lang/core";
 import { MARKET_SIZE, PROGRAM_ID, USDC, configPda, usdcAccountOf, userPda, type Abhaya } from "@/lib/chain/program";
 import { assetRisk, bookOf, chainAccount, chainMarket, fees as readFees, programFor, readOracle, type AssetRisk, type ChainAccount, type ChainMarket, type OracleRead } from "@/lib/chain/read";
+import { rollEvents, type Skipped } from "@/lib/chain/events";
 import { ExpiredError, RefusedError, relayDeps, sendThroughRelay } from "@/lib/chain/send";
 import { assemble, deposit, faucet, initUser, marginAccounts, outcomeOrder, perpOrder, placeOrder, placeProtected, setAutoRoll, withdraw, type Ctx } from "@/lib/chain/tx";
 import { DEFAULT_MARGIN_PARAMS } from "@/lib/engine/margin";
 import { ASSETS, FALLBACK_SIGMA, LIQ_FEE, TAKER_FEE, rollCeiling, type Asset } from "@/lib/engine/params";
-import { price as fmtPrice, size as fmtSize, usd, when } from "@/lib/format";
+import { clock, price as fmtPrice, size as fmtSize, usd, when } from "@/lib/format";
 import { getSigner } from "@/lib/session";
 import type { Book, OutcomeMarket } from "@/lib/venue/sim";
 import { EMPTY_ACCOUNT, type AbhayaClient, type AccountEvent, type AccountState, type EventKind, type OpenOrder, type OutcomeOrder, type Receipt, type Venue } from "./types";
-import { protectionOf, summarize } from "./view";
+import { rollWindow } from "@/lib/engine/quote";
+import { protectionOf, skippedLine, summarize } from "./view";
 
 export const FAUCET_AMOUNT = 1000;
 const FAST_MS = 2500;
@@ -40,9 +42,11 @@ type State = {
   events: AccountEvent[];
   /** the last read failed (shown as a status, never thrown) */
   stale: boolean;
+  /** the latest skipped renewal per leg (by its market's address), read from the keeper's transactions */
+  skips: Record<string, Skipped>;
 };
 
-let state: State = { relay: null, risk: null, fees: { taker: TAKER_FEE, liquidation: LIQ_FEE }, oracle: { SOL: null, BTC: null }, markets: new Map(), owner: null, user: null, wallet: 0, events: [], stale: false };
+let state: State = { relay: null, risk: null, fees: { taker: TAKER_FEE, liquidation: LIQ_FEE }, oracle: { SOL: null, BTC: null }, markets: new Map(), owner: null, user: null, wallet: 0, events: [], stale: false, skips: {} };
 let version = 0;
 const subs = new Set<() => void>();
 let connection: Connection | null = null;
@@ -93,6 +97,54 @@ async function slow() {
   } catch {
     set({ stale: true });
   }
+  void watchRenewals();
+}
+
+// ── renewals: what the keeper did with the legs that asked to be renewed ────────────────────────────────────────────
+// The program says it in events (ProtectionRolled, RollSkipped), which live in the keeper's transaction logs. They are
+// read only while it matters: a leg with auto-renew on is inside its renewal window (or one that was has just gone).
+const seenRenewals = new Set<string>();
+let watching = new Set<string>();
+async function watchRenewals() {
+  const owner = state.owner;
+  const u = state.user;
+  if (!owner || !u) return;
+  const now = Math.floor(Date.now() / 1000);
+  const near = u.legs.filter((l) => (l.roll ?? 0) > 0 && l.market.expiry > now && l.market.expiry - now < rollWindow(l.market.series) + 600).map((l) => l.market.id);
+  const gone = [...watching].some((id) => !u.legs.some((l) => l.market.id === id));
+  if (!near.length && !gone) return;
+  watching = new Set(near);
+  try {
+    const account = userPda(new PublicKey(owner));
+    const sigs = await conn().getSignaturesForAddress(account, { limit: 12 });
+    const skips = { ...state.skips };
+    let changed = false;
+    for (const s of sigs.reverse()) {
+      if (s.err || seenRenewals.has(s.signature)) continue;
+      seenRenewals.add(s.signature);
+      const tx = await conn().getTransaction(s.signature, { maxSupportedTransactionVersion: 0, commitment: "confirmed" });
+      for (const e of rollEvents(tx?.meta?.logMessages)) {
+        if (e.user !== account.toBase58()) continue;
+        changed = true;
+        if (e.kind === "rolled") {
+          delete skips[e.oldMarket];
+          const next = state.markets.get(e.newMarket)?.outcome;
+          note("rolled", `Protection renewed${next ? ` until ${when(next.expiry * 1000)} at ${fmtPrice(next.asset, next.strike)}` : ""}. Cost ${usd(e.premium, true)}.`, s.signature);
+        } else {
+          // one line in the history per leg and reason, however many times the keeper retries; the row shows the latest
+          const before = skips[e.oldMarket];
+          skips[e.oldMarket] = { reason: e.reason, est: e.est, cap: e.cap, at: (s.blockTime ?? now) * 1000 };
+          if (!before || before.reason !== e.reason) {
+            const m = state.markets.get(e.oldMarket)?.outcome;
+            note("skipped", skippedLine(skips[e.oldMarket], m?.expiry ?? now, now, (x) => usd(x, true), clock), s.signature);
+          }
+        }
+      }
+    }
+    if (changed) set({ skips });
+  } catch {
+    // (a busy RPC: the next slow read tries again)
+  }
 }
 
 async function fast() {
@@ -136,12 +188,9 @@ function diff(before: ChainAccount, after: ChainAccount) {
   const now = Math.floor(Date.now() / 1000);
   for (const l of before.legs) {
     if (after.legs.some((x) => x.market.id === l.market.id)) continue;
-    if (l.market.expiry > now) {
-      // gone before it ended, and a later one of the same kind has appeared: the keeper renewed it (ProtectionRolled)
-      const next = after.legs.find((x) => x.market.asset === l.market.asset && x.market.side === l.market.side && x.market.expiry > l.market.expiry && !before.legs.some((y) => y.market.id === x.market.id));
-      if (next) note("rolled", `Protection renewed until ${when(next.market.expiry * 1000)} at ${fmtPrice(next.market.asset, next.market.strike)}.`);
-      continue;
-    }
+    // (gone before it ended: closed with its position, or renewed by the keeper. A renewal is recorded from the
+    //  keeper's own event, with its cost and signature: watchRenewals.)
+    if (l.market.expiry > now) continue;
     const gained = after.collateral - before.collateral;
     const what = `${l.market.asset} ${l.market.side} ${fmtPrice(l.market.asset, l.market.strike)} at ${when(l.market.expiry * 1000)}`;
     note(gained > 0.5 ? "paid" : "expired", gained > 0.5 ? `Settled: ${what}. Paid ${usd(gained, true)}.` : `Settled: ${what}. Nothing paid.`);
@@ -190,7 +239,8 @@ function account(): AccountState {
   let a: AccountState = EMPTY_ACCOUNT;
   if (state.owner) {
     const u = state.user;
-    a = { wallet: state.wallet, collateral: u?.collateral ?? 0, perps: u?.perps ?? {}, legs: u?.legs ?? [], events: state.events };
+    const legs = (u?.legs ?? []).map((l) => (state.skips[l.market.id] ? { ...l, skipped: state.skips[l.market.id] } : l));
+    a = { wallet: state.wallet, collateral: u?.collateral ?? 0, perps: u?.perps ?? {}, legs, events: state.events };
     // where each perp would be liquidated with none of its legs: what "protection saved it" is judged against
     if (u && Object.keys(u.perps).length) {
       const v = chainVenue(Math.floor(Date.now() / 1000));

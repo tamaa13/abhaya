@@ -1,16 +1,21 @@
 "use client";
 import { useEffect, useState } from "react";
+import { DESKTOP, MOBILE, place, pointAt } from "./film";
+import { LOADER_OPEN } from "./HeroFilm";
 import type { LandingTape } from "./tape";
 
 const KEY = "abhaya-seen";
 
 /**
  * First visit only: one hairline (the liquidation line) draws across the screen, the real 10 Oct 2025 SOL line runs
- * (green where it rose, red where it fell) and plunges through it, the lower line (with protection) draws and holds; then the screen opens onto the hero, whose
- * photograph is the same three things as an object. No spinner. Skipped on later visits and under reduced motion.
+ * and plunges through it, the lower line (with protection) draws and holds; then the screen opens onto the hero's
+ * film, whose first frame is the same thing as an object: the hairline sits where the glass blade's edge is in that
+ * frame, and the film plays its opening from there. No spinner. Skipped on later visits and under reduced motion.
  */
 export function Loader({ tape }: { tape: LandingTape }) {
   const [phase, setPhase] = useState<"wait" | "run" | "open" | "gone">("wait");
+  /** where the glass blade's edge is in the film's first frame on this screen (px from the top), once known */
+  const [glassY, setGlassY] = useState<number | null>(null);
 
   useEffect(() => {
     const rm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -23,8 +28,16 @@ export function Loader({ tape }: { tape: LandingTape }) {
       setPhase("gone");
       return;
     }
+    // tell the film a loader is running (it then fetches its opening frames early), and where its glass will be
+    document.documentElement.dataset.loader = "run";
+    const set = window.innerWidth < 768 ? MOBILE : DESKTOP;
+    const g = pointAt(set, "glass", 0, place(set, window.innerWidth, window.innerHeight, 0));
+    if (g) setGlassY(g.y);
     setPhase("run");
-    const a = setTimeout(() => setPhase("open"), 3100);
+    const a = setTimeout(() => {
+      setPhase("open");
+      window.dispatchEvent(new Event(LOADER_OPEN));
+    }, 3100);
     const b = setTimeout(() => setPhase("gone"), 4000);
     return () => {
       clearTimeout(a);
@@ -44,7 +57,8 @@ export function Loader({ tape }: { tape: LandingTape }) {
       className="fixed inset-0 z-[100] transition-opacity duration-[800ms] ease-out"
       style={{ opacity: phase === "open" ? 0 : 1, pointerEvents: phase === "open" ? "none" : "auto" }}
     >
-      <div className="absolute inset-x-0 top-[22%] bottom-[18%]">
+      {/* (moved so the liquidation hairline lies on the film's glass edge) */}
+      <div className="absolute inset-x-0 top-[22%] bottom-[18%]" style={glassY === null ? undefined : { transform: `translateY(calc(${glassY}px - 22svh - ${y(tape.bare) * 0.6}svh))` }}>
         {run && (
           <>
             <span className="ld-line absolute inset-x-0 h-px bg-fg/55" style={{ top: `${y(tape.bare)}%` }} />

@@ -31,9 +31,11 @@ export type Leg = {
   openedAt: number;
   /** auto-renew for this leg: the most one renewal may cost in total (what the new one costs less what the old one sells for). 0 or absent = off. */
   roll?: number;
+  /** the keeper tried to renew this leg and did not: why, what it would have cost, the cap, and when (ms). It tries again until five minutes before the leg ends. */
+  skipped?: { reason: 1 | 2 | 3; est: number; cap: number; at: number };
 };
 
-export type EventKind = "faucet" | "open" | "close" | "protect" | "paid" | "expired" | "rolled" | "saved" | "liquidated" | "predict" | "won" | "lost" | "withdraw";
+export type EventKind = "faucet" | "open" | "close" | "protect" | "paid" | "expired" | "rolled" | "skipped" | "saved" | "liquidated" | "predict" | "won" | "lost" | "withdraw";
 
 export type AccountEvent = {
   id: string;

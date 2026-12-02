@@ -88,6 +88,18 @@ export function summarize(a: AccountState, v: Venue): Summary {
 }
 
 /** the side of an outcome market that protects a perp: a long is hurt below, a short above */
+/** Why a renewal did not happen, and what comes next. The keeper tries again every tick until five minutes before the end. */
+export function skippedLine(sk: NonNullable<Leg["skipped"]>, expiry: number, nowSec: number, money: (x: number) => string, clockOf: (ms: number) => string): string {
+  const why =
+    sk.reason === 1
+      ? `Protection did not renew: it would cost ${money(sk.est)}, above your cap of ${money(sk.cap)}.`
+      : sk.reason === 2
+        ? "Protection did not renew: nobody was selling the next one at a fair price."
+        : `Protection did not renew: not enough free collateral (${money(sk.est)} needed).`;
+  const until = expiry - 300;
+  return nowSec < until ? `${why} Trying again until ${clockOf(until * 1000)}.` : `${why} It ends at ${clockOf(expiry * 1000)} as it is.`;
+}
+
 export const protectiveSide = (side: "long" | "short") => (side === "long" ? "below" : "above") as "below" | "above";
 
 /** legs that protect the perp on `asset`: YES on the side that hurts it, in a Protect series */

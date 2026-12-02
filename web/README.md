@@ -98,6 +98,10 @@ node --import tsx scripts/devnet-smoke.ts http://localhost:3201   # a 0-SOL owne
   - Closing is two transactions: the close, then a withdraw of what is free (the amount is only known after the close).
   - The ticket offers only protection rungs on the keeper's current ladder (`isActiveRung` from `@abhaya/shared`: the
     ones the market maker quotes); a rung left behind by a re-laid ladder shows in Portfolio if held, never on the ticket.
+  - A renewal the keeper skipped is shown on the protection's row and once in the history ("Protection did not renew:
+    it would cost $6.10, above your cap of $5.00. Trying again until 07:55."), read from the program's `RollSkipped`
+    event in the keeper's transactions (`src/lib/chain/events.ts`, tested on two real devnet transactions); a renewal
+    is recorded from `ProtectionRolled` with its cost. The mock keeper reports its skips the same way.
   - The account's equity subtracts what its perps owe and the program has not yet taken: funding since the position's
     snapshot and, since program v0.3, its side's share of any socialized loss (`owed` in `src/lib/chain/read.ts`).
   - What the ticket shows before signing is the shared engine's preview with the program's own parameters and books;

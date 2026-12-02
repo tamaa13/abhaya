@@ -16,7 +16,7 @@ import { mockVenue } from "@/lib/venue/mock";
 import { getSigma, subscribeSigma } from "@/lib/venue/sigma";
 import { take, type OutcomeMarket } from "@/lib/venue/sim";
 import { EMPTY_ACCOUNT, type AbhayaClient, type AccountEvent, type AccountState, type EventKind, type Leg, type OpenOrder, type OutcomeOrder, type Receipt, type Venue } from "./types";
-import { protectionOf, summarize } from "./view";
+import { protectionOf, summarize, skippedLine } from "./view";
 
 const KEY = "abhaya-mock-v3";
 export const FAUCET_AMOUNT = 1000;
@@ -262,14 +262,33 @@ function tick() {
         if (!next || a.legs.some((x) => x.market.id === next.id)) continue;
         const buy = take(v.book(next).asks, l.qty);
         const sell = take(v.book(l.market).bids, l.qty);
+        const premium = buy.cost - sell.cost;
+        // not renewed, and why (the program's RollSkipped reasons): one line in the history per leg and reason, and the
+        // leg carries the latest for its row. The keeper tries again on the next tick, until five minutes before the end.
+        const skip = (reason: 1 | 2 | 3) => {
+          if (v.now > l.market.expiry - 300) return;
+          const sk = { reason, est: premium, cap, at: v.now * 1000 };
+          if (l.skipped?.reason !== reason) events.push(ev("skipped", skippedLine(sk, l.market.expiry, v.now, (x) => usd(x, true), clock)));
+          a = { ...a, legs: a.legs.map((x) => (x.market.id === l.market.id ? { ...x, skipped: sk } : x)) };
+        };
+        if (buy.filled < l.qty) {
+          skip(2);
+          continue;
+        }
         // the ceiling is on the net cost of the renewal: what the new one costs less what the old one sells for
-        if (buy.filled < l.qty || buy.cost - sell.cost > cap + 1e-9) continue;
+        if (premium > cap + 1e-9) {
+          skip(1);
+          continue;
+        }
         let legs = a.legs;
         if (sell.filled > 0) legs = addLeg(legs, l.market, -sell.filled, -sell.cost).legs;
         // (the opt-in moves to the new leg, as on chain)
         legs = addLeg(legs, next, l.qty, buy.cost).legs.map((x) => (x.market.id === next.id ? { ...x, roll: cap } : x));
         const rolled = { ...a, collateral: a.collateral + sell.cost - buy.cost, legs };
-        if (rolled.legs.length > MAX_LEGS || summarize(rolled, v).free < -1e-6) continue;
+        if (rolled.legs.length > MAX_LEGS || summarize(rolled, v).free < -1e-6) {
+          skip(3);
+          continue;
+        }
         a = rolled;
         events.push(ev("rolled", `Protection renewed until ${clock(next.expiry * 1000)} at ${fmtPrice(asset, next.strike)}. Cost ${usd(buy.cost - sell.cost, true)}.`, mockSig()));
       }
