@@ -26,8 +26,12 @@ export function clampSigma(s: number): number {
   return Math.min(SIGMA_BOUNDS.max, Math.max(SIGMA_BOUNDS.min, s));
 }
 
-/** Post when σ moved by ≥ minRelChange, or the on-chain value is older than maxAgeSec. */
-export function shouldPost(current: number | null, next: number, lastPostTs: number | null, now: number, minRelChange = 0.02, maxAgeSec = 6 * 3600): boolean {
+/**
+ * Post when σ moved by ≥ minRelChange, or the on-chain value is older than maxAgeSec.
+ * The program blocks protected users' initial checks once σ is > 6 h old (SigmaStale), so
+ * the default refreshes well inside that: every hourly pass (50 min threshold).
+ */
+export function shouldPost(current: number | null, next: number, lastPostTs: number | null, now: number, minRelChange = 0.02, maxAgeSec = 50 * 60): boolean {
   if (current === null || !(current > 0) || lastPostTs === null) return true;
   if (Math.abs(next / current - 1) >= minRelChange) return true;
   return now - lastPostTs >= maxAgeSec;

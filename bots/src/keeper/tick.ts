@@ -3,6 +3,7 @@
  * so one failing RPC call never stops the others.
  */
 import type { Asset } from '@abhaya/shared';
+import { MAX_SIGMA_AGE_SEC } from '@abhaya/shared';
 import type { Engine, Market } from '../chain/engine.ts';
 import type { PriceSource } from '../price/sources.ts';
 import type { Logger } from '../lib/log.ts';
@@ -64,7 +65,11 @@ export async function keeperTick(d: KeeperDeps, now: number): Promise<TickReport
       const q = await d.prices.get(a);
       if (feedStale(q.publishTime, now)) d.log.error('price feed stale > 30 min: admin may pause markets (program side)', { asset: a, age: now - q.publishTime });
       if (now - q.publishTime <= (d.maxSpotAgeForListing ?? 300)) spot[a] = q.price;
-      sigma[a] = await d.engine.getSigma(a);
+      const st = await d.engine.getSigmaState(a);
+      sigma[a] = st.sigma;
+      if (st.updatedTs !== null && now - st.updatedTs > MAX_SIGMA_AGE_SEC - 3600) {
+        d.log.error('σ is close to or past the 6 h limit: protected users cannot add risk (SigmaStale). Is the vol updater running?', { asset: a, ageSec: now - st.updatedTs });
+      }
     }
   });
   const haveAll = d.assets.every((a) => spot[a] !== undefined && sigma[a] !== undefined);

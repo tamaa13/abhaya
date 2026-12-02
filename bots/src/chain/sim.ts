@@ -34,6 +34,7 @@ export function simEngine(opts: { sigma?: Partial<Record<Asset, number>>; now?: 
   const markets = new Map<string, Market>();
   const books = new Map<string, BookSnapshot>();
   const sigma = new Map<Asset, number>(Object.entries(opts.sigma ?? { SOL: 0.7, BTC: 0.55 }) as Array<[Asset, number]>);
+  const sigmaTs = new Map<Asset, number>();
   const accounts = new Map<string, AccountSnapshot>();
   const events: SimEvent[] = [];
   let n = 0;
@@ -80,8 +81,14 @@ export function simEngine(opts: { sigma?: Partial<Record<Asset, number>>; now?: 
       if (s === undefined) throw new Error(`no σ for ${asset}`);
       return s;
     },
+    async getSigmaState(asset) {
+      const s = sigma.get(asset);
+      if (s === undefined) throw new Error(`no σ for ${asset}`);
+      return { sigma: s, updatedTs: sigmaTs.get(asset) ?? null };
+    },
     async setSigma(asset, s) {
       sigma.set(asset, s);
+      sigmaTs.set(asset, now());
       return sig('setSigma', { asset, sigma: s });
     },
     async settleOutcomes(ids: string[], price: SettlementPrice) {

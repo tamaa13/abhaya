@@ -127,6 +127,8 @@ export interface Engine {
 
   /** σ per asset (and series), written by the vol updater. */
   getSigma(asset: Asset): Promise<number>;
+  /** σ and when the keeper last set it on-chain (null = never / unknown). */
+  getSigmaState(asset: Asset): Promise<{ sigma: number; updatedTs: number | null }>;
   setSigma(asset: Asset, sigma: number): Promise<string>;
 
   settleOutcomes(marketIds: string[], price: SettlementPrice): Promise<string>;

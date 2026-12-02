@@ -353,6 +353,12 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
       return ((await assetCfg(assetId(asset))).sigma_bps as number) / 1e4;
     },
 
+    async getSigmaState(asset) {
+      const a = await assetCfg(assetId(asset));
+      const ts = Number(a.sigma_updated_ts as bigint);
+      return { sigma: (a.sigma_bps as number) / 1e4, updatedTs: ts > 0 ? ts : null };
+    },
+
     async setSigma(asset, sigma) {
       const keeper = need(o.keeper, 'keeper');
       const ix = await program.methods.setSigma(assetId(asset), Math.round(sigma * 1e4)).accountsPartial({ keeper: keeper.publicKey, config }).instruction();
