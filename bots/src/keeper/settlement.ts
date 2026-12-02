@@ -12,7 +12,9 @@
  */
 import type { Connection } from '@solana/web3.js';
 import type { Asset } from '@abhaya/shared';
-import { readSponsoredFeed, sponsoredFeedAddress } from '../lib/sponsored.ts';
+import { readPriceUpdate } from '../lib/sponsored.ts';
+import { sponsoredResolver } from '../price/sources.ts';
+import type { OracleResolver } from '../price/sources.ts';
 import type { SettlementPrice } from '../chain/engine.ts';
 
 export const DEFAULT_SETTLEMENT_WINDOW = 120;
@@ -35,10 +37,11 @@ export interface SettlementProvider {
   resolve(asset: Asset, expiry: number): Promise<SettlementStatus>;
 }
 
-export function sponsoredSettlement(conn: Connection, window = DEFAULT_SETTLEMENT_WINDOW): SettlementProvider {
+export function sponsoredSettlement(conn: Connection, window = DEFAULT_SETTLEMENT_WINDOW, resolveOracle: OracleResolver = sponsoredResolver): SettlementProvider {
   return {
     async resolve(asset, expiry) {
-      const u = await readSponsoredFeed(conn, asset);
+      const addr = await resolveOracle(asset);
+      const u = await readPriceUpdate(conn, asset, addr);
       const c = classify(u.publishTime, expiry, window);
       if (c === 'wait') return { status: 'wait', publishTime: u.publishTime };
       return {
@@ -46,8 +49,7 @@ export function sponsoredSettlement(conn: Connection, window = DEFAULT_SETTLEMEN
         price: {
           asset,
           expiry,
-          kind: 'pyth-sponsored',
-          priceAccount: sponsoredFeedAddress(asset).toBase58(),
+          priceAccount: addr.toBase58(),
           price: u.price,
           publishTime: u.publishTime,
           late: c === 'late',

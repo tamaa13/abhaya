@@ -1,6 +1,6 @@
 /**
  * Public 1-minute / 1-hour OHLC from Coinbase Exchange (USD) and Binance spot (USDT),
- * used for the "Replay 10 Oct 2025" fixture and realized volatility while the bots run
+ * used for the 10 Oct 2025 fixtures (landing-page numbers) and realized volatility while the bots run
  * without a Pyth API key (see bots/README.md, "Data sources").
  *
  *   Coinbase: GET https://api.exchange.coinbase.com/products/{SOL-USD}/candles?granularity=60&start=ISO&end=ISO

@@ -16,8 +16,11 @@
  *   leg ΔE per contract at S = (v(S) − err) − (v(S0) + err)   (model error widened against the account)
  *   IM = buffer·N + max(worst_loss, floor·N)      N = |q|·S0; IM = 0 with no perp
  *   MM = IM / 2
- *   E  = C − locked + q·(S0 − entry) − funding + Σ |q_leg| · min(v0 − err, book bid of held side) · (1 − h)
- *   liquidatable iff E < MM
+ *   E  = C − locked + q·(S0 − entry) − funding + Σ credit
+ *     credit (initial checks: orders, withdraw)  = |q_leg| · min(v0 − err, book bid of held side) · (1 − h)
+ *     credit (maintenance: liquidation)          = |q_leg| · (v0 − err) · (1 − h)   (model only: the only
+ *       bidder must not be able to pull its bids to make protected accounts liquidatable)
+ *   liquidatable iff E_maintenance < MM
  * SOL: range 7.5%, buffer = floor = 2.5% → unprotected 10% IM (10x), minimum 5% (20x).
  * BTC: range 3.75%, buffer = floor = 1.25% → 20x / 40x.
  */
@@ -113,12 +116,15 @@ function bookCap(leg: Leg): number | null {
   return t.bestYesAsk === null ? 0 : 1 - t.bestYesAsk;
 }
 
-/** Current outcome credit: Σ |q| · min(v0 − err, book cap) · (1 − h). */
-export function legsCredit(p: Portfolio, spot: number, params: MarginParams): number {
+/**
+ * Current outcome credit. 'initial': Σ |q| · min(v0 − err, book cap) · (1 − h).
+ * 'maintenance': model only, Σ |q| · (v0 − err) · (1 − h).
+ */
+export function legsCredit(p: Portfolio, spot: number, params: MarginParams, mode: 'initial' | 'maintenance' = 'initial'): number {
   let c = 0;
   for (const leg of legsOf(p, spot)) {
     const vLo = Math.max(0, leg.v0 - params.modelErr);
-    const cap = bookCap(leg);
+    const cap = mode === 'maintenance' ? null : bookCap(leg);
     c += leg.absQty * (cap === null ? vLo : Math.min(vLo, cap));
   }
   return c * (1 - params.haircut);
@@ -151,7 +157,10 @@ export function scenarioPrices(p: Portfolio, spot: number, params: MarginParams)
 }
 
 export interface MarginResult {
+  /** Equity for initial checks (book-capped credit). */
   equity: number;
+  /** Equity for the liquidation check (model-only credit). */
+  maintenanceEquity: number;
   initialMargin: number;
   maintenanceMargin: number;
   /** Worst ΔE (≤ 0) and the move (fraction of S0) at the outer end of its interval. */
@@ -168,10 +177,12 @@ export interface MarginResult {
 
 export function margin(p: Portfolio, spot: number, params: MarginParams): MarginResult {
   const credit = legsCredit(p, spot, params);
-  const e = p.collateral - (p.locked ?? 0) + p.perpSize * (spot - p.perpEntry) - (p.fundingOwed ?? 0) + credit;
+  const base = p.collateral - (p.locked ?? 0) + p.perpSize * (spot - p.perpEntry) - (p.fundingOwed ?? 0);
+  const e = base + credit;
+  const eM = base + legsCredit(p, spot, params, 'maintenance');
   if (p.perpSize === 0) {
     // Outcome legs are fully paid: no IM without a perp (program behaviour).
-    return { equity: e, initialMargin: 0, maintenanceMargin: 0, worstLoss: 0, worstMove: 0, notional: 0, legsCredit: credit, effectiveLeverage: Number.POSITIVE_INFINITY, liquidatable: false, freeCollateral: e, scenarios: 0 };
+    return { equity: e, maintenanceEquity: eM, initialMargin: 0, maintenanceMargin: 0, worstLoss: 0, worstMove: 0, notional: 0, legsCredit: credit, effectiveLeverage: Number.POSITIVE_INFINITY, liquidatable: false, freeCollateral: e, scenarios: 0 };
   }
   const legs = legsOf(p, spot);
   const keep = 1 - params.haircut;
@@ -205,6 +216,7 @@ export function margin(p: Portfolio, spot: number, params: MarginParams): Margin
   const mm = im / 2;
   return {
     equity: e,
+    maintenanceEquity: eM,
     initialMargin: im,
     maintenanceMargin: mm,
     worstLoss: worst,
@@ -212,16 +224,16 @@ export function margin(p: Portfolio, spot: number, params: MarginParams): Margin
     notional,
     legsCredit: credit,
     effectiveLeverage: notional / im,
-    liquidatable: e < mm,
+    liquidatable: eM < mm,
     freeCollateral: e - im,
     scenarios: prices.length,
   };
 }
 
-/** Model-only health (the book at a future price is unknown): equity − MM. */
+/** Liquidation health at spot s (maintenance: model-only credit): E_maintenance − MM. */
 function healthAt(p: Portfolio, s: number, params: MarginParams): number {
-  const r = margin({ ...p, outcomes: p.outcomes.map((o) => ({ ...o, top: undefined })) }, s, params);
-  return r.equity - r.maintenanceMargin;
+  const r = margin(p, s, params);
+  return r.maintenanceEquity - r.maintenanceMargin;
 }
 
 /**

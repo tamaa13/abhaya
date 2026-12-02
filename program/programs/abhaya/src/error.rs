@@ -40,8 +40,6 @@ pub enum AbhayaError {
     InsufficientCollateral,
     #[msg("No free outcome position slot (max 8 per sub-account)")]
     LegSlotsFull,
-    #[msg("Live and replay accounts/markets cannot be mixed")]
-    ReplayMismatch,
     #[msg("Account is not liquidatable (equity >= maintenance margin)")]
     NotLiquidatable,
     #[msg("Order not found")]
@@ -64,6 +62,6 @@ pub enum AbhayaError {
     FundingTooEarly,
     #[msg("Auto-roll is off or the premium exceeds the user's limit")]
     RollNotAllowed,
-    #[msg("Replay clock can only move forward")]
-    ReplayClockBackwards,
+    #[msg("Volatility (sigma) is stale: new risk relying on the outcome model is paused")]
+    SigmaStale,
 }

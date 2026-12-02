@@ -43,7 +43,7 @@ pub struct UserAccount {
     pub sub_id: u16,
     /// Offset 42: 1 iff any perp base_lots != 0 (for getProgramAccounts filters).
     pub has_perp: u8,
-    pub replay: u8,
+    pub _pad1: u8,
     pub bump: u8,
     pub leg_count: u8,
     pub _pad0: [u8; 2],
@@ -56,13 +56,13 @@ pub struct UserAccount {
     /// Auto-roll: max premium per roll (0 = off).
     pub roll_max_premium_e6: u64,
     pub _reserved0: [u8; 8],
-    /// Indexed by asset id.
-    pub perps: [PerpPosition; 4],
+    /// Indexed by asset id (0 SOL, 1 BTC).
+    pub perps: [PerpPosition; 2],
     pub legs: [OutcomePosition; 8],
     pub _reserved: [u8; 64],
 }
 
 const _: () = assert!(core::mem::size_of::<PerpPosition>() == 48);
 const _: () = assert!(core::mem::size_of::<OutcomePosition>() == 96);
-const _: () = assert!(core::mem::size_of::<UserAccount>() == 1112);
+const _: () = assert!(core::mem::size_of::<UserAccount>() == 1016); // + 8 disc = 1024
 const _: () = assert!(core::mem::offset_of!(UserAccount, has_perp) == 34); // + 8 disc = 42

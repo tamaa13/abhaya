@@ -1,11 +1,23 @@
-# Abhaya program interface (v0, 2 Dec 2026)
+# Abhaya program interface (v0.1, 2 Dec 2026)
 
-Status: interface-first. All account layouts and instruction signatures are in the IDL now; handlers that return `NotImplemented` (error 6000) are being filled in behind the same interface.
-- **Import:** `program/client` (`@abhaya/program`): IDL, Anchor-generated types, PDA helpers, unit constants. Use with `@anchor-lang/core` 1.2.2.
-- The IDL (`program/client/src/idl/abhaya.json`) is the source of truth. Changes after v0 are announced through the PM; layout changes bump `LAYOUT_VERSION`.
-- **Implemented now:** `init_config`, `set_asset`, `set_sigma`, `init_market`, `close_market`, `init_user`, `faucet` (devnet), `deposit`, `set_auto_roll`, `sweep_fees`, `fund_insurance`, `init_replay_oracle`, `push_replay_price`, `read_oracle`.
-- **Stubbed, coming next:** `withdraw`, `place_order(s)`, `cancel_order`, `cancel_all`, `place_protected`, `settle_outcome`, `settle_replay_outcome`, `claim`, `crank_funding`, `liquidate`, `pause_market`, `resume_market`, `roll_protection`.
-- **The Book is inside the Market account.** Each market has exactly one book, so merging them means one account per leg in a margin check and one `close_market` to reclaim rent.
+**What changed in v0.1 (vs v0):**
+- **Replay removed** (Tama's decision, 2 Dec).
+  - Removed from Config and args: `ReplayOracle` account, `replay_authority`, `InitConfigArgs.replay_authority`, `AssetParams.replay`.
+  - Removed instructions, events, errors and seeds: `init_replay_oracle`, `push_replay_price`, `settle_replay_outcome`, event `ReplayPriceUpdated`, errors `ReplayMismatch` and `ReplayClockBackwards`, seed `replay_oracle`, `Series.REPLAY`.
+  - Error codes after `NotImplemented` shifted, so map errors by name from the IDL.
+  - Former `replay` bytes are now padding: Market `_pad0`, UserAccount `_pad1` (offset 43).
+- **2 assets** (0 SOL, 1 BTC). `UserAccount.perps` is `[PerpPosition; 2]`. UserAccount is now **1_024 bytes**, with legs at offset **192**. Config is `[AssetConfig; 2]`.
+- `init_user(sub_id)` no longer takes `replay`.
+- **Fees accrue per market.**
+  - `Market.fees_e6` is carved out of reserved bytes.
+  - `Config.pending_fees_e6` is renamed `total_fees_swept_e6`.
+  - `sweep_fees` takes a `market` account.
+- `LAYOUT_VERSION` = 2.
+
+**Status:**
+- Every instruction except `roll_protection` (stretch goal) is implemented. LiteSVM end-to-end tests are in progress.
+- **Import:** `program/client` (`@abhaya/program`): IDL, Anchor-generated types, PDA helpers, unit constants. Use with `@anchor-lang/core` 1.2.2. The IDL there is the source of truth.
+- **The Book is inside the Market account.** One account per leg in a margin check; one `close_market` reclaims the rent.
 
 Program ID (devnet): `VfmiYzf4agsZeQeSLtCNpjyubV7Qbe6fxaiiMkdLxRK`
 
@@ -14,97 +26,91 @@ Program ID (devnet): `VfmiYzf4agsZeQeSLtCNpjyubV7Qbe6fxaiiMkdLxRK`
 | Quantity | Unit | Notes |
 |---|---|---|
 | USDC amounts | micro-USDC (`_e6`), 6 dp | mock USDC mint on devnet |
-| Prices | micro-USD per 1 whole base unit (`_e6`) | Pyth i64 × 10^expo converted exactly where needed |
+| Prices | micro-USD per 1 whole base unit (`_e6`) | Pyth price × 10^expo, rounded down; settlement compares at full Pyth precision |
 | Order price | `price_ticks: u64` | `price_e6 = price_ticks × tick_e6` |
-| Order size | `qty_lots: u64` | perp lots; for outcomes 1 lot = 1 contract |
+| Order size | `qty_lots: u64` (≤ u32::MAX) | perp lots; for outcomes 1 lot = 1 contract |
 | Outcome contract | pays 1 USDC = 1_000_000 at settlement | |
-| Time | unix seconds (`i64`) | replay markets use the ReplayOracle clock |
-
-### Per-asset market constants (proposal)
+| Time | unix seconds (`i64`) | |
 
 | Asset id | Market | tick | lot | `lots_per_unit` | notional per lot per tick |
 |---|---|---|---|---|---|
 | 0 | SOL-PERP | $0.001 (`tick_e6` 1_000) | 0.001 SOL | 1_000 | 1 micro-USDC (exact) |
 | 1 | BTC-PERP | $0.10 (`tick_e6` 100_000) | 0.0001 BTC | 10_000 | 10 micro-USDC (exact) |
-| 2 | SOL-PERP replay | as SOL | as SOL | | |
-| 3 | BTC-PERP replay | as BTC | as BTC | | |
 | any | outcome | 0.01 USDC (`tick_e6` 10_000), price_ticks 1..=99 | 1 contract | 1 | |
 
-`tick_e6` is always a multiple of `lots_per_unit`, so fill notionals are exact integers and fills never round.
+`tick_e6` is always a multiple of `lots_per_unit` (`set_asset` enforces it), so fill notionals are exact integers.
 
 ### Outcome semantics (matches @abhaya/shared)
 
-- Each outcome market is (asset, side, strike K, expiry T), with side `1 = above` or `2 = below`.
+- An outcome market is (asset, side, strike K, expiry T), with side `1 = above` or `2 = below`.
   - "above K": YES pays iff S_T > K.
   - "below K": YES pays iff S_T < K.
-  - At S_T == K both YES pay 0 and both NO pay 1.
-- There is one merged YES/NO book per market, priced in YES terms:
+  - At S_T == K both YES pay 0.
+- There is one merged YES/NO book per market, in YES terms:
   - A **bid** buys YES at p.
   - An **ask** sells YES at p, which is the same as buying NO at 1 − p.
-  - A user's position is a signed `qty`: > 0 means YES contracts, < 0 means NO contracts.
-- Outcome positions are always fully paid (no leverage on outcomes):
-  - Opening YES at p costs p; opening NO costs 1 − p.
-  - Pairs are minted and burned against the market escrow (1 USDC per pair).
-- Resting outcome orders lock what they need:
-  - the position, for the part of the order that closes an existing position;
-  - cash (`locked_e6`), for the part that opens a new position.
+- A position is a signed `qty`: > 0 YES, < 0 NO. Buying YES closes NO first, and vice versa.
+- Outcome positions are always fully paid:
+  - Opening YES at p costs p; opening NO costs 1 − p; closing pays you.
+  - Pairs are minted and burned against `Market.escrow_e6` (1 USDC per pair).
+- **Resting outcome orders reserve worst-case cash** in `locked_e6`: bid p·n, ask (1 − p)·n.
+  - This holds even if the ask would close a YES you hold.
+  - At fill, the actual flow is applied (closing pays you) and the reservation is released.
+  - Market makers need free cash for both sides of their quotes.
+- Trading stops at T. Anyone can settle after T.
 
 ## 2. PDAs
 
 | Account | Seeds | Notes |
 |---|---|---|
 | Config | `["config"]` | singleton |
-| Mock USDC mint | `["usdc_mint"]` | devnet only, 6 dp, mint authority = Config |
+| Mock USDC mint | `["usdc_mint"]` | devnet, 6 dp, mint authority = Config |
 | Vault (token acct) | `["vault"]` | all user USDC + outcome escrow; authority = Config |
 | Insurance (token acct) | `["insurance"]` | insurance fund; authority = Config |
 | Market | `["market", asset u8, side u8, strike_e6 u64 LE, expiry_ts i64 LE]` | perp: side 0, strike 0, expiry 0 |
 | UserAccount | `["user", owner Pubkey, sub_id u16 LE]` | each sub-account is its own margin account |
-| ReplayOracle | `["replay_oracle"]` | prices + replay clock for replay assets |
 
 **Sub-accounts.**
 - A normal user uses `sub_id = 0`. Their perp and protection must be in the same sub-account; that is the product.
-- The MM bot spreads its outcome inventory over as many sub-accounts as it needs.
-- A sub-account is either live or replay (`replay` flag, fixed at init). It can only trade markets with the same flag.
+- The MM bot spreads its inventory over as many sub-accounts as it needs.
 
 ## 3. Accounts (zero-copy, little-endian, offsets include the 8-byte discriminator)
 
-### UserAccount (1_120 bytes)
-
-Fields at fixed offsets, for `getProgramAccounts` memcmp filters:
+### UserAccount (1_024 bytes, rent ≈ 0.0029 SOL)
 
 | Offset | Field | Type |
 |---|---|---|
 | 0 | discriminator | [u8; 8] |
 | 8 | owner | Pubkey |
 | 40 | sub_id | u16 |
-| **42** | **has_perp** | u8 (1 iff any perp `base_lots != 0`) |
-| 43 | replay | u8 |
+| **42** | **has_perp** | u8 (1 iff any perp `base_lots != 0`; for gPA memcmp) |
+| 43 | _pad1 | u8 |
 | 44 | bump | u8 |
 | 45 | leg_count | u8 |
-| 46 | _pad | [u8; 2] |
-| 48 | collateral_e6 | i64 (realized USDC; may go < 0 only inside liquidation) |
+| 46 | _pad0 | [u8; 2] |
+| 48 | collateral_e6 | i64 (realized USDC) |
 | 56 | locked_e6 | u64 (cash reserved by resting outcome orders) |
 | 64 | total_deposited_e6 | u64 |
 | 72 | total_withdrawn_e6 | u64 |
 | 80 | roll_max_premium_e6 | u64 (0 = auto-roll off) |
-| 88 | _reserved | [u8; 8] |
-| 96 | perps | [PerpPosition; 4], indexed by asset id, 48 bytes each |
-| 288 | legs | [OutcomePosition; 8], 96 bytes each, unused slots zeroed |
-| 1056 | _reserved | [u8; 64] |
+| 88 | _reserved0 | [u8; 8] |
+| 96 | perps | [PerpPosition; 2], by asset id, 48 bytes each |
+| 192 | legs | [OutcomePosition; 8], 96 bytes each, empty slot = market all zeros |
+| 960 | _reserved | [u8; 64] |
 
 `PerpPosition` (48 bytes):
-- `base_lots: i64` (signed)
-- `quote_e6: i64`: signed cost basis, −Σ fills; `entry = −quote / base`
-- `funding_snapshot: i64`: Market.cum_funding at the last settle
+- `base_lots: i64`
+- `quote_e6: i64`: signed cost basis; entry price = −quote / base
+- `funding_snapshot: i64`
 - `open_bid_lots: u64`
 - `open_ask_lots: u64`
 - `realized_pnl_e6: i64`
 
 `OutcomePosition` (96 bytes):
 - `market: Pubkey`
-- `qty: i64` (+YES / −NO)
-- `locked_qty: u64`: contracts of the held side reserved by resting closing orders
-- `cost_e6: i64`: net cash paid, for PnL display
+- `qty: i64`
+- `locked_qty: u64` (unused, 0)
+- `cost_e6: i64`: net cash paid, for display
 - `strike_e6: u64`
 - `expiry_ts: i64`
 - `open_bid_lots: u64`
@@ -113,162 +119,154 @@ Fields at fixed offsets, for `getProgramAccounts` memcmp filters:
 - `side: u8`
 - `_pad: [u8; 6]`
 
-### Market (header 216 bytes + book 8_192 bytes = 8_416 bytes with discriminator, rent ≈ 0.022 SOL on devnet)
+A leg slot is allocated by the first order or fill on a market. It is freed when the position is flat with no resting orders, or by `claim`.
 
-Header fields (exact offsets will be in the IDL):
-- Market definition:
-  - `strike_e6`, `expiry_ts`, `ln_strike_q32`, `tick_e6`, `lots_per_unit`, `next_order_id`
-- Perp state:
-  - `cum_funding` (i64, 1e-12 USDC per lot), `last_funding_ts`
-  - `last_funding_rate_ppm` (per hour), `open_interest_lots`
-- Outcome state:
-  - `escrow_e6`, `open_pairs`, `settle_price_e6`, `settle_publish_time`
-  - `holders` (u32: user accounts with a leg here)
-- Overrides and counts:
-  - `sigma_override_bps` (u32, 0 = use asset σ), `bid_count`, `ask_count`
-- Flags (u8 each):
-  - `asset`, `side` (0 perp, 1 above, 2 below)
-  - `series` (0 perp, 1 hourly, 2 daily, 3 weekly, 4 demo10m, 5 replay)
-  - `status` (0 active, 1 paused, 2 settled), `outcome` (0 unset, 1 YES won, 2 NO won)
-  - `replay`, `settled_late`, `bump`
+### Market (8_416 bytes = 8 + header 216 + book 8_192, rent ≈ 0.022 SOL)
 
-Book: `bids: [Order; 64]` (best first: price desc, then order_id asc) and `asks: [Order; 64]` (price asc, then order_id asc). Only the first `bid_count` / `ask_count` entries are live.
+Header fields, in order:
+- u64 / i64: `strike_e6`, `expiry_ts`, `ln_strike_q32`, `tick_e6`, `lots_per_unit`, `next_order_id`, `cum_funding` (1e-12 USDC per lot), `last_funding_ts`, `last_funding_rate_ppm`, `open_interest_lots`, `escrow_e6`, `open_pairs`, `settle_price_e6`, `settle_publish_time`, `created_ts`, `total_volume_lots`
+- `holders: u32`, `sigma_override_bps: u32`, `bid_count: u16`, `ask_count: u16`
+- u8 flags:
+  - `asset`, `side` (0 perp / 1 above / 2 below)
+  - `series` (0 perp / 1 hourly / 2 daily / 3 weekly / 4 demo10m)
+  - `status` (0 active / 1 paused / 2 settled), `outcome` (0 unset / 1 YES / 2 NO)
+  - `_pad0`, `settled_late`, `bump`, `layout_version`, `_pad[3]`
+- `fees_e6: u64`, `_reserved: [u8; 56]`
 
-`Order` (64 bytes):
-- `user: Pubkey`: the UserAccount PDA, not the wallet
-- `order_id: u64`
-- `client_order_id: u64`
-- `price_ticks: u64`
-- `qty_lots: u64`: remaining
+Book:
+- `bids: [Order; 64]`: best first, price desc then order_id asc.
+- `asks: [Order; 64]`: price asc then order_id asc.
+- Only `[..bid_count]` / `[..ask_count]` are live.
 
-### Config
+`Order` (64 bytes): `user` (UserAccount PDA), `order_id`, `client_order_id`, `price_ticks`, `qty_lots` (remaining).
 
-Contents:
-- Roles: `admin`, `keeper`, `replay_authority`
-- Token accounts: `usdc_mint`, `vault`, `insurance`
-- Fees: `taker_fee_bps` (perp, proposal 5), `liq_fee_bps` (proposal 100: half to the liquidator, half to insurance), `pending_fees_e6`
-- `assets: [AssetConfig; 4]`
+### Config (1_080 bytes)
+
+- `admin`, `keeper`, `usdc_mint`, `vault`, `insurance`
+- `total_fees_swept_e6`, `total_insurance_paid_e6`, `taker_fee_bps`, `liq_fee_bps`, bumps, `layout_version`
+- `assets: [AssetConfig; 2]`
 
 `AssetConfig` fields:
-- `oracle: Pubkey`
-  - Live assets: the Pyth `PriceUpdateV2` account (devnet sponsored feed).
-  - Replay assets: the ReplayOracle.
-- `feed_id: [u8; 32]`, `perp_market`
-- Volatility and risk ranges: `sigma_bps`, `range_bps`
-- Margin: `buffer_bps`, `floor_bps`, `haircut_bps`, `strike_eps_bps`
-- Oracle and funding limits: `max_oracle_age_sec`, `funding_cap_ppm_per_hour`
-- Lots, grid and flags: `lots_per_unit`, `tick_e6`, `grid_n`, `grid_mult_e9[13]`, `grid_ln_q32[13]`, `replay`, `enabled`
+- `oracle` (the Pyth PriceUpdateV2 account), `feed_id`, `perp_market`
+- `lots_per_unit`, `tick_e6`
+- Grid: `grid_mult_e9[13]`, `grid_ln_q32[13]`, `eps_up_ln_q32`, `eps_dn_ln_q32`
+- Risk and oracle limits: `sigma_bps`, `range_bps`, `buffer_bps`, `floor_bps`, `haircut_bps`, `strike_eps_bps`, `max_oracle_age_sec`, `funding_cap_ppm`
+- `grid_n`, `enabled`, `sigma_updated_ts` (set by `set_asset` / `set_sigma`)
 
-### ReplayOracle
-
-Fields: `replay_ts` (replay clock), `prices_e6[4]`, `conf_e6[4]`, `source_publish_ts[4]` (the original historical minute), `source_hash` (sha256 of the candle file), `speed` (replay seconds per real second, informational).
-- Written only by `replay_authority`.
-- Only markets/assets with `replay = 1` read it.
-
-## 4. Margin (DESIGN §4, as implemented in `src/math/margin.rs`)
+## 4. Margin (DESIGN §4, `src/math/margin.rs` + `src/engine/risk.rs`)
 
 Per asset, for one sub-account:
 - **Scenarios:**
-  - Grid of `grid_n = 13` price points over ±`range_bps` (the 7 primary points plus midpoints).
-  - Plus K(1 − δ) and K(1 + δ) for each leg strike inside the range, with δ = `strike_eps_bps` = 5.
-- **Valuation at each point:**
-  - Perp: linear PnL.
-  - Each outcome leg: model value of the held side; P(S_T > K) = N(d), d = (ln(S/K) − σ²τ/2)/(σ√τ); intrinsic at τ = 0.
-  - Values are widened by ±1e-5 per contract against the account.
-- **Worst case, interval bound** (each component is monotone in S):
-  `worst = min over adjacent points of [ min(perp_i, perp_i+1) + (1−h) Σ_legs min(leg_i, leg_i+1) ]`
+  - `grid_n = 13` points over ±`range_bps` (the 7 primaries + midpoints).
+  - Plus K(1 ± 0.05%) for each leg strike strictly inside the range.
+- **Valuation:**
+  - Perp: linear.
+  - Each outcome leg: held-side model value, P(S_T > K) = N(d), d = (ln(S/K) − σ²τ/2)/(σ√τ); intrinsic at τ = 0. Widened by ±1e-5 per contract against the account.
+  - σ = `sigma_override_bps` if set, else the asset σ.
+- **Interval bound** (each component is monotone in S):
+  `worst = min over adjacent points of [ min(perp_i, perp_i+1) + (1−h) Σ_legs min(leg_i, leg_i+1) ]`, rounded up once.
 - **Requirements:**
-  - `IM = buffer + max(worst_loss, floor)`
-  - `MM = ceil(IM / 2)`
-  - An asset with no perp has IM 0, because outcomes are fully paid.
-- **Equity:** `E = collateral − locked + Σ perp uPnL (at oracle) + Σ leg credit`, where leg credit = |q| × min(best bid for the held side, model) × (1 − h).
-  - Funding is settled into collateral whenever the account is touched.
-- **Initial check** (place order, withdraw):
-  - Requirement: `E ≥ IM`.
-  - Open perp orders count at their worst side: IM is evaluated at `base + open_bids` and `base − open_asks`, and the larger is used.
-- **Liquidation:** permissionless when `E < MM`.
+  - `IM = buffer + max(worst_loss, floor)`, `MM = ceil(IM/2)`.
+  - IM is 0 for an asset with no perp (outcomes are fully paid).
+- **Equity:** `E = collateral − locked + Σ perp uPnL at the oracle − unsettled funding + Σ unsettled-leg credit + Σ settled-unclaimed winning legs (1 USDC each)`.
+  - Leg credit in **initial** checks = |q| × min(best bid for the held side, model) × (1 − h). Held-side best bid: YES → best YES bid; NO → 1 − best YES ask. This blocks extracting book-vs-model value.
+  - Leg credit in **maintenance** (liquidation) = |q| × model × (1 − h), with no book cap. Pulling bids from a thin outcome book can never make a protected account liquidatable.
+  - **Why the asymmetry.** Opening risk or withdrawing must not extract more than the book would pay, so initial checks cap credit at the best bid. Liquidation must never hinge on a thin book. Pulling bids is the protection-side version of a wick: an actor who is the only bidder could cancel bids to push protected accounts under MM, then liquidate them for the fee. The protection's payout is fully escrowed, so maintenance values it by the oracle-driven model alone, with the same haircut. Both rules cap credit at 1 USDC × (1 − h) per contract.
+  - **σ staleness.** σ comes only from the keeper (`set_sigma`, the vol authority), which stamps `AssetConfig.sigma_updated_ts`. If σ is older than `MAX_SIGMA_AGE_SEC` (6 h), initial checks that rely on the outcome model fail with `SigmaStale`, which pauses new risk on that asset for accounts holding legs. Maintenance and liquidation keep using the last σ, never the book. Reduce-only perp orders and outcome-only accounts are unaffected.
+- **Initial check** (place order(s), place_protected, withdraw, liquidator after liquidate):
+  - Requires E ≥ IM and collateral − locked ≥ 0.
+  - Resting perp orders count at the worst side (base + bids, base − asks).
+  - A perp order that only reduces the position (nothing rests) skips the IM check (free cash must still be ≥ 0).
+  - A sub-account with no perp exposure only needs free cash ≥ 0.
+- **Liquidation:** anyone can liquidate when E < MM (computed without open orders).
 
 | Constant | SOL | BTC |
 |---|---|---|
 | range_bps | 750 | 375 |
 | buffer_bps | 250 | 125 |
 | floor_bps | 250 | 125 |
-| unprotected IM | 10% (10x) | 5% (20x) |
-| min IM with protection | 5% (20x) | 2.5% (40x) |
+| unprotected IM / max leverage | 10% / 10x | 5% / 20x |
+| min IM with protection / max leverage | 5% / 20x | 2.5% / 40x |
 | haircut_bps | 1000 | 1000 |
 | σ (initial, keeper-updated) | 6000 bps | 4000 bps |
-| grid_n | 13 | 13 |
-| strike_eps_bps | 5 | 5 |
-| model error widening | 1e-5 per contract | same |
-
-All of these numbers are verified in `src/math/margin.rs` tests (10x / 20x exact, floor holds, grid-gaming case blocked, bound ≥ 2001-point brute force on 400 random portfolios).
+| grid_n, strike_eps_bps | 13, 5 | 13, 5 |
+| max_oracle_age_sec (devnet heartbeat 32 s / 65 s) | 90 | 120 |
+| funding_cap_ppm (per hour) | 500 | 500 |
+| taker fee (perps) / liq fee | 5 bps / 100 bps | same |
 
 ## 5. Instructions
 
-Signer rule (from ab-web): every instruction that creates an account or needs rent/fees takes a separate **`payer: Signer` (mut)**. The user signs as **`owner: Signer`**. Email/Privy users therefore never need SOL; the server relay co-signs as payer.
+**Signer rule:** every instruction that creates an account takes a separate **`payer: Signer` (mut)**. The user signs as **`owner`**.
 
-`remaining_accounts` for margin: pass the Market account of every leg the sub-account holds, plus the perp Markets it has positions/orders in (any order). The program finds them by key and fails with `MissingMarginAccount` if one is missing. For order matching, also pass the UserAccounts of the makers you expect to cross; matching stops with `MakerAccountMissing` if one is absent (IOC remainder is cancelled; Limit fails).
+**`remaining_accounts` (any order, duplicates OK).** The program scans them:
+1. Program-owned accounts with the Market discriminator → margin snapshots. Pass the Market of every leg plus the perp Market of every asset with a perp position.
+2. Accounts whose key == `Config.assets[a].oracle` → oracle for asset a. Pass the Pyth PriceUpdateV2 of every asset the sub-account is exposed to (devnet: SOL `7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE`, BTC `4cSM2e6rvbGQUFiJbqytoVMi5GgghSMr8LwVrT9VPSPo`).
+3. Anything else, such as **maker UserAccounts (writable)**, is used for matching.
+   - If a maker is missing, IOC stops matching there and Limit fails with `MakerAccountMissing`.
+   - Markets already named in the fixed accounts are skipped if repeated.
 
 | Instruction | Args | Signers | Notes |
 |---|---|---|---|
-| `init_config` | fees, roles | admin, payer | creates Config, mock USDC mint (devnet), vault, insurance |
-| `set_asset` | asset_id, AssetParams | admin | oracle, feed id, risk params; grid built on-chain |
-| `set_sigma` | asset_id, sigma_bps | keeper | σ updater |
-| `init_market` | asset, side, strike_e6, expiry_ts, series, sigma_override_bps | keeper, payer | PDA as above; perp: side 0/strike 0/expiry 0 |
-| `close_market` | | keeper | settled outcome market with `holders == 0`; rent → keeper |
-| `pause_market` / `resume_market` | | admin | pause only allowed if the oracle is stale > 30 min |
-| `init_user` | sub_id, replay | owner, payer | |
-| `faucet` | amount_e6 (≤ 10_000 USDC) | owner, payer | **devnet build only** (`--features devnet`); mints mock USDC to owner's ATA (created if needed, payer pays) |
-| `deposit` | amount_e6 | owner | from owner's USDC ATA to vault |
-| `withdraw` | amount_e6 | owner | margin check; vault → owner's ATA |
-| `place_order` | OrderArgs | owner | see below |
-| `place_orders` | market, Vec<OrderArgs> (≤ 8) | owner | batch for the MM, one margin check at the end |
-| `cancel_order` | order_id or client_order_id | owner | |
-| `cancel_all` | | owner | all of this sub-account's orders on one market |
-| `place_protected` | perp OrderArgs, outcome OrderArgs | owner | outcome leg first, then perp, one margin check; emits `ProtectedOpened` |
-| `crank_funding` | | anyone | once per hour per perp market |
-| `liquidate` | max_lots | anyone (liquidator owner) | target E < MM; cancels target's perp orders; liquidator takes the perp at the oracle price ± liq fee; insurance covers negative equity |
-| `settle_outcome` | | anyone | live: `PriceUpdateV2` with Full verification, matching feed, first `publish_time ≥ T`; `settled_late = 1` + event if publish_time > T + 120 s. replay: ReplayOracle with replay_ts ≥ T. Never an admin-entered price |
-| `claim` | | anyone (crank) | pays a settled leg into the user's collateral, releases their resting orders on that market, frees the leg slot |
-| `set_auto_roll` | max_premium_e6 | owner | 0 = off (stretch goal) |
-| `roll_protection` | | keeper | close expiring leg, buy next expiry within max premium (stretch goal) |
-| `init_replay_oracle` / `push_replay_price` | prices, replay_ts, source_hash | replay_authority | replay only |
-| `read_oracle` | max_age_sec | — | spike; stays as a health check |
+| `init_config` | `{keeper, taker_fee_bps, liq_fee_bps}` | admin, payer | creates Config, mock USDC mint, vault, insurance |
+| `set_asset` | asset_id, AssetParams | admin | oracle (validated: PriceUpdateV2 with that feed), risk params; grid built on-chain |
+| `set_keeper` | keeper | admin | rotate the keeper (market lifecycle + vol authority) |
+| `set_sigma` | asset_id, sigma_bps | keeper | the vol authority; stamps `sigma_updated_ts` |
+| `init_market` | `{asset, side, strike_e6, expiry_ts, series, sigma_override_bps}` | keeper, payer | perp: side 0 / strike 0 / expiry 0 / series 0 (one per asset); outcome: expiry > now |
+| `close_market` | | keeper | settled outcome market, `holders == 0`, escrow 0, empty book; rent → `rent_receiver` |
+| `pause_market` / `resume_market` | | admin | pause only if the oracle is > 30 min stale; resume once it is fresh. Never sets a price |
+| `sweep_fees` | | anyone | market `fees_e6` → insurance |
+| `fund_insurance` | amount_e6 | funder | |
+| `init_user` | sub_id | owner, payer | |
+| `faucet` | amount_e6 (≤ 10_000 USDC) | owner, payer | **devnet feature**; mints mock USDC to the owner's ATA (created if needed) |
+| `deposit` | amount_e6 | owner | owner's USDC token account → vault |
+| `withdraw` | amount_e6 | owner | settles funding; initial check; vault → owner_usdc |
+| `place_order` | OrderArgs | owner | |
+| `place_orders` | Vec<OrderArgs> (1..=8) | owner | one market, one margin check at the end |
+| `cancel_order` | order_id, client_order_id | owner | by order_id, or by client_order_id when order_id == 0; any market status |
+| `cancel_all` | | owner | this sub-account's orders on one market |
+| `place_protected` | perp OrderArgs, outcome OrderArgs | owner | same asset; outcome order first, then perp; one check; emits `ProtectedOpened` (IM without vs with) |
+| `crank_funding` | | anyone | once per hour: rate/h = clamp((mid − oracle)/oracle / 8, ±cap); `oracle` = Config.assets[asset].oracle |
+| `liquidate` | max_lots | liquidator owner | target E < MM; cancels the target's orders on that perp; liquidator takes ≤ max_lots at the oracle price (rounded against the target); liq fee: ½ to liquidator, ½ to the fee pool; insurance covers negative equity |
+| `settle_outcome` | | anyone | PriceUpdateV2: Full verification, the market's feed, publish_time ≥ T; first valid call settles; `settled_late` if publish_time > T + 120 s; exact strike comparison |
+| `claim` | | anyone | releases the user's orders on the settled market, pays 1 USDC per winning contract from escrow, frees the slot |
+| `set_auto_roll` | max_premium_e6 (per roll total) | owner | 0 = off |
+| `roll_protection` | RollArgs | keeper | **stub** (stretch goal) |
+| `read_oracle` | max_age_sec | — | health check |
 
 `OrderArgs`:
-- `side: u8`: 0 bid/buy, 1 ask/sell
+- `side: u8`: 0 bid, 1 ask
 - `price_ticks: u64`
 - `qty_lots: u64`
 - `order_type: u8`: 0 Limit, 1 IOC, 2 PostOnly
 - `client_order_id: u64`
-- `reduce_only: u8`
+- `reduce_only: bool`: IOC only; clamps qty to the position
 
 Matching:
 - Price-time priority, partial fills.
-- PostOnly that would cross is rejected (not repriced).
-- Self-trade: the resting order is cancelled.
-- Maker fee 0, taker fee `taker_fee_bps` on perps, 0 on outcomes (proposal).
+- PostOnly that would cross is rejected.
+- Self-trade cancels the resting order.
+- Taker fee on perps only (`taker_fee_bps`, rounded up).
+- Makers are not margin-checked at fill: perp orders were checked at their worst side when placed, and outcome orders reserved cash.
 
-## 6. Events (Anchor `emit!`)
+## 6. Events
 
 - Trading:
-  - `OrderPlaced`: market, user, order_id, client_order_id, side, price_ticks, qty_lots
+  - `OrderPlaced`
   - `OrderCancelled`
-  - `Fill`: market, maker, taker, maker_order_id, price_ticks, qty_lots, taker_side, taker_fee_e6
-- Funds: `Deposit`, `Withdraw`
+  - `Fill`: market, maker, taker, maker_order_id, maker_client_order_id, price_ticks, qty_lots, taker_side, taker_fee_e6
+- Funds: `Deposited`, `Withdrawn`
 - Perp lifecycle:
-  - `FundingUpdated`: market, rate_ppm, cum_funding, oracle_e6, mid_e6
+  - `FundingUpdated`
   - `Liquidated`: user, liquidator, asset, lots, price_e6, equity_before_e6, mm_e6, insurance_used_e6
 - Outcome lifecycle:
   - `Settled`: market, price_e6, publish_time, outcome, late
-  - `Claimed`: market, user, payout_e6
-- Protection: `ProtectedOpened`: user, perp_market, outcome_market, perp lots, contracts, IM without vs with protection
+  - `Claimed`
+- Protection: `ProtectedOpened`: user, perp_market, outcome_market, perp_lots, contracts, im_without_e6, im_with_e6
+- Health check: `OracleRead`
 
 ## 7. Rent (devnet, measured 2 Dec 2026)
 
 | Account | Bytes | Rent |
 |---|---|---|
-| UserAccount | 1_120 | ~0.0032 SOL |
-| Market | 8_416 | ~0.022 SOL |
-
-Market rent is reclaimed by `close_market`.
+| UserAccount | 1_024 | ~0.0029 SOL |
+| Market | 8_416 | ~0.022 SOL (reclaimed by `close_market`) |

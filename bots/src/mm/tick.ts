@@ -16,9 +16,7 @@ export interface MmDeps {
   prices: PriceSource;
   log: Logger;
   assets: readonly Asset[];
-  /** Quote replay markets (replay mode) instead of live ones. */
-  replay: boolean;
-  /** "Now" for outcome τ: wall clock live, replay clock in replay mode. */
+  /** "Now" for outcome τ (unix seconds). */
   clock: () => number | null;
   perpCfg?: Partial<Record<Asset, PerpQuoteConfig>>;
   outcomeCfg?: OutcomeQuoteConfig;
@@ -53,7 +51,7 @@ export async function mmTick(d: MmDeps, s: MmState, wallNow: number, markets: re
   for (const a of d.assets) {
     try {
       const q = await d.prices.get(a);
-      quotes.set(a, q.source !== 'replay' && wallNow - q.publishTime > maxAge ? null : q);
+      quotes.set(a, wallNow - q.publishTime > maxAge ? null : q);
       if (quotes.get(a) === null) d.log.warn('stale price: pulling quotes', { asset: a, age: wallNow - q.publishTime });
     } catch (e) {
       quotes.set(a, null);
@@ -92,7 +90,7 @@ export async function mmTick(d: MmDeps, s: MmState, wallNow: number, markets: re
   };
 
   for (const m of markets) {
-    if (m.replay !== d.replay || !d.assets.includes(m.asset)) continue;
+    if (!d.assets.includes(m.asset)) continue;
     const q = quotes.get(m.asset) ?? null;
     try {
       if (m.kind === 'perp') {

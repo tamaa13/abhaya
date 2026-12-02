@@ -62,9 +62,13 @@ export function decodePriceUpdateV2(data: Buffer): PriceUpdateV2 {
 }
 
 export async function readSponsoredFeed(conn: Connection, asset: Asset): Promise<PriceUpdateV2> {
-  const addr = sponsoredFeedAddress(asset);
+  return readPriceUpdate(conn, asset, sponsoredFeedAddress(asset));
+}
+
+/** Read any receiver-owned PriceUpdateV2 for `asset` (e.g. the account Config points to). */
+export async function readPriceUpdate(conn: Connection, asset: Asset, addr: PublicKey): Promise<PriceUpdateV2> {
   const info = await conn.getAccountInfo(addr, 'confirmed');
-  if (!info) throw new Error(`sponsored feed ${asset} ${addr.toBase58()} not found on this cluster`);
+  if (!info) throw new Error(`price account ${asset} ${addr.toBase58()} not found on this cluster`);
   if (!info.owner.equals(PYTH_RECEIVER)) throw new Error(`${addr.toBase58()} owner is ${info.owner.toBase58()}, not the Pyth receiver`);
   const u = decodePriceUpdateV2(info.data);
   if (u.feedId !== PYTH_FEED_IDS[asset]) throw new Error(`${addr.toBase58()} holds feed ${u.feedId}, expected ${PYTH_FEED_IDS[asset]}`);

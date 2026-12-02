@@ -43,7 +43,7 @@ export interface MarginVector {
   spot: number;
   portfolio: Portfolio;
   params: (typeof DEFAULT_MARGIN_PARAMS)['SOL'];
-  expect: { equity: number; initialMargin: number; maintenanceMargin: number; worstLoss: number; worstMove: number; liquidatable: boolean };
+  expect: { equity: number; maintenanceEquity: number; initialMargin: number; maintenanceMargin: number; worstLoss: number; worstMove: number; liquidatable: boolean };
 }
 
 export function marginVectors(): MarginVector[] {
@@ -98,7 +98,7 @@ export function marginVectors(): MarginVector[] {
       spot: s.spot,
       portfolio: s.portfolio,
       params,
-      expect: { equity: r.equity, initialMargin: r.initialMargin, maintenanceMargin: r.maintenanceMargin, worstLoss: r.worstLoss, worstMove: r.worstMove, liquidatable: r.liquidatable },
+      expect: { equity: r.equity, maintenanceEquity: r.maintenanceEquity, initialMargin: r.initialMargin, maintenanceMargin: r.maintenanceMargin, worstLoss: r.worstLoss, worstMove: r.worstMove, liquidatable: r.liquidatable },
     };
   });
 }
@@ -110,7 +110,7 @@ export function allVectors() {
     conventions: {
       tau: 'seconds; year = 365 days',
       fairValue: 'YES above K = N(d), below K = N(-d), d = (ln(S/K) - sigma^2 tau/2)/(sigma sqrt(tau)); tau<=0 or sigma*sqrt(tau)<1e-9 -> intrinsic (strict inequality, 0 at S==K)',
-      margin: 'see bots/shared/src/margin.ts header',
+      margin: 'see bots/shared/src/margin.ts header. equity = initial-check equity (credit min(book bid, model)); maintenanceEquity = liquidation equity (credit model only); liquidatable = maintenanceEquity < maintenanceMargin',
     },
     fairValue: fairValueVectors(),
     margin: marginVectors(),

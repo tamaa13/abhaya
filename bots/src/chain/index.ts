@@ -1,20 +1,41 @@
 /**
  * Engine factory.
  *   ENGINE=sim (or --dry-run)  in-memory SimEngine: logs what would be sent; real prices
- *   ENGINE=anchor (default)    the deployed Abhaya program on devnet/localnet
+ *   ENGINE=anchor (default)    the deployed Abhaya program (devnet or a local validator)
+ * Keys: ~/.config/abhaya/bots/{keeper,mm}.json (or KEEPER_KEYPAIR / MM_KEYPAIR).
  */
+import { existsSync } from 'node:fs';
+import type { Connection, Keypair } from '@solana/web3.js';
 import type { Engine } from './engine.ts';
 import { simEngine } from './sim.ts';
+import { anchorEngine } from './anchor.ts';
+import { keyPath, loadKeypair } from '../lib/cluster.ts';
+import type { Logger } from '../lib/log.ts';
 
 export function engineKind(argv = process.argv): 'sim' | 'anchor' {
   if (argv.includes('--dry-run')) return 'sim';
   return process.env.ENGINE === 'sim' ? 'sim' : 'anchor';
 }
 
-export async function makeEngine(role: 'keeper' | 'mm' | 'vol' | 'replay'): Promise<Engine> {
+function maybeKey(role: 'keeper' | 'mm'): Keypair | undefined {
+  const p = keyPath(role);
+  return existsSync(p) ? loadKeypair(p) : undefined;
+}
+
+export async function makeEngine(role: 'keeper' | 'mm' | 'vol', conn: Connection, cluster: 'devnet' | 'localnet', log?: Logger): Promise<Engine> {
   if (engineKind() === 'sim') return simEngine();
-  throw new Error(
-    `ENGINE=anchor for ${role}: the Anchor adapter lands when ab-program publishes the IDL. ` +
-      'Until then run with --dry-run (ENGINE=sim) to exercise the loops against real prices.',
-  );
+  // keeper and vol sign as Config.keeper; mm signs as the market-maker owner.
+  const keeper = role === 'mm' ? undefined : maybeKey('keeper');
+  const mm = role === 'mm' ? maybeKey('mm') : undefined;
+  if (!keeper && !mm) throw new Error(`no ${role === 'mm' ? 'mm' : 'keeper'} key at ${keyPath(role === 'mm' ? 'mm' : 'keeper')} (run pnpm setup:keys)`);
+  return anchorEngine({
+    conn,
+    cluster,
+    ...(keeper ? { keeper } : {}),
+    ...(mm ? { mm } : {}),
+    ...(log ? { log } : {}),
+    mmOutcomeUsdc: Number(process.env.MM_OUTCOME_USDC ?? 500),
+    mmPerpUsdc: Number(process.env.MM_PERP_USDC ?? 20_000),
+    liquidatorUsdc: Number(process.env.LIQUIDATOR_USDC ?? 20_000),
+  });
 }

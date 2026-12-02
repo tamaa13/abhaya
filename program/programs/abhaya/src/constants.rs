@@ -12,8 +12,6 @@ pub const INSURANCE_SEED: &[u8] = b"insurance";
 pub const MARKET_SEED: &[u8] = b"market";
 #[constant]
 pub const USER_SEED: &[u8] = b"user";
-#[constant]
-pub const REPLAY_ORACLE_SEED: &[u8] = b"replay_oracle";
 
 /// USDC decimals (mock USDC on devnet).
 #[constant]
@@ -24,6 +22,10 @@ pub const FAUCET_MAX_E6: u64 = 10_000_000_000u64;
 /// Admin may pause a market only if its oracle is older than this.
 #[constant]
 pub const PAUSE_MIN_STALE_SEC: i64 = 1_800;
+/// σ older than this pauses new risk that relies on the outcome model (SigmaStale).
+/// Maintenance/liquidation keeps using the last σ (never the book).
+#[constant]
+pub const MAX_SIGMA_AGE_SEC: i64 = 6 * 3_600;
 /// Max orders in one place_orders call.
 #[constant]
 pub const MAX_BATCH_ORDERS: u8 = 8;

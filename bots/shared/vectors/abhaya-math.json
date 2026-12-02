@@ -3,7 +3,7 @@
  "conventions": {
   "tau": "seconds; year = 365 days",
   "fairValue": "YES above K = N(d), below K = N(-d), d = (ln(S/K) - sigma^2 tau/2)/(sigma sqrt(tau)); tau<=0 or sigma*sqrt(tau)<1e-9 -> intrinsic (strict inequality, 0 at S==K)",
-  "margin": "see bots/shared/src/margin.ts header"
+  "margin": "see bots/shared/src/margin.ts header. equity = initial-check equity (credit min(book bid, model)); maintenanceEquity = liquidation equity (credit model only); liquidatable = maintenanceEquity < maintenanceMargin"
  },
  "fairValue": [
   {
@@ -4062,6 +4062,7 @@
    },
    "expect": {
     "equity": 80,
+    "maintenanceEquity": 80,
     "initialMargin": 72.30999999999996,
     "maintenanceMargin": 36.15499999999998,
     "worstLoss": -54.23249999999996,
@@ -4091,6 +4092,7 @@
    },
    "expect": {
     "equity": 80,
+    "maintenanceEquity": 80,
     "initialMargin": 72.30999999999996,
     "maintenanceMargin": 36.15499999999998,
     "worstLoss": -54.23249999999996,
@@ -4120,6 +4122,7 @@
    },
    "expect": {
     "equity": 3000,
+    "maintenanceEquity": 3000,
     "initialMargin": 2987.5,
     "maintenanceMargin": 1493.75,
     "worstLoss": -2240.625,
@@ -4158,6 +4161,7 @@
    },
    "expect": {
     "equity": 68.96825388424912,
+    "maintenanceEquity": 68.96825388424912,
     "initialMargin": 36.155,
     "maintenanceMargin": 18.0775,
     "worstLoss": -11.297921894671719,
@@ -4196,6 +4200,7 @@
    },
    "expect": {
     "equity": 70.70414046150037,
+    "maintenanceEquity": 70.70414046150037,
     "initialMargin": 51.485521108598014,
     "maintenanceMargin": 25.742760554299007,
     "worstLoss": -33.408021108598014,
@@ -4234,6 +4239,7 @@
    },
    "expect": {
     "equity": 70.70414046150037,
+    "maintenanceEquity": 70.70414046150037,
     "initialMargin": 44.57916218973793,
     "maintenanceMargin": 22.289581094868964,
     "worstLoss": -26.501662189737928,
@@ -4273,6 +4279,7 @@
    },
    "expect": {
     "equity": 1002.2198928265932,
+    "maintenanceEquity": 1002.2198928265932,
     "initialMargin": 2519.091097613962,
     "maintenanceMargin": 1259.545548806981,
     "worstLoss": -1756.5910976139621,
@@ -4315,6 +4322,7 @@
    },
    "expect": {
     "equity": 34.5,
+    "maintenanceEquity": 39.774702220980004,
     "initialMargin": 18,
     "maintenanceMargin": 9,
     "worstLoss": -4.835857706317103,

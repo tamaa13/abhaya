@@ -83,12 +83,12 @@ test('mm tick on SimEngine: quotes perps + outcomes, skips unchanged, pulls on s
   ]);
   let publish = now;
   const prices = { get: async (a: 'SOL' | 'BTC') => ({ price: a === 'SOL' ? 72.31 : 59750, conf: 0.02, publishTime: publish, source: 'sponsored' as const }) };
-  const deps = { engine, prices, log: quiet, assets: ['SOL', 'BTC'] as const, replay: false, clock: () => now };
+  const deps = { engine, prices, log: quiet, assets: ['SOL', 'BTC'] as const, clock: () => now };
   const state = newMmState();
   const markets = await engine.listMarkets();
   const r1 = await mmTick(deps, state, now, markets);
   assert.equal(r1.errors.length, 0, r1.errors.join());
-  assert.equal(r1.requoted, 4, '2 live perps + 2 outcomes (replay perps ignored)');
+  assert.equal(r1.requoted, 4, '2 perps + 2 outcomes');
   const book = await engine.getBook('SOL-above-72-' + T);
   assert.ok(book.bids[0]!.price < book.asks[0]!.price);
   const r2 = await mmTick(deps, state, now + 1, markets);

@@ -22,14 +22,13 @@ pub struct OrderArgs {
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug, Default)]
 pub struct InitConfigArgs {
     pub keeper: Pubkey,
-    pub replay_authority: Pubkey,
     pub taker_fee_bps: u16,
     pub liq_fee_bps: u16,
 }
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug, Default)]
 pub struct AssetParams {
-    /// Pyth PriceUpdateV2 account (live) or ReplayOracle PDA (replay).
+    /// Pyth PriceUpdateV2 account.
     pub oracle: Pubkey,
     pub feed_id: [u8; 32],
     pub lots_per_unit: u64,
@@ -44,7 +43,6 @@ pub struct AssetParams {
     pub funding_cap_ppm: u32,
     /// Odd, 3..=13. Default 13.
     pub grid_n: u8,
-    pub replay: bool,
 }
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug, Default)]
@@ -54,22 +52,12 @@ pub struct InitMarketArgs {
     pub side: u8,
     /// Outcome strike (micro-USD); 0 for perp.
     pub strike_e6: u64,
-    /// Outcome expiry (unix s, replay clock for replay assets); 0 for perp.
+    /// Outcome expiry (unix s); 0 for perp.
     pub expiry_ts: i64,
-    /// 0 perp, 1 hourly, 2 daily, 3 weekly, 4 demo10m, 5 replay.
+    /// 0 perp, 1 hourly, 2 daily, 3 weekly, 4 demo10m.
     pub series: u8,
     /// 0 = use asset σ.
     pub sigma_override_bps: u32,
-}
-
-#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug, Default)]
-pub struct ReplayPriceArgs {
-    pub replay_ts: i64,
-    pub prices_e6: [u64; 4],
-    pub conf_e6: [u64; 4],
-    pub source_ts: [i64; 4],
-    pub source_hash: [u8; 32],
-    pub speed: u32,
 }
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug, Default)]
