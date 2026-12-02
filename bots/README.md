@@ -11,8 +11,14 @@ Off-chain services for Abhaya, written in TypeScript and run on Node 24 with pnp
 
 ## Status (be precise about what runs today)
 
-- **Against the real program on a local validator (`ENGINE=anchor`):** the keeper, MM and adapter run end to end against ab-program's build of INTERFACE v0.1 (`e364745`, `abhaya.so` sha256 `89cfbf71…`). See [Localnet](#localnet-end-to-end) for the run log.
-- **Devnet:** not yet. The bot keys are unfunded until the full program is deployed there (PM decision, 2 Dec 2026).
+- **Against the real program on a local validator (`ENGINE=anchor`):**
+  - [Run 1](docs/localnet-run-1.md): the full outcome lifecycle. List → quote → `place_protected` (IM 36.07 → 18.03 USDC) → settle on time and late → claim (+10 USDC) → close.
+  - [Run 2](docs/localnet-run-2.md): same cash and leverage, then a −8% move. The unprotected account is liquidated; the protected one is untouched. The program's numbers equal the keeper's pre-filter.
+- **Devnet (program 27b24ce, since 2 Dec 2026 14:57Z):**
+  - keeper listing outcome markets ([tx](https://explorer.solana.com/tx/4SkeXTqP7JfiAMHrFx1fpqrH5JpmjzXKw8hYotMWRFRjc1yQHBg8nU4UUwm7CxkiBP941FAM14DFHPWcxp93axto?cluster=devnet));
+  - MM quoting SOL-PERP and BTC-PERP ([tx](https://explorer.solana.com/tx/3jWD8ZwQZRszE4ABe6SkgEBmuDuZmQsRjDr57t4tqzs9hhPLjBw2reEn3QPHdXajeqWQN2kXUZp89ErFETnAEe61?cluster=devnet));
+  - vol updater posting σ ([tx](https://explorer.solana.com/tx/21fCQBRuNVE7QNVbhLnx7CLeM59zwawuZCiusk3SseksxLnGLwGoMySFoVvr3CiQCpucBMHqAsijG9e9qy4Nrzvg?cluster=devnet)).
+  - The MM quotes outcome books next, after the PM's OK (`MM_SCOPE`).
 - **`--dry-run`:** every service also runs against real devnet prices with `SimEngine`, an in-memory stand-in for the program (see [Mocks](#mocks-and-fallbacks)). It does no matching and no margin.
 - **Tests:** `pnpm test` runs 57 tests, covering:
   - the shared math, including a cross-check against ab-program's LiteSVM margin numbers;
@@ -251,3 +257,7 @@ Every one is listed here, per the repo rules.
 | MM pulls quotes on stale price and near expiry | `test/mm.test.ts:73` |
 | 10 Oct 2025 numbers (wick, venue divergence) match the raw fixture bars | `test/fixtures.test.ts:29`, `:38` |
 | Mainnet refused | `test/infra.test.ts:6` |
+| Protection halves initial margin, on-chain (`ProtectedOpened` 36.07 → 18.03 USDC) | [docs/localnet-run-1.md](docs/localnet-run-1.md) |
+| Unprotected liquidated at −8%, protected survives (same cash and leverage) | [docs/localnet-run-2.md](docs/localnet-run-2.md) |
+| Margin mirror equals the program (LiteSVM numbers; on-chain `Liquidated` event) | `shared/test/margin.test.ts`, [docs/localnet-run-2.md](docs/localnet-run-2.md) |
+| Bots live on devnet | explorer links in [Status](#status-be-precise-about-what-runs-today) |
