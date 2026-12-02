@@ -351,3 +351,25 @@ test('far OTM rungs: cheap side at 1¢ and the expensive side at 99¢ (one level
   const raw = DEFAULT_OUTCOME_QUOTES.minEdge; // floor of the edge
   assert.ok(outcomeEdge(prot, DEFAULT_OUTCOME_QUOTES) < DEFAULT_OUTCOME_QUOTES.maxHalfSpread.far && outcomeEdge(prot, DEFAULT_OUTCOME_QUOTES) >= raw);
 });
+
+test('per-tick budget: perps and near-expiry books always requoted, the rest deferred; near-expiry quotes live 60 s and never past T − 2 min', async () => {
+  const { simEngine } = await import('../src/chain/sim.ts');
+  const { mmTick, newMmState } = await import('../src/mm/tick.ts');
+  const quiet = { debug() {}, info() {}, warn() {}, error() {} };
+  const t0 = Date.UTC(2026, 11, 2, 18) / 1000;
+  const engine = simEngine({ now: () => t0 });
+  await engine.createOutcomeMarkets([
+    { asset: 'SOL', side: 'above', strike: 72, expiry: t0 + 150, series: 'predict-hourly' }, // 2.5 min left: urgent
+    ...[64, 65, 66, 67, 68].map((k) => ({ asset: 'SOL' as const, side: 'below' as const, strike: k, expiry: t0 + 2 * 86400, series: 'protect-weekly' as const })),
+  ]);
+  const prices = { get: async (a: 'SOL' | 'BTC') => ({ price: a === 'SOL' ? 72.06 : 59750, conf: 0.02, publishTime: t0, source: 'sponsored' as const }) };
+  const ms = await engine.listMarkets();
+  const deps = { engine, prices, log: quiet, assets: ['SOL', 'BTC'] as const, clock: () => t0, quoteTtlSec: { perp: 180, outcome: 600 }, maxRequotesPerTick: 2, concurrency: 1 };
+  const r = await mmTick(deps, newMmState(), t0, ms);
+  assert.equal(r.requoted, 2 + 1 + 2, 'both perps + the urgent hourly + 2 of the 5 weekly rungs');
+  assert.equal(r.deferred, 3);
+  const hourly = ms.find((m) => m.kind === 'outcome' && m.expiry === t0 + 150)!;
+  assert.equal(engine.quoteExpiry(hourly.id), t0 + 30, 'min(now + 60, T − 120)');
+  const weekly = ms.find((m) => m.kind === 'outcome' && m.strike === 64)!;
+  assert.equal(engine.quoteExpiry(weekly.id), t0 + 600);
+});

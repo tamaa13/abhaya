@@ -33,6 +33,8 @@ export interface MmDeps {
   heartbeatSec?: number;
   /** Program v0.5: quotes expire this long after placement and are re-placed shortly before. */
   quoteTtlSec?: { perp: number; outcome: number };
+  /** Non-urgent requotes per tick (urgent: perps and outcomes in their last 15 min). */
+  maxRequotesPerTick?: number;
   /** Markets requoted in parallel (default 4). */
   concurrency?: number;
 }
@@ -49,6 +51,8 @@ export interface MmReport {
   requoted: number;
   pulled: number;
   skipped: number;
+  /** Non-urgent requotes left for a later tick (per-tick budget). */
+  deferred?: number;
   errors: string[];
 }
 
@@ -87,7 +91,13 @@ export async function mmTick(d: MmDeps, s: MmState, wallNow: number, markets: re
   const pinned = () => (pinnedP ??= accounts().then((a) => (a ? pinnedRollTargets(a, markets) : null)));
   let rollLegsP: Promise<ReturnType<typeof openRollLegs>> | undefined;
   const rollLegs = () => (rollLegsP ??= accounts().then((a) => (a ? openRollLegs(a, markets) : [])));
-  const apply = async (id: string, want: QuoteOrder[], minGap: number, heartbeatSec?: number, ttlSec?: number) => {
+  // Per-tick send budget: urgent books (perps, outcomes in their last 15 min) always go first and
+  // always get their requote; the rest share what is left and catch up on later ticks. Keeps a tick
+  // around TICK_MS × SEND_TPS sends, so near-expiry books are revisited every tick instead of once
+  // per ~2.5-minute pass over every book.
+  let sent = 0;
+  const budget = d.maxRequotesPerTick ?? Number.POSITIVE_INFINITY;
+  const apply = async (id: string, want: QuoteOrder[], minGap: number, heartbeatSec?: number, ttlSec?: number, o: { urgent?: boolean; expiresCap?: number } = {}) => {
     const prev = s.placed.get(id);
     // Heartbeat (MM failover): perps are re-placed at least every heartbeatSec even when unchanged,
     // so a standby MM can see the primary is alive from its changing order ids.
@@ -99,8 +109,13 @@ export async function mmTick(d: MmDeps, s: MmState, wallNow: number, markets: re
       r.skipped++;
       return;
     }
+    if (!o.urgent && sent >= budget) {
+      r.deferred = (r.deferred ?? 0) + 1;
+      return;
+    }
     if (want.length === 0) {
       if (!prev || prev.orders.length === 0) return;
+      if (!o.urgent) sent++;
       await d.engine.cancelAll(id);
       s.placed.set(id, { orders: [], at: wallNow });
       r.pulled++;
@@ -110,7 +125,9 @@ export async function mmTick(d: MmDeps, s: MmState, wallNow: number, markets: re
       r.skipped++;
       return;
     }
-    await d.engine.replaceQuotes(id, want, ttlSec !== undefined ? { expiresAt: Math.floor(wallNow + ttlSec) } : undefined);
+    if (!o.urgent) sent++;
+    const expiresAt = ttlSec !== undefined ? Math.floor(Math.min(wallNow + ttlSec, o.expiresCap ?? Number.POSITIVE_INFINITY)) : undefined;
+    await d.engine.replaceQuotes(id, want, expiresAt !== undefined ? { expiresAt } : undefined);
     s.placed.set(id, { orders: want, at: wallNow });
     r.requoted++;
   };
@@ -128,7 +145,7 @@ export async function mmTick(d: MmDeps, s: MmState, wallNow: number, markets: re
         const own = await d.engine.ownAccount(m.id);
         const inv = own.perp?.marketId === m.id ? own.perp.size : 0;
         const cfg = d.perpCfg?.[m.asset] ?? DEFAULT_PERP_QUOTES[m.asset];
-        await apply(m.id, q ? perpQuotes(q.price, q.conf, inv, cfg) : [], minReq.perp, d.heartbeatSec, d.quoteTtlSec?.perp);
+        await apply(m.id, q ? perpQuotes(q.price, q.conf, inv, cfg) : [], minReq.perp, d.heartbeatSec, d.quoteTtlSec?.perp, { urgent: true });
         return;
       }
       const om = m as OutcomeMarket;
@@ -173,7 +190,11 @@ export async function mmTick(d: MmDeps, s: MmState, wallNow: number, markets: re
         const roll = rollCloseQuotes({ spot: q.price, strike: om.strike, sigma: sg, tauSeconds: om.expiry - now, side: om.side }, yes, no);
         want = withRollClose(orders, roll);
       }
-      await apply(om.id, want, minReq.outcome, undefined, d.quoteTtlSec?.outcome);
+      // Near expiry: short-lived quotes (60 s) that never outlive T − stopBeforeExpiry, so the last
+      // minutes are covered on-chain even if the next requote is late (program v0.5 expiry).
+      const tau = om.expiry - now;
+      const ttl = d.quoteTtlSec ? (tau < cfg.maxHalfSpread.nearSec ? Math.min(60, d.quoteTtlSec.outcome) : d.quoteTtlSec.outcome) : undefined;
+      await apply(om.id, want, minReq.outcome, undefined, ttl, { urgent: tau < 900, expiresCap: om.expiry - cfg.stopBeforeExpiry });
     } catch (e) {
       r.errors.push(`${m.id}: ${errMsg(e)}`);
     }

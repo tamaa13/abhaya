@@ -87,7 +87,7 @@ while (!stop) {
       }
     }
     const r = await mmTick(
-      { engine, prices, log, assets: ASSETS, clock: () => Math.floor(Date.now() / 1000), minRequoteSec: MIN_REQUOTE, ...(standby ? {} : { heartbeatSec: HEARTBEAT_SEC }), ...(QUOTE_TTL ? { quoteTtlSec: QUOTE_TTL } : {}) },
+      { engine, prices, log, assets: ASSETS, clock: () => Math.floor(Date.now() / 1000), minRequoteSec: MIN_REQUOTE, ...(standby ? {} : { heartbeatSec: HEARTBEAT_SEC }), ...(QUOTE_TTL ? { quoteTtlSec: QUOTE_TTL } : {}), maxRequotesPerTick: Number(process.env.MM_MAX_REQUOTES_PER_TICK ?? 10) },
       state,
       wall,
       markets,
