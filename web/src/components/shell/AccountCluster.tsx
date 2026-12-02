@@ -53,8 +53,9 @@ export function AccountCluster() {
 
   return (
     <div ref={box} className="relative flex shrink-0 items-center gap-4 sm:gap-6">
+      {/* which world this build is in: the program on devnet, or the demo whose venue and account are simulated in the browser */}
       <Status tone={(CLIENT_MODE === "devnet" ? chainStale : prices.stale) ? "bad" : "ok"} className="max-md:hidden">
-        Devnet
+        <span title={CLIENT_MODE === "devnet" ? "Reading and writing the program on Solana devnet." : "Demo: live prices, but the venue and your account are simulated in this browser. Nothing is sent to Solana."}>{CLIENT_MODE === "devnet" ? "Devnet" : "Demo"}</span>
       </Status>
       {session.status === "in" && (
         <>
