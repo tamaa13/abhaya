@@ -11,7 +11,12 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "node --test 'shared/test/**/*.test.ts' 'test/**/*.test.ts'",
     "spike:pyth": "node --env-file-if-exists=.env scripts/spike-pyth.ts",
-    "fixture:replay": "node --env-file-if-exists=.env scripts/fetch-replay-fixture.ts"
+    "fixture:replay": "node --env-file-if-exists=.env scripts/fetch-replay-fixture.ts",
+    "keeper": "node --env-file-if-exists=.env src/keeper/main.ts",
+    "mm": "node --env-file-if-exists=.env src/mm/main.ts",
+    "vol": "node --env-file-if-exists=.env src/vol/main.ts",
+    "replay": "node --env-file-if-exists=.env src/replay/main.ts",
+    "sample:sponsored": "node --env-file-if-exists=.env scripts/sample-sponsored.ts"
   },
   "dependencies": {
     "@abhaya/shared": "workspace:*",

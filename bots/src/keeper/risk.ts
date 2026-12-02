@@ -76,11 +76,20 @@ export interface RollAction {
   contracts: number;
 }
 
+/** Rolls stay within a family: daily/weekly protection, or the 10-minute demo series. */
+function rollFamily(series: OutcomeMarket['series']): string | null {
+  if (series === 'protect-daily' || series === 'protect-weekly') return 'protect';
+  if (series === 'demo-10m') return 'demo';
+  return null;
+}
+
 /**
  * For accounts that opted in on-chain, roll protection that expires within the roll
- * window into the next expiry of the same series and side, choosing the listed strike
- * closest to the original (ties: the more protective one: lower for "below", higher for
- * "above"). Window: 10% of the series period, at least 2 minutes.
+ * window into the NEAREST next expiry of the same family and side (continuous cover at
+ * the lowest premium; a weekly position may roll into a daily one), choosing the listed
+ * strike closest to the original (ties: the more protective one: lower for "below",
+ * higher for "above"). Window: 10% of the series period, at least 2 minutes. The
+ * program enforces the user's max premium per contract.
  */
 export function planRolls(accounts: readonly AccountSnapshot[], markets: readonly Market[], now: number): RollAction[] {
   const outcomes = markets.filter((m): m is OutcomeMarket => m.kind === 'outcome' && !m.settled && !m.replay);
@@ -90,7 +99,8 @@ export function planRolls(accounts: readonly AccountSnapshot[], markets: readonl
     for (const pos of a.outcomes) {
       if (pos.yes <= 0) continue;
       const m = outcomes.find((x) => x.id === pos.marketId);
-      if (!m || m.series === 'replay' || m.series === 'predict-hourly') continue;
+      const family = m ? rollFamily(m.series) : null;
+      if (!m || family === null || m.series === 'replay') continue;
       // Only roll while the perp it protects is still open (long ↔ below, short ↔ above).
       const perp = a.perp;
       if (!perp || perp.asset !== m.asset || perp.size === 0) continue;
@@ -98,7 +108,7 @@ export function planRolls(accounts: readonly AccountSnapshot[], markets: readonl
       const window = Math.max(120, 0.1 * seriesPeriodSeconds(m.series));
       if (m.expiry - now > window || m.expiry <= now) continue;
       const next = outcomes
-        .filter((x) => x.asset === m.asset && x.side === m.side && x.series === m.series && x.expiry > m.expiry)
+        .filter((x) => x.asset === m.asset && x.side === m.side && rollFamily(x.series) === family && x.expiry > m.expiry)
         .sort((x, y) => x.expiry - y.expiry);
       const nextExpiry = next[0]?.expiry;
       if (nextExpiry === undefined) continue;

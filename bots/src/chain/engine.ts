@@ -129,8 +129,11 @@ export interface Engine {
   /** Cancel all of this bot's orders on the market and place `orders`, atomically. */
   replaceQuotes(marketId: string, orders: QuoteOrder[]): Promise<string>;
   cancelAll(marketId: string): Promise<string>;
-  /** The bot's own account (collateral, inventory). */
-  ownAccount(): Promise<AccountSnapshot>;
+  /**
+   * The bot's own (sub-)account for this market: collateral and inventory. The MM uses
+   * one sub-account per market because a UserAccount holds 1 perp + ≤8 outcomes.
+   */
+  ownAccount(marketId: string): Promise<AccountSnapshot>;
 
   listAccounts(): Promise<AccountSnapshot[]>;
   liquidate(accountAddress: string): Promise<string>;

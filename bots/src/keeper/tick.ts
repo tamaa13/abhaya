@@ -1,0 +1,129 @@
+/**
+ * One keeper pass: list → settle → fund → liquidate → roll → close. Each step is isolated
+ * so one failing RPC call never stops the others. Replay markets are left to the replay
+ * feeder (it owns the replay clock).
+ */
+import type { Asset } from '@abhaya/shared';
+import type { Engine, Market } from '../chain/engine.ts';
+import type { PriceSource } from '../price/sources.ts';
+import type { Logger } from '../lib/log.ts';
+import { errMsg } from '../lib/log.ts';
+import { closable, dueForSettlement, fundingDue, planNewMarkets } from './plan.ts';
+import type { SeriesConfig } from './plan.ts';
+import { planRolls, scanLiquidations } from './risk.ts';
+import { feedStale } from './settlement.ts';
+import type { SettlementProvider } from './settlement.ts';
+
+export interface KeeperDeps {
+  engine: Engine;
+  prices: PriceSource;
+  settlement: SettlementProvider;
+  log: Logger;
+  assets: readonly Asset[];
+  series: readonly SeriesConfig[];
+  /** Do not lay new ladders off a price older than this (wall seconds). */
+  maxSpotAgeForListing?: number;
+  /** Cap per pass so one bad pass cannot flood the cluster. */
+  maxLiquidationsPerTick?: number;
+}
+
+export interface TickReport {
+  listed: number;
+  settledGroups: number;
+  late: number;
+  funded: number;
+  liquidated: number;
+  rolled: number;
+  closed: number;
+  errors: string[];
+}
+
+export async function keeperTick(d: KeeperDeps, now: number): Promise<TickReport> {
+  const r: TickReport = { listed: 0, settledGroups: 0, late: 0, funded: 0, liquidated: 0, rolled: 0, closed: 0, errors: [] };
+  const step = async (name: string, f: () => Promise<void>) => {
+    try {
+      await f();
+    } catch (e) {
+      r.errors.push(`${name}: ${errMsg(e)}`);
+      d.log.warn(`${name} failed`, { err: errMsg(e) });
+    }
+  };
+
+  let markets: Market[] = [];
+  await step('listMarkets', async () => {
+    markets = await d.engine.listMarkets();
+  });
+
+  const spot: Partial<Record<Asset, number>> = {};
+  const sigma: Partial<Record<Asset, number>> = {};
+  await step('prices', async () => {
+    for (const a of d.assets) {
+      const q = await d.prices.get(a);
+      if (feedStale(q.publishTime, now)) d.log.error('price feed stale > 30 min: admin may pause markets (program side)', { asset: a, age: now - q.publishTime });
+      if (now - q.publishTime <= (d.maxSpotAgeForListing ?? 300)) spot[a] = q.price;
+      sigma[a] = await d.engine.getSigma(a);
+    }
+  });
+  const haveAll = d.assets.every((a) => spot[a] !== undefined && sigma[a] !== undefined);
+
+  await step('list', async () => {
+    if (!haveAll) return;
+    const plan = planNewMarkets({ now, assets: d.assets, spot: spot as Record<Asset, number>, sigma: sigma as Record<Asset, number>, series: d.series, existing: markets });
+    if (plan.length === 0) return;
+    const sigs = await d.engine.createOutcomeMarkets(plan);
+    r.listed = plan.length;
+    d.log.info('listed outcome markets', { count: plan.length, txs: sigs.length, expiries: [...new Set(plan.map((m) => m.expiry))] });
+  });
+
+  for (const g of dueForSettlement(markets, now)) {
+    if (g.replay) continue;
+    await step(`settle ${g.asset}@${g.expiry}`, async () => {
+      const s = await d.settlement.resolve(g.asset, g.expiry);
+      if (s.status === 'wait') return;
+      const sig = await d.engine.settleOutcomes(g.marketIds, s.price);
+      r.settledGroups++;
+      if (s.price.late) r.late++;
+      const log = s.price.late ? d.log.warn : d.log.info;
+      log('settled', { asset: g.asset, expiry: g.expiry, markets: g.marketIds.length, price: s.price.price, publishTime: s.price.publishTime, delay: s.price.publishTime - g.expiry, late: s.price.late, sig });
+    });
+  }
+
+  for (const m of markets) {
+    if (m.kind !== 'perp' || m.replay || !fundingDue(m.lastFundingTs, now)) continue;
+    await step(`funding ${m.id}`, async () => {
+      const sig = await d.engine.crankFunding(m.id);
+      r.funded++;
+      d.log.info('funding cranked', { market: m.id, sig });
+    });
+  }
+
+  await step('liquidations+rolls', async () => {
+    if (!haveAll) return;
+    const accounts = await d.engine.listAccounts();
+    const byId = new Map(markets.map((m) => [m.id, m]));
+    const cands = scanLiquidations(accounts, { now, spot: spot as Record<Asset, number>, sigma: sigma as Record<Asset, number>, markets: byId });
+    for (const c of cands.slice(0, d.maxLiquidationsPerTick ?? 5)) {
+      await step(`liquidate ${c.address}`, async () => {
+        const sig = await d.engine.liquidate(c.address);
+        r.liquidated++;
+        d.log.warn('liquidation sent', { account: c.address, asset: c.asset, equity: c.equity, maintenance: c.maintenance, health: c.healthRatio, sig });
+      });
+    }
+    for (const a of planRolls(accounts, markets, now)) {
+      await step(`roll ${a.account}`, async () => {
+        const sig = await d.engine.rollProtection(a.account, a.from, a.to);
+        r.rolled++;
+        d.log.info('protection rolled', { ...a, sig });
+      });
+    }
+  });
+
+  for (const m of closable(markets)) {
+    if (m.replay) continue;
+    await step(`close ${m.id}`, async () => {
+      await d.engine.closeMarket(m.id);
+      r.closed++;
+    });
+  }
+  return r;
+}
