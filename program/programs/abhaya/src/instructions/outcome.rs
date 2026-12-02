@@ -63,10 +63,15 @@ pub fn handle_settle_outcome(ctx: Context<SettleOutcome>) -> Result<()> {
     require!(now >= m.expiry_ts, AbhayaError::MarketNotExpired);
     let pu = &ctx.accounts.price_update;
     let msg = &pu.price_message;
+    // H2: only the asset's configured price account (Pyth's sponsored feed) can settle; anyone
+    // posting their own Hermes update could otherwise pick a favourable tick after T
+    require!(pu.key() == cfg.assets[m.asset as usize].oracle, AbhayaError::BadOracle);
     require!(pu.verification_level == VerificationLevel::Full, AbhayaError::BadOracle);
     require!(msg.feed_id == cfg.assets[m.asset as usize].feed_id, AbhayaError::BadOracle);
     require!(msg.publish_time >= m.expiry_ts, AbhayaError::BadOracle);
     require!(msg.price > 0, AbhayaError::BadOracle);
+    // C. same confidence rule as every other oracle read: conf <= 2% of price
+    require!((msg.conf as u128) * 50 <= msg.price as u128, AbhayaError::BadOracle);
     let outcome = outcome_of(m.side, cmp_pyth_strike(msg.price, msg.exponent, m.strike_e6));
     let late = msg.publish_time > m.expiry_ts + SETTLE_LATE_SEC;
     m.settle_price_e6 = pyth_to_e6(msg.price, msg.exponent)?;
@@ -74,7 +79,7 @@ pub fn handle_settle_outcome(ctx: Context<SettleOutcome>) -> Result<()> {
     m.outcome = outcome;
     m.settled_late = late as u8;
     m.status = STATUS_SETTLED;
-    emit!(Settled { market: ctx.accounts.market.key(), price_e6: m.settle_price_e6, publish_time: msg.publish_time, outcome, late });
+    emit!(Settled { market: ctx.accounts.market.key(), price_e6: m.settle_price_e6, publish_time: msg.publish_time, outcome, late, expiry_ts: m.expiry_ts });
     Ok(())
 }
 

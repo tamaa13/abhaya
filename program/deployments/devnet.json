@@ -1,6 +1,12 @@
 {
   "program": "VfmiYzf4agsZeQeSLtCNpjyubV7Qbe6fxaiiMkdLxRK",
   "cluster": "devnet",
+  "current": {
+    "commit": "d9fa6e2",
+    "sha256": "8443bdc91442e75348bdc4d617e076bc25cc3160334e33aa371c8fe807941fe7",
+    "so_bytes": 532496,
+    "upgrade_tx": "wwGxcfVSwp8CPXkeqRdBCd3wiFRavsdHjVXC3LpAufHwGygTgNjzmVgjYfvvs17D6RaAvtNwRaqp6EJdSFePukv"
+  },
   "steps": [
     {
       "step": "init_config",
@@ -237,6 +243,44 @@
       "at": "2026-12-02T15:50:27.219Z",
       "market": "5wk9BZzYYBJtY47wGCCyNfyQ1YuZVszbECgkmeDFo96V",
       "outcome": "closed"
+    },
+    {
+      "step": "c1_refused_bid_u32max_ticks",
+      "sig": "5yvab56bM1RfgGqYoaiAMe1WYg6eXY2hnhVwXB6wM4saGwwGybCxgJtw7QqsqEX3gyAUvRB4yUHjXg26o9mT2stp",
+      "explorer": "https://explorer.solana.com/tx/5yvab56bM1RfgGqYoaiAMe1WYg6eXY2hnhVwXB6wM4saGwwGybCxgJtw7QqsqEX3gyAUvRB4yUHjXg26o9mT2stp?cluster=devnet",
+      "at": "2026-12-02T16:19:23.538Z",
+      "priceTicks": 4294967295,
+      "outcome": "refused: badPrice"
+    },
+    {
+      "step": "c1_refused_bid_10pct_above_oracle",
+      "sig": "2XiKgJKfxHvxGShHHtHb4MLCmtdQvMUk8XbsZjDozVCuFCut583Q3sGZ5PPwHt6MuMkYewvjA5jzskbMAfhMydkz",
+      "explorer": "https://explorer.solana.com/tx/2XiKgJKfxHvxGShHHtHb4MLCmtdQvMUk8XbsZjDozVCuFCut583Q3sGZ5PPwHt6MuMkYewvjA5jzskbMAfhMydkz?cluster=devnet",
+      "at": "2026-12-02T16:19:25.445Z",
+      "priceTicks": 79326,
+      "outcome": "refused: badPrice"
+    },
+    {
+      "step": "fund_insurance_team_mock_usdc",
+      "sig": "C4e3zbf1E7daY2M4uxFmBj84JVas8kTmYht4zAiATELnbRseSLwZrB6uvTht3s3xYF9eKEDbZ2ak8BjRbujTSpj",
+      "explorer": "https://explorer.solana.com/tx/C4e3zbf1E7daY2M4uxFmBj84JVas8kTmYht4zAiATELnbRseSLwZrB6uvTht3s3xYF9eKEDbZ2ak8BjRbujTSpj?cluster=devnet",
+      "at": "2026-12-02T16:21:22.919Z",
+      "usdc": 50000,
+      "insuranceBeforeE6": "0",
+      "insuranceAfterE6": "50000000000"
+    },
+    {
+      "step": "proof_place_protected_one_signature",
+      "sig": "2gxmyQ8AA2MW2kdJd5mpSZAf2P9GikQuiY4aDc1Bahkw2XF2SnseQ6ras7VysR1n5PA1gdzj1BvAwW3QpT36NFKZ",
+      "explorer": "https://explorer.solana.com/tx/2gxmyQ8AA2MW2kdJd5mpSZAf2P9GikQuiY4aDc1Bahkw2XF2SnseQ6ras7VysR1n5PA1gdzj1BvAwW3QpT36NFKZ?cluster=devnet",
+      "at": "2026-12-02T16:31:19.033Z",
+      "owner": "MJZbrntNkk1xgRKirFiARdYpPFq6MGdy16n78jERwa7",
+      "market": "2dtbsWmWap66jHL4mrjFEqgpGehGnwLN8nwjs89yBkoX",
+      "perpLots": 15000,
+      "contracts": 69,
+      "imWithoutE6": "107868420",
+      "imWithE6": "68697102",
+      "depositUsdc": 100
     }
   ]
 }

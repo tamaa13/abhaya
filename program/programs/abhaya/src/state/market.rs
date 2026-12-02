@@ -90,7 +90,11 @@ pub struct Market {
     pub _pad: [u8; 3],
     /// Perp taker fees accrued in the vault, swept to insurance by `sweep_fees`.
     pub fees_e6: u64,
-    pub _reserved: [u8; 56],
+    /// Perp: cumulative socialized loss per lot (1e-12 USDC) charged to longs / shorts.
+    /// One-sided (unlike funding): only the side that profited from a bankrupt position pays.
+    pub cum_loss_long: i64,
+    pub cum_loss_short: i64,
+    pub _reserved: [u8; 40],
     /// Best first: price desc, then order_id asc. Only [..bid_count] live.
     pub bids: [Order; 64],
     /// Best first: price asc, then order_id asc. Only [..ask_count] live.

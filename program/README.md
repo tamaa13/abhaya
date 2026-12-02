@@ -1,10 +1,104 @@
 # Abhaya program
 
 Solana program (Anchor) for Abhaya: perps and outcome contracts in one margin account.
-Status: **live on devnet** (commit `17abd27`, INTERFACE v0.2.1). Interface: [`INTERFACE.md`](INTERFACE.md) (v0.1).
+Status: **live on devnet** (commit `d9fa6e2`, INTERFACE v0.3). Security notes: [SECURITY.md](SECURITY.md). Interface: [`INTERFACE.md`](INTERFACE.md) (v0.1).
 
 - Devnet program ID: `VfmiYzf4agsZeQeSLtCNpjyubV7Qbe6fxaiiMkdLxRK`
   ([deploy tx](https://explorer.solana.com/tx/3aq7L8ekX5zNgibw3mzkXATX9AaUc9M4mgPj6rB6cu9aANauMAHrwUd9AzQZLrxxkHZraZt6UtcNUJU4ebYA3pd9?cluster=devnet))
+
+## Architecture
+
+One Anchor program, `abhaya`. It holds every user's USDC in a single vault and keeps perps, outcome contracts and their order books in zero-copy accounts. The exact layouts and instruction signatures are in [`INTERFACE.md`](INTERFACE.md).
+
+```mermaid
+flowchart LR
+  subgraph Users["User wallet (signs as owner; a relay may pay fees)"]
+    W[owner]
+  end
+  subgraph Program["abhaya program"]
+    UA["UserAccount (sub-account)<br/>collateral, 2 perps, 8 outcome legs"]
+    PM["Perp Market + book<br/>SOL-PERP / BTC-PERP"]
+    OM["Outcome Market + book<br/>'SOL below K at T' (YES/NO merged)"]
+    CFG["Config<br/>roles, risk params, σ"]
+    ENG{{"margin engine<br/>scenario grid + digital model"}}
+  end
+  V[("Vault<br/>USDC + outcome escrow")]
+  INS[("Insurance fund")]
+  PY["Pyth PriceUpdateV2<br/>(sponsored devnet feeds)"]
+  K["keeper (ab-bots)<br/>markets, σ, funding, settle, roll, liquidate"]
+  W -- deposit / withdraw --> V
+  W -- place_order / place_protected --> PM & OM
+  PM & OM -- fills --> UA
+  UA --> ENG
+  PY --> ENG
+  CFG --> ENG
+  ENG -- "E ≥ IM ? / E < MM ?" --> UA
+  K -- settle_outcome (Pyth price at T) --> OM
+  K -- crank_funding / liquidate --> PM
+  INS -- covers bankrupt equity --> V
+```
+
+**Accounts**
+
+| Account | What it holds |
+|---|---|
+| `Config` (PDA `config`) | admin, keeper (market lifecycle + σ), fees, per-asset risk parameters (oracle, σ, scenario grid, buffer/floor/haircut), insurance and bad-debt counters |
+| `Market` (PDA `market, asset, side, strike, expiry`) | a perp (side 0) or an outcome "price above/below K at T" plus its order book: 64 bids + 64 asks, best first. Perps carry funding and loss indices; outcomes carry escrow, pairs and the settlement result |
+| `UserAccount` (PDA `user, owner, sub_id`) | one margin account: realized USDC, cash reserved by resting outcome orders, one perp position per asset, up to 8 outcome legs. Sub-account 0 is the user's; the MM uses many |
+| Vault / Insurance | SPL token accounts owned by the Config PDA |
+
+**Instructions, grouped**
+- **Money:** `deposit`, `withdraw` (margin-checked), `faucet` (devnet mock USDC).
+- **Trading:**
+  - `place_order` / `place_orders` (limit / IOC / post-only, price-time priority, partial fills, self-trade cancels the resting order);
+  - `cancel_order` / `cancel_all`;
+  - `place_protected`: an outcome leg and a perp in one instruction with one margin check.
+- **Lifecycle:**
+  - Keeper: `init_market`, `close_market`, `set_sigma`, `roll_protection`.
+  - Permissionless: `settle_outcome`, `claim`, `crank_funding`, `liquidate`, `sweep_fees`.
+- **Admin:** `init_config`, `set_asset`, `set_keeper`, `pause_market` / `resume_market` (only when the oracle has been stale for over 30 min; nobody can ever type a price).
+
+**The margin math in plain words** (`src/math/margin.rs`, `src/engine/risk.rs`)
+
+1. **Equity** is your cash, plus perp profit or loss at the Pyth price, minus unpaid funding, plus what your protection is worth.
+   - Protection is valued by a digital-option model: the chance that the price ends below or above K at T, given the volatility σ.
+   - It is counted after a 10% haircut.
+   - When you open risk or withdraw, protection also counts at no more than what the book would pay for it right now.
+2. **Initial margin** asks: if the price jumped anywhere within ±7.5% (SOL) or ±3.75% (BTC) right now, what is the worst your account could lose?
+   - The answer is found by repricing everything at 13 grid points plus two points just around each strike you hold.
+   - Between neighbouring points, each position is taken at its worse end, so nothing can hide between grid points.
+   - IM = that worst loss + a buffer (2.5% / 1.25% of notional), never below a floor.
+3. **What protection does.** Unprotected, IM is exactly 10% (SOL, 10x) or 5% (BTC, 20x). Protection that pays in the down-move shrinks the worst loss, so IM falls toward the floor of 5% / 2.5% (20x / 40x).
+4. **Maintenance margin** is half of IM. Below it, anyone can liquidate the perp at the oracle price.
+   - Maintenance values protection by the model only, so pulling bids from a thin book can never trigger a liquidation.
+   - The protection legs stay with the user.
+5. **Bad debt** is covered by a fixed waterfall:
+   1. the account's own collateral (legs included);
+   2. the insurance fund;
+   3. a socialized loss charged to the opposite side of that perp (a one-sided per-lot index, settled the next time each account is touched);
+   4. `Config.bad_debt_e6`.
+
+All math is integer fixed-point: Q32.32 for ln/sqrt, plus a 513-entry normal-CDF table. Rounding always goes against the account.
+
+## Verify the deployment yourself (read-only, no keys)
+
+```sh
+cd program && pnpm install   # or npm install
+npm run verify               # public devnet RPC; set ABHAYA_RPC=<url> to use another
+```
+
+`scripts/verify.ts` needs Node ≥ 22.6. It reads devnet and prints:
+- **the program:** id, upgrade authority, and the sha256 of the on-chain code, compared with the recorded build (commit + hash in `deployments/devnet.json` → `current`);
+- **solvency, exactly:** the vault's USDC against everything the program owes (Σ collateral + Σ perp cost basis − unsettled funding − unsettled socialized loss + outcome escrow + fees), and whether perps net to zero;
+- **insurance:** balance, total paid out, socialized loss, bad debt;
+- **counts:** markets and accounts, and open interest;
+- **settlements:** the most recent outcome settlements from the keeper's transactions, with Pyth publish time, outcome and lag from expiry. The lag is exact for events from v0.3.1 on, which carry `expiry_ts`; for older ones it is bounded by the on-chain `late` flag (lag > 120 s).
+
+It exits 0 only if every check passes. Example run, 2 Dec 2026 ~23:35 WIB:
+- code sha256 `8443bdc9…` matches commit `d9fa6e2`;
+- vault 397,997.19 = owed (surplus 0); perps net 0;
+- insurance 50,000; 97 accounts, 55 markets;
+- latest settlement published 2 s after the 16:00 UTC expiry.
 
 ## Toolchain (exact versions)
 
@@ -147,8 +241,32 @@ Commit `17abd27`; `.so` is 517,560 bytes, sha256 `93ea4449d4926b0b11ccca1c437f7a
 
 Closing the empty market returned its 22,000,800 lamports of rent to the keeper; the keeper's net cost was 5,000 lamports in fees.
 
+### Upgrade to v0.3 (security fixes), 2 Dec 2026 ~23:20 WIB
+
+Commit `d9fa6e2` fixes the independent review's C1 (critical), H1, H2 and M2 (see [SECURITY.md](SECURITY.md)). `.so` is 532,496 bytes, sha256 `8443bdc91442e75348bdc4d617e076bc25cc3160334e33aa371c8fe807941fe7`.
+- Upgrade: [wwGxcf…](https://explorer.solana.com/tx/wwGxcfVSwp8CPXkeqRdBCd3wiFRavsdHjVXC3LpAufHwGygTgNjzmVgjYfvvs17D6RaAvtNwRaqp6EJdSFePukv?cluster=devnet). No buffers left; on-chain IDL updated and byte-identical.
+- **Solvency right after the upgrade** (`scripts/devnet/check_solvency.ts`, 96 user accounts, 55 markets):
+  - vault 397,947.19 USDC = everything owed; surplus 0;
+  - this equals total deposits (402,863.88) minus withdrawals (4,916.69);
+  - no negative collateral; perps net to 0.
+  - **Nothing was drained before the fix.**
+- C1 path refused on devnet. A fresh account tries to rest perp bids outside the oracle band; the transactions were sent with `skipPreflight`, so the refusals are on-chain:
+
+| Step | Outcome | Transaction |
+|---|---|---|
+| `c1_refused_bid_u32max_ticks` | refused: badPrice (priceTicks 4294967295) | [5yvab5…](https://explorer.solana.com/tx/5yvab56bM1RfgGqYoaiAMe1WYg6eXY2hnhVwXB6wM4saGwwGybCxgJtw7QqsqEX3gyAUvRB4yUHjXg26o9mT2stp?cluster=devnet) |
+| `c1_refused_bid_10pct_above_oracle` | refused: badPrice (priceTicks 79326) | [2XiKgJ…](https://explorer.solana.com/tx/2XiKgJKfxHvxGShHHtHb4MLCmtdQvMUk8XbsZjDozVCuFCut583Q3sGZ5PPwHt6MuMkYewvjA5jzskbMAfhMydkz?cluster=devnet) |
+
+### Insurance fund (2 Dec 2026 ~23:25 WIB)
+
+- **The insurance fund was funded by the team with devnet mock USDC; mainnet would need a real fund.**
+- 50,000 mock USDC came from the deployer: faucet, then `fund_insurance` ([C4e3zb…](https://explorer.solana.com/tx/C4e3zbf1E7daY2M4uxFmBj84JVas8kTmYht4zAiATELnbRseSLwZrB6uvTht3s3xYF9eKEDbZ2ak8BjRbujTSpj?cluster=devnet)).
+- Insurance went 0 → 50,000 USDC.
+- Solvency right after (`check_solvency.ts`, 97 accounts): vault 397,997.19 USDC = everything owed (surplus 0); insurance 50,000 USDC, held separately.
+
 ### Disclosures (mocks and fallbacks)
 
+- **The insurance fund is team-funded with devnet mock USDC** (50,000, see above); mainnet would need a real fund.
 - **USDC is a mock** SPL mint (`["usdc_mint"]` PDA, 6 dp) with a `faucet` instruction (≤ 10,000 per call). The faucet only exists in builds with the `devnet` feature.
 - **Live prices** come from Pyth's sponsored devnet `PriceUpdateV2` accounts. They update about every 32 s (SOL) and 65 s (BTC), so settlement lands at the first update with publish_time ≥ T, typically within T+65 s. If it lands later than T+120 s, the market is flagged `settled_late`. Nobody can enter a price by hand.
 - **σ (volatility)** is a keeper-set parameter (`set_sigma`). If it goes stale (> 6 h), new model-reliant risk pauses.

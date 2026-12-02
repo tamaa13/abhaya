@@ -41,6 +41,18 @@ pub fn funding_e6(owed_e12: i128) -> i64 {
     }
 }
 
+/// Unsettled socialized loss of a position (1e-12 USDC, >= 0): only its own side's index counts.
+pub fn loss_owed_e12(u: &UserAccount, a: usize, cum_loss_long: i64, cum_loss_short: i64) -> i128 {
+    let b = u.perps[a].base_lots;
+    if b > 0 {
+        b as i128 * (cum_loss_long as i128 - u.loss_snap_long[a] as i128)
+    } else if b < 0 {
+        (-(b as i128)) * (cum_loss_short as i128 - u.loss_snap_short[a] as i128)
+    } else {
+        0
+    }
+}
+
 /// Perp uPnL at price p (micro-USD), rounded down.
 pub fn upnl_e6(pos: &PerpPosition, price_e6: u64, lots_per_unit: u64) -> i64 {
     let v = (pos.base_lots as i128 * price_e6 as i128).div_euclid(lots_per_unit as i128);
@@ -128,6 +140,7 @@ pub fn account_risk(u: &UserAccount, cfg: &Config, ctx: &MarginCtx, initial: boo
             if pos.base_lots != 0 {
                 let pm = ctx.market(&ac.perp_market).ok_or_else(|| error!(AbhayaError::MissingMarginAccount))?;
                 equity -= funding_e6(funding_owed_e12(pos, pm.cum_funding)) as i128;
+                equity -= funding_e6(loss_owed_e12(u, a, pm.cum_loss_long, pm.cum_loss_short)) as i128;
             }
         }
 
@@ -179,6 +192,14 @@ pub fn account_risk(u: &UserAccount, cfg: &Config, ctx: &MarginCtx, initial: boo
                     a_notional = rq.notional_e6;
                 }
             }
+        }
+        if with_open_orders && (pos.open_bid_lots != 0 || pos.open_ask_lots != 0) {
+            // C1: a resting order may fill anywhere inside the oracle band; pre-fund that
+            // immediate mark-to-oracle loss: band x resting notional (rounded up)
+            let band = 2 * ac.buffer_bps as u128;
+            let lots = pos.open_bid_lots as u128 + pos.open_ask_lots as u128;
+            let charge = (lots * px.price_e6 as u128 * band).div_ceil(ac.lots_per_unit as u128 * 10_000);
+            a_im = a_im.saturating_add(charge.min(u64::MAX as u128) as u64);
         }
         equity += r.legs_credit_e6 as i128;
         im = im.saturating_add(a_im);

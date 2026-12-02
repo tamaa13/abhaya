@@ -150,6 +150,28 @@ impl Env {
             .unwrap();
     }
 
+    /// Overwrite only the confidence (raw, expo -8) of an asset's PriceUpdateV2.
+    pub fn set_conf(&mut self, asset: u8, conf_raw: u64) {
+        let key = if asset == 0 { self.sol_oracle } else { self.btc_oracle };
+        let mut acct = self.svm.get_account(&key).unwrap();
+        let o = 8 + 32 + 1 + 32 + 8;
+        acct.data[o..o + 8].copy_from_slice(&conf_raw.to_le_bytes());
+        self.svm.set_account(key, acct).unwrap();
+    }
+
+    pub fn set_asset_ix(&self, asset: u8, lots: u64, tick: u64, sigma: u32) -> Instruction {
+        let (oracle, feed, range, buf, age) = if asset == 0 { (self.sol_oracle, abhaya::SOL_USD_FEED_ID, 750, 250, 90) } else { (self.btc_oracle, abhaya::BTC_USD_FEED_ID, 375, 125, 120) };
+        let params = AssetParams {
+            oracle, feed_id: feed, lots_per_unit: lots, tick_e6: tick, sigma_bps: sigma, range_bps: range, buffer_bps: buf, floor_bps: buf,
+            haircut_bps: 1000, strike_eps_bps: 5, max_oracle_age_sec: age, funding_cap_ppm: 500, grid_n: 13,
+        };
+        Instruction::new_with_bytes(
+            abhaya::ID,
+            &abhaya::instruction::SetAsset { asset_id: asset, params }.data(),
+            abhaya::accounts::SetAsset { admin: self.admin.pubkey(), config: config_pda(), oracle }.to_account_metas(None),
+        )
+    }
+
     pub fn send(&mut self, ixs: &[Instruction], signers: &[&Keypair]) -> Result<TransactionMetadata, FailedTransactionMetadata> {
         let mut all = vec![ComputeBudgetInstruction::set_compute_unit_limit(1_400_000)];
         all.extend_from_slice(ixs);
@@ -466,7 +488,8 @@ impl Env {
     ///      - Σ unsettled funding + Σ escrow + Σ fees. Computed exactly in 1e-12 USDC.
     pub fn check_conservation(&self, users: &[Pubkey], markets: &[Pubkey]) -> i128 {
         let cfg = self.config();
-        let cums: Vec<i64> = (0..2).map(|a| self.market(&cfg.assets[a].perp_market).cum_funding).collect();
+        let pms: Vec<Market> = (0..2).map(|a| self.market(&cfg.assets[a].perp_market)).collect();
+        let cums: Vec<i64> = pms.iter().map(|m| m.cum_funding).collect();
         let mut owed_pico: i128 = 0;
         let mut base_sum = [0i128; 2];
         for u in users {
@@ -475,6 +498,8 @@ impl Env {
             for (i, p) in a.perps.iter().enumerate() {
                 owed_pico += p.quote_e6 as i128 * 1_000_000;
                 owed_pico -= p.base_lots as i128 * (cums[i] as i128 - p.funding_snapshot as i128);
+                // unsettled socialized loss is owed BY the account (a receivable of the vault)
+                owed_pico -= abhaya::engine::risk::loss_owed_e12(&a, i, pms[i].cum_loss_long, pms[i].cum_loss_short);
                 base_sum[i] += p.base_lots as i128;
             }
         }

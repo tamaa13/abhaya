@@ -680,3 +680,145 @@ fn close_empty_unsettled_market_for_ladder_recentring() {
     // the keeper can re-list the same PDA later
     env.init_market(SOL, SIDE_BELOW, 66_000_000, t, SERIES_DAILY);
 }
+
+/// Bad-debt path: the price gaps through the bankruptcy price before anyone can liquidate.
+/// Waterfall: own collateral -> insurance -> socialized loss to the opposite side -> bad_debt.
+#[test]
+fn bad_debt_gap_through_bankruptcy() {
+    for insurance_usdc in [1_000u64, 10] {
+        let mut env = Env::new();
+        env.init_protocol();
+        let perp = market_pda(SOL, 0, 0, 0);
+        let ctx = [perp, env.sol_oracle];
+        let p = env.payer.insecure_clone();
+        let (bob, ub) = env.new_user(50_000 * USDC); // the short side (counterparty)
+        let (liq, ul) = env.new_user(50_000 * USDC);
+        let (funder, _) = env.new_user(0);
+        env.fund_insurance(&funder, insurance_usdc * USDC);
+        let ix = env.order_ix(&bob, perp, order(ORDER_ASK, 72_000, 100_000, ORDER_LIMIT), &ctx, &[]);
+        env.ok(&[ix], &[&p, &bob]);
+        let (alice, ua) = env.new_user(100 * USDC);
+        let ix = env.order_ix(&alice, perp, order(ORDER_BID, 72_000, 13_000, ORDER_IOC), &ctx, &[ub]);
+        env.ok(&[ix], &[&p, &alice]); // ~9.4x long, bankruptcy price ~ $64.3
+        // gap: $72 -> $60 in one oracle update (no liquidation possible in between)
+        env.set_time(env.now + 30);
+        env.set_price(SOL, raw(60_000), env.now);
+        let ins0 = env.token_balance(&insurance_pda());
+        let fees0 = env.market(&perp).fees_e6;
+        let liq_coll0 = env.user(&ul).collateral_e6;
+        let ix = env.liquidate_ix(&liq, ua, perp, 13_000, &ctx);
+        env.ok(&[ix], &[&p, &liq]);
+        let ev = env.events::<Liquidated>().into_iter().next().unwrap();
+        let soc = env.events::<SocializedLoss>();
+        let users = [ua, ub, ul];
+        env.check_conservation(&users, &[perp]);
+        let a = env.user(&ua);
+        let notional = 13_000u64 * 60_000_000 / 1_000;
+        let liq_half = (notional / 100).div_ceil(1) / 2; // 1% fee, half
+        println!(
+            "insurance {insurance_usdc} USDC: equity_before {} insurance_used {} (fund {} -> {}), socialized {:?}, bankrupt collateral after {}",
+            ev.equity_before_e6, ev.insurance_used_e6, ins0, env.token_balance(&insurance_pda()), soc.first().map(|e| (e.amount_e6, e.per_lot_e12, e.paying_side)), a.collateral_e6
+        );
+        assert!(ev.equity_before_e6 < 0);
+        assert_eq!(a.collateral_e6, 0, "the bankrupt account ends at exactly zero");
+        assert_eq!(env.market(&perp).fees_e6, fees0, "bankrupt: the fee-pool half of the liq fee is waived");
+        // H1: rewards come only from the target's remaining equity, never from insurance or
+        // socialized funds; a bankrupt target pays the liquidator nothing (and it pays no loss)
+        assert_eq!(env.user(&ul).collateral_e6, liq_coll0, "liquidator gets no reward from a bankrupt account");
+        let _ = liq_half;
+        let deficit = (-ev.equity_before_e6) as u64;
+        if insurance_usdc >= 1_000 {
+            assert_eq!(ev.insurance_used_e6, deficit);
+            assert!(soc.is_empty());
+        } else {
+            assert_eq!(ev.insurance_used_e6, 10 * USDC);
+            let s = &soc[0];
+            assert_eq!((s.paying_side, s.amount_e6, s.open_interest_lots), (1, deficit - 10 * USDC, 13_000));
+            assert_eq!(env.config().total_socialized_e6, s.amount_e6);
+            // bob (the only short) pays it the next time his account is touched
+            let b0 = env.user(&ub).collateral_e6;
+            let ix = env.withdraw_ix(&bob, 1 * USDC, &ctx);
+            env.ok(&[ix], &[&p, &bob]);
+            let paid = b0 - env.user(&ub).collateral_e6 - USDC as i64;
+            let expect = (13_000i128 * s.per_lot_e12 as i128 + 999_999) / 1_000_000;
+            println!("bob paid {paid} for a socialized deficit of {}", s.amount_e6);
+            assert_eq!(paid as i128, expect);
+            assert!(paid as u64 >= s.amount_e6 && paid as u64 <= s.amount_e6 + 1, "pro-rata, rounded against the payer by at most 1 unit");
+            env.check_conservation(&users, &[perp]);
+        }
+        // no uncovered shortfall either way: every positive balance is backed by the vault
+        let vault = env.token_balance(&vault_pda()) as i128;
+        let owed_positive: i128 = users.iter().map(|u| env.user(u)).map(|x| {
+            let upnl: i128 = x.perps.iter().map(|p| p.base_lots as i128 * 60_000_000 / 1000 + p.quote_e6 as i128).sum();
+            (x.collateral_e6 as i128 + upnl).max(0)
+        }).sum::<i128>() + env.market(&perp).fees_e6 as i128;
+        assert!(owed_positive <= vault + 1, "shortfall {} (vault {vault})", owed_positive - vault);
+    }
+}
+
+/// CU per instruction on a typical path (for SECURITY.md). Every value must stay well under the
+/// 200k per-instruction default so clients never need a compute-budget instruction.
+#[test]
+fn cu_report_per_instruction() {
+    let mut env = Env::new();
+    let mut rows: Vec<(String, u64)> = vec![];
+    env.init_protocol(); // init_config, set_asset x2, init_market x2 inside
+    let p = env.payer.insecure_clone();
+    let k = env.keeper.insecure_clone();
+    let perp = market_pda(SOL, 0, 0, 0);
+    let t = env.now + 3_600;
+    let out = env.init_market(SOL, SIDE_BELOW, 70_000_000, t, SERIES_HOURLY);
+    rows.push(("init_market (outcome)".into(), env.last_cu));
+    let (bob, ub) = env.new_user(10_000 * USDC);
+    let (mm, umm) = env.new_user(5_000 * USDC);
+    let (alice, ua) = env.new_user(500 * USDC);
+    let d = env.deposit_ix(&alice, 1 * USDC);
+    env.ok(&[d], &[&p, &alice]);
+    rows.push(("deposit".into(), env.last_cu));
+    let ctx = [perp, out, env.sol_oracle];
+    let ix = env.order_ix(&bob, perp, order(ORDER_ASK, 72_000, 50_000, ORDER_LIMIT), &[perp, env.sol_oracle], &[]);
+    env.ok(&[ix], &[&p, &bob]);
+    rows.push(("place_order (rest, perp)".into(), env.last_cu));
+    let ix = env.orders_ix(&mm, out, vec![order(ORDER_BID, 15, 300, ORDER_POST_ONLY), order(ORDER_ASK, 20, 300, ORDER_POST_ONLY)], &[out, env.sol_oracle]);
+    env.ok(&[ix], &[&p, &mm]);
+    rows.push(("place_orders (2 PostOnly, outcome)".into(), env.last_cu));
+    let ix = env.order_ix(&alice, perp, order(ORDER_BID, 72_000, 1_000, ORDER_IOC), &ctx, &[ub]);
+    env.ok(&[ix], &[&p, &alice]);
+    rows.push(("place_order (IOC, 1 fill, perp)".into(), env.last_cu));
+    let ix = env.protected_ix(&alice, perp, out, order(ORDER_BID, 72_000, 1_000, ORDER_IOC), order(ORDER_BID, 20, 20, ORDER_IOC), &ctx, &[ub, umm]);
+    env.ok(&[ix], &[&p, &alice]);
+    rows.push(("place_protected".into(), env.last_cu));
+    let ix = env.cancel_all_ix(&bob, perp);
+    env.ok(&[ix], &[&p, &bob]);
+    rows.push(("cancel_all".into(), env.last_cu));
+    let ix = env.withdraw_ix(&alice, 1 * USDC, &ctx);
+    env.ok(&[ix], &[&p, &alice]);
+    rows.push(("withdraw (perp + 1 leg)".into(), env.last_cu));
+    env.set_time(env.now + 3_600);
+    env.set_price(SOL, raw(72_000), env.now);
+    let ix = env.funding_ix(perp, env.sol_oracle);
+    env.ok(&[ix], &[&p]);
+    rows.push(("crank_funding".into(), env.last_cu));
+    let ix = env.auto_roll_ix(&alice, out, 5 * USDC);
+    env.ok(&[ix], &[&p, &alice]);
+    rows.push(("set_auto_roll".into(), env.last_cu));
+    env.set_time(t + 5);
+    env.set_price(SOL, raw(69_000), t + 1);
+    let ix = env.settle_ix(out, env.sol_oracle);
+    env.ok(&[ix], &[&p]);
+    rows.push(("settle_outcome".into(), env.last_cu));
+    let ix = env.claim_ix(out, ua);
+    env.ok(&[ix], &[&p]);
+    rows.push(("claim".into(), env.last_cu));
+    let ix = env.claim_ix(out, umm);
+    env.ok(&[ix], &[&p]);
+    rows.push(("claim (releases resting orders)".into(), env.last_cu));
+    let ix = env.close_market_ix(&k, out, k.pubkey());
+    env.ok(&[ix], &[&p, &k]);
+    rows.push(("close_market".into(), env.last_cu));
+    println!("| Instruction (typical path) | CU |\n|---|---|");
+    for (n, c) in &rows {
+        println!("| {n} | {c} |");
+        assert!(*c < 200_000, "{n} uses {c} CU");
+    }
+}

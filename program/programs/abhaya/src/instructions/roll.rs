@@ -23,6 +23,7 @@ use crate::{
     error::AbhayaError,
     events::*,
     instructions::trade::execute_order,
+    math::fixed::{ln_q32, sigma_sqrt_tau_q32, Digital, E9},
     state::*,
 };
 use anchor_lang::prelude::*;
@@ -78,6 +79,8 @@ pub fn handle_roll_protection<'info>(ctx: Context<'info, RollProtection<'info>>,
 
     require!(!om.is_perp() && !nm.is_perp(), AbhayaError::WrongMarket);
     require!(nm.asset == om.asset && nm.side == om.side && nm.expiry_ts > om.expiry_ts, AbhayaError::WrongMarket);
+    // M2: a roll keeps the same protection: same strike, at most the old size
+    require!(nm.strike_e6 == om.strike_e6, AbhayaError::WrongMarket);
     require!(om.status == STATUS_ACTIVE && nm.status == STATUS_ACTIVE, AbhayaError::MarketNotActive);
     let window = ROLL_WINDOW_MAX_SEC.min((om.expiry_ts - om.created_ts) / 4);
     require!(now < om.expiry_ts && now >= om.expiry_ts - window, AbhayaError::RollWindow);
@@ -87,7 +90,25 @@ pub fn handle_roll_protection<'info>(ctx: Context<'info, RollProtection<'info>>,
     let old_qty = u.legs[li].qty;
     let is_yes = old_qty > 0;
     let contracts = if args.contracts == 0 { old_qty.unsigned_abs() } else { args.contracts };
-    require!(contracts <= u32::MAX as u64, AbhayaError::BadQty);
+    require!(contracts <= old_qty.unsigned_abs(), AbhayaError::BadQty);
+    // M2: the expiring leg may not be dumped below 90% of its model value (the keeper also runs
+    // the market maker, so the book alone is not a fair price)
+    if args.close_price_ticks > 0 {
+        let px = mctx.oracle(om.asset as usize)?;
+        let ac = &cfg.assets[om.asset as usize];
+        let sigma = if om.sigma_override_bps > 0 { om.sigma_override_bps } else { ac.sigma_bps };
+        let sst = sigma_sqrt_tau_q32(sigma, (om.expiry_ts - px.now).max(0) as u64);
+        let p_above = if sst == 0 {
+            if px.price_e6 > om.strike_e6 { E9 } else { 0 }
+        } else {
+            Digital::new(sst).p_above_e9(ln_q32(px.price_e6) - om.ln_strike_q32, px.price_e6, om.strike_e6)
+        };
+        let v_yes = if om.side == SIDE_ABOVE { p_above } else { E9 - p_above };
+        let v_held = if is_yes { v_yes } else { E9 - v_yes };
+        let close_yes_e9 = args.close_price_ticks * om.tick_e6 * 1_000;
+        let close_held_e9 = if is_yes { close_yes_e9 } else { E9.saturating_sub(close_yes_e9) };
+        require!(close_held_e9 as u128 * 10 >= v_held as u128 * 9, AbhayaError::BadPrice);
+    }
     let (close_side, open_side) = if is_yes { (ORDER_ASK, ORDER_BID) } else { (ORDER_BID, ORDER_ASK) };
     let new_leg_qty = u.legs.iter().find(|l| l.market == nk).map(|l| l.qty).unwrap_or(0);
 
@@ -126,10 +147,10 @@ pub fn handle_roll_protection<'info>(ctx: Context<'info, RollProtection<'info>>,
             client_order_id: 0,
             reduce_only: true,
         };
-        closed = execute_order(&cfg, ok, &mut om, uk, &mut u, close, ctx.remaining_accounts, now)?.filled_lots;
+        closed = execute_order(&cfg, ok, &mut om, uk, &mut u, close, ctx.remaining_accounts, now, 0)?.filled_lots;
     }
     let open = OrderArgs { side: open_side, price_ticks: args.open_price_ticks, qty_lots: contracts, order_type: ORDER_IOC, client_order_id: 0, reduce_only: false };
-    let opened = execute_order(&cfg, nk, &mut nm, uk, &mut u, open, ctx.remaining_accounts, now)?.filled_lots;
+    let opened = execute_order(&cfg, nk, &mut nm, uk, &mut u, open, ctx.remaining_accounts, now, 0)?.filled_lots;
     require!(opened == contracts, AbhayaError::RollNotAllowed);
     let premium = coll_before - u.collateral_e6;
     require!(premium <= max as i64, AbhayaError::RollNotAllowed);

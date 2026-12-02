@@ -14,8 +14,8 @@ pub fn perp_notional(lots: u64, price_ticks: u64, tick_e6: u64, lots_per_unit: u
 /// (already added to `collateral`).
 pub fn apply_perp_fill(pos: &mut PerpPosition, collateral: &mut i64, buy: bool, lots: u64, notional: u64) -> Result<i64> {
     require!(lots > 0, AbhayaError::BadQty);
-    let lots_i = lots as i64;
-    let notional_i = notional as i64;
+    let lots_i = i64::try_from(lots).map_err(|_| error!(AbhayaError::MathOverflow))?;
+    let notional_i = i64::try_from(notional).map_err(|_| error!(AbhayaError::MathOverflow))?;
     let mut realized: i64 = 0;
     let same_dir = pos.base_lots == 0 || (pos.base_lots > 0) == buy;
     if same_dir {
