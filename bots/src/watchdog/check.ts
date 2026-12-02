@@ -9,6 +9,9 @@
  *   health stale        no health row for > 5 min
  *   keeper low-sol      keeper SOL below the alert threshold
  *   mm books-expired    active books whose quotes lapsed on-chain, for > 5 min (2 Dec 18:11Z incident)
+ *   books protection-no-ask / hourly-no-ask
+ *                       read on-chain: an active protection rung (> 15 min to T) or an hourly rung
+ *                       (> 3 min to T) without a live ask for > 5 min
  */
 export interface SvcStatus {
   alive: boolean;
@@ -27,8 +30,24 @@ export interface Condition {
 export const STALE_SEC = 300;
 export const SIGMA_STALE_ALERT_SEC = 5 * 3600;
 
-export function evaluate(s: Record<string, SvcStatus>, now: number, opts: { downSince?: Record<string, number>; lowSol?: number; expiredSince?: number } = {}): Condition[] {
+export interface NoAskState {
+  since: number;
+  books: string[];
+}
+
+export function evaluate(
+  s: Record<string, SvcStatus>,
+  now: number,
+  opts: { downSince?: Record<string, number>; lowSol?: number; expiredSince?: number; noAsk?: { protection?: NoAskState; hourly?: NoAskState } } = {},
+): Condition[] {
   const out: Condition[] = [];
+  // On-chain book liveness (books.ts): any active protection rung / hourly rung with no live ask
+  // for more than 5 min. Independent of whether the MM process looks healthy.
+  for (const [what, st] of Object.entries(opts.noAsk ?? {}) as Array<[string, NoAskState | undefined]>) {
+    if (st && st.books.length && now - st.since > STALE_SEC) {
+      out.push({ key: `books ${what}-no-ask`, svc: 'books', what: `${what}-no-ask`, since: st.since, detail: `${st.books.length} without a live ask, e.g. ${st.books.slice(0, 3).join('; ')}` });
+    }
+  }
   const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
   for (const [svc, st] of Object.entries(s)) {
     if (!st.alive) {

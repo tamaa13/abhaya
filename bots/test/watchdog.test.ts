@@ -36,3 +36,38 @@ test('watchdog: MM books whose quotes lapsed for > 5 min raise "mm books-expired
   const c = evaluate(s, now, { expiredSince: now - 301 });
   assert.equal(c[0]?.key, 'mm books-expired');
 });
+
+test('replay of the 2 Dec 18:11Z incident: protection rungs with only expired asks raise ONE alert after 5 min, RECOVERED when asks return', async () => {
+  const { booksWithoutAsk } = await import('../src/watchdog/books.ts');
+  const { pctLadder, PROTECT_OFFSETS } = await import('@abhaya/shared');
+  const t0 = Date.UTC(2026, 11, 2, 18, 11) / 1000;
+  const spot = { SOL: 72.1, BTC: 59600 };
+  const T = Date.UTC(2026, 11, 3, 8) / 1000;
+  // the active SOL "below" rungs (current ladder targets), plus one hourly rung
+  const rungs = pctLadder(spot.SOL, PROTECT_OFFSETS.SOL).filter((x) => x.side === 'below');
+  const markets = [
+    ...rungs.map((x, i) => ({ kind: 'outcome' as const, id: `p${i}`, asset: 'SOL' as const, side: x.side, strike: x.strike, expiry: T, series: 'protect-daily' as const, settled: false })),
+    { kind: 'outcome' as const, id: 'h', asset: 'SOL' as const, side: 'above' as const, strike: 72, expiry: t0 + 49 * 60, series: 'predict-hourly' as const, settled: false },
+  ];
+  const open = new Map<string, Condition>();
+  const noAsk: { protection?: { since: number; books: string[] } } = {};
+  const lines: string[] = [];
+  // ab-web's reading: every protection rung 0 live asks (only expired ones), the hourly book fine
+  for (let t = t0; t <= t0 + 11 * 60; t += 60) {
+    const live = new Map(markets.map((m) => [m.id, m.series === 'predict-hourly' ? 6 : 0]));
+    const r = booksWithoutAsk(markets, live, spot, t);
+    if (r.protection.length) noAsk.protection = { since: noAsk.protection?.since ?? t, books: r.protection };
+    else delete noAsk.protection;
+    const { alerts, recovered } = transitions(open, evaluate({}, t, { noAsk }));
+    for (const a of alerts) lines.push(`+${(t - t0) / 60}m ALERT ${a.svc} ${a.what}`);
+    for (const a of recovered) lines.push(`+${(t - t0) / 60}m RECOVERED ${a.svc} ${a.what}`);
+  }
+  // asks back (the 18:20Z fix)
+  const back = booksWithoutAsk(markets, new Map(markets.map((m) => [m.id, 3])), spot, t0 + 12 * 60);
+  if (!back.protection.length) delete noAsk.protection;
+  for (const a of transitions(open, evaluate({}, t0 + 12 * 60, { noAsk })).recovered) lines.push(`+12m RECOVERED ${a.svc} ${a.what}`);
+  assert.deepEqual(lines, ['+6m ALERT books protection-no-ask', '+12m RECOVERED books protection-no-ask']);
+  // rungs outside the ladder (superseded, pulled on purpose) and the last 15 min do not count
+  assert.deepEqual(booksWithoutAsk([{ ...markets[0]!, strike: 50 }], new Map([['p0', 0]]), spot, t0).protection, []);
+  assert.deepEqual(booksWithoutAsk([markets[0]!], new Map([['p0', 0]]), spot, T - 600).protection, []);
+});

@@ -14,7 +14,14 @@ import { fileURLToPath } from 'node:url';
 import { logger } from '../lib/log.ts';
 import { svcStarted, svcState } from '../lib/svcState.ts';
 import { evaluate, transitions } from './check.ts';
-import type { Condition, SvcStatus } from './check.ts';
+import type { Condition, NoAskState, SvcStatus } from './check.ts';
+import { booksWithoutAsk } from './books.ts';
+import { PublicKey } from '@solana/web3.js';
+import type { Connection } from '@solana/web3.js';
+import type { Asset } from '@abhaya/shared';
+import { anchorEngine } from '../chain/anchor.ts';
+import { connectGuarded, keyPath, loadKeypair } from '../lib/cluster.ts';
+import { readPriceUpdate } from '../lib/sponsored.ts';
 
 const log = logger('watchdog');
 svcStarted();
@@ -27,6 +34,37 @@ const incidentsFile = join(dir, 'watchdog.incidents.json');
 const open = new Map<string, Condition>(existsSync(incidentsFile) ? (JSON.parse(readFileSync(incidentsFile, 'utf8')) as Array<[string, Condition]>) : []);
 const downSince: Record<string, number> = {};
 let expiredSince: number | undefined;
+
+// On-chain book liveness (read-only; books.ts). Every BOOKS_EVERY_MS: markets, live asks, spot.
+const BOOKS_EVERY_MS = Number(process.env.WATCHDOG_BOOKS_EVERY_MS ?? 60_000);
+const noAsk: { protection?: NoAskState; hourly?: NoAskState } = {};
+let lastBooks = 0;
+let engine: ReturnType<typeof anchorEngine> | null = null;
+let readConn: Connection | null = null;
+async function checkBooks(): Promise<void> {
+  if (process.env.WATCHDOG_BOOKS === '0' || Date.now() - lastBooks < BOOKS_EVERY_MS) return;
+  lastBooks = Date.now();
+  if (!engine || !readConn) {
+    const { conn, cluster } = await connectGuarded();
+    readConn = conn;
+    engine = anchorEngine({ conn, cluster, keeper: loadKeypair(keyPath('keeper')) }); // reads only
+  }
+  const e = engine;
+  const conn = readConn;
+  const now = Math.floor(Date.now() / 1000);
+  const markets = (await e.listMarkets()).filter((m) => m.kind === 'outcome' && !m.settled && m.expiry > now);
+  await e.prefetch?.(markets.map((m) => m.id));
+  const spot: Partial<Record<Asset, number>> = {};
+  for (const a of ['SOL', 'BTC'] as const) spot[a] = (await readPriceUpdate(conn, a, new PublicKey(await e.oracleAccount(a)))).price;
+  const live = new Map<string, number>();
+  for (const m of markets) live.set(m.id, (await e.getBook(m.id)).asks.length); // getBook skips expired orders
+  const r = booksWithoutAsk(markets, live, spot, now);
+  for (const what of ['protection', 'hourly'] as const) {
+    if (r[what].length) noAsk[what] = { since: noAsk[what]?.since ?? now, books: r[what] };
+    else delete noAsk[what];
+  }
+  svcState({ booksCheckedAt: now, protectionNoAsk: r.protection.length, hourlyNoAsk: r.hourly.length });
+}
 
 function alive(pid: unknown): boolean {
   if (typeof pid !== 'number') return false;
@@ -70,7 +108,7 @@ function tick(): void {
   const eb = Number(st.mm?.state.expiredBooks ?? 0);
   if (eb > 0) expiredSince ??= now;
   else expiredSince = undefined;
-  const cur = evaluate(st, now, { downSince, lowSol: Number(process.env.KEEPER_LOW_SOL ?? 0.3), ...(expiredSince !== undefined ? { expiredSince } : {}) });
+  const cur = evaluate(st, now, { downSince, lowSol: Number(process.env.KEEPER_LOW_SOL ?? 0.3), ...(expiredSince !== undefined ? { expiredSince } : {}), noAsk });
   const { alerts, recovered } = transitions(open, cur);
   for (const c of alerts) announce('ALERT', c, now);
   for (const c of recovered) announce('RECOVERED', c, now);
@@ -84,6 +122,7 @@ process.on('SIGTERM', () => (stop = true));
 log.info('watchdog up', { services: SERVICES, everySec: EVERY_MS / 1000, inbox: existsSync(dirname(PM_INBOX)) ? 'yes' : 'missing (log only)', openIncidents: open.size });
 while (!stop) {
   try {
+    await checkBooks().catch((e) => log.warn('book liveness read failed (will retry)', { err: e instanceof Error ? e.message.slice(0, 160) : String(e) }));
     tick();
   } catch (e) {
     log.error('watchdog tick failed', { err: e instanceof Error ? e.message : String(e) });
