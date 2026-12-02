@@ -296,7 +296,7 @@ test('v0.5 order expiry: quotes carry expires_at = now + ttl and are re-placed 6
   const out = ms.find((m) => m.kind === 'outcome')!;
   const perp = ms.find((m) => m.kind === 'perp' && m.asset === 'SOL')!;
   const st = newMmState();
-  const deps = { engine, prices, log: quiet, assets: ['SOL'] as const, clock: () => t0, minRequoteSec: { perp: 10, outcome: 30 }, quoteTtlSec: { perp: 180, outcome: 600 }, heartbeatSec: 60 };
+  const deps = { engine, prices, log: quiet, assets: ['SOL'] as const, clock: () => wall, minRequoteSec: { perp: 10, outcome: 30 }, quoteTtlSec: { perp: 180, outcome: 600 }, heartbeatSec: 60 };
   await mmTick(deps, st, t0, [perp, out]);
   assert.equal(engine.quoteExpiry(out.id), t0 + 600);
   assert.equal(engine.quoteExpiry(perp.id), t0 + 180);
@@ -352,7 +352,7 @@ test('far OTM rungs: cheap side at 1¢ and the expensive side at 99¢ (one level
   assert.ok(outcomeEdge(prot, DEFAULT_OUTCOME_QUOTES) < DEFAULT_OUTCOME_QUOTES.maxHalfSpread.far && outcomeEdge(prot, DEFAULT_OUTCOME_QUOTES) >= raw);
 });
 
-test('per-tick budget: perps and near-expiry books always requoted, the rest deferred; near-expiry quotes live 60 s and never past T − 2 min', async () => {
+test('per-tick budget: perps and near-expiry books always requoted, the rest deferred; near-expiry quotes live 150 s and never past T − 2 min', async () => {
   const { simEngine } = await import('../src/chain/sim.ts');
   const { mmTick, newMmState } = await import('../src/mm/tick.ts');
   const quiet = { debug() {}, info() {}, warn() {}, error() {} };
@@ -369,7 +369,7 @@ test('per-tick budget: perps and near-expiry books always requoted, the rest def
   assert.equal(r.requoted, 2 + 1 + 2, 'both perps + the urgent hourly + 2 of the 5 weekly rungs');
   assert.equal(r.deferred, 3);
   const hourly = ms.find((m) => m.kind === 'outcome' && m.expiry === t0 + 150)!;
-  assert.equal(engine.quoteExpiry(hourly.id), t0 + 30, 'min(now + 60, T − 120)');
+  assert.equal(engine.quoteExpiry(hourly.id), t0 + 30, 'min(now + 150, T − 120)');
   const weekly = ms.find((m) => m.kind === 'outcome' && m.strike === 64)!;
   assert.equal(engine.quoteExpiry(weekly.id), t0 + 600);
 });
@@ -417,4 +417,18 @@ test('the MM reports active books whose quotes lapsed (watchdog signal); 0 while
   assert.equal((await mmTick(deps(0), st, wall, ms)).expiredBooks, 3, 'budget 0: nothing refreshed, all three lapsed');
   wall = t0 + 631;
   assert.equal((await mmTick(deps(10), st, wall, ms)).expiredBooks, 0, 'refreshed');
+});
+
+test('regression (2 Dec 18:53Z): quote expiry counts from the send, not the tick start (a tick can take ~55 s)', async () => {
+  const { simEngine } = await import('../src/chain/sim.ts');
+  const { mmTick, newMmState } = await import('../src/mm/tick.ts');
+  const quiet = { debug() {}, info() {}, warn() {}, error() {} };
+  const t0 = Date.UTC(2026, 11, 2, 18, 0) / 1000;
+  const engine = simEngine({ now: () => t0 });
+  await engine.createOutcomeMarkets([{ asset: 'SOL', side: 'above', strike: 72, expiry: t0 + 420, series: 'predict-hourly' }]); // 7 min left
+  const prices = { get: async (a: 'SOL' | 'BTC') => ({ price: a === 'SOL' ? 72.06 : 59750, conf: 0.02, publishTime: t0, source: 'sponsored' as const }) };
+  const ms = (await engine.listMarkets()).filter((m) => m.kind === 'outcome');
+  // the send happens 50 s after the tick started (pacing queue)
+  await mmTick({ engine, prices, log: quiet, assets: ['SOL'] as const, clock: () => t0 + 50, quoteTtlSec: { perp: 180, outcome: 600, near: 150 } }, newMmState(), t0, ms);
+  assert.equal(engine.quoteExpiry(ms[0]!.id), Math.min(t0 + 50 + 150, t0 + 420 - 120), 'min(send + 150, T − 120)');
 });

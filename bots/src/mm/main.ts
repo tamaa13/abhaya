@@ -56,7 +56,9 @@ const standby = ROLE === 'standby' ? newStandbyState(Math.floor(Date.now() / 100
 // Program v0.5 order expiry (PM): a dead MM's quotes stop filling on their own. Perps 180 s
 // (re-placed every 60 s anyway), outcome books 600 s: refreshing ~70 books every 2 min would need
 // ~0.6 tx/s, above the MM's send budget.
-const QUOTE_TTL = ifaceAtLeast('0.5') ? { perp: Number(process.env.MM_QUOTE_TTL_PERP_SEC ?? 180), outcome: Number(process.env.MM_QUOTE_TTL_OUTCOME_SEC ?? 600) } : null;
+const QUOTE_TTL = ifaceAtLeast('0.5')
+  ? { perp: Number(process.env.MM_QUOTE_TTL_PERP_SEC ?? 180), outcome: Number(process.env.MM_QUOTE_TTL_OUTCOME_SEC ?? 600), near: Number(process.env.MM_QUOTE_TTL_NEAR_SEC ?? 150) }
+  : null;
 async function stepDown(): Promise<void> {
   for (const id of [...state.placed.keys()]) {
     if (!state.placed.get(id)?.orders.length) continue;

@@ -32,7 +32,7 @@ export interface MmDeps {
   /** Re-place perp quotes at least this often even when unchanged (failover heartbeat; primary only). */
   heartbeatSec?: number;
   /** Program v0.5: quotes expire this long after placement and are re-placed shortly before. */
-  quoteTtlSec?: { perp: number; outcome: number };
+  quoteTtlSec?: { perp: number; outcome: number; near?: number };
   /** Non-urgent requotes per tick (urgent: perps and outcomes in their last 15 min). */
   maxRequotesPerTick?: number;
   /** Markets requoted in parallel (default 4). */
@@ -141,7 +141,11 @@ export async function mmTick(d: MmDeps, s: MmState, wallNow: number, markets: re
         r.pulled++;
         return;
       }
-      const expiresAt = a.ttlSec !== undefined ? Math.floor(Math.min(wallNow + a.ttlSec, a.expiresCap ?? Number.POSITIVE_INFINITY)) : undefined;
+      // From the moment of sending, not the tick start: a tick can take ~55 s at the paced send
+      // rate, and a life counted from its start let near-expiry quotes lapse just before the next
+      // tick re-placed them (seen 18:53Z, 7 min before an hourly expiry).
+      const sendNow = d.clock() ?? wallNow;
+      const expiresAt = a.ttlSec !== undefined ? Math.floor(Math.min(sendNow + a.ttlSec, a.expiresCap ?? Number.POSITIVE_INFINITY)) : undefined;
       await d.engine.replaceQuotes(a.id, a.want, expiresAt !== undefined ? { expiresAt } : undefined);
       s.placed.set(a.id, { orders: a.want, at: wallNow, ...(expiresAt !== undefined ? { expiresAt } : {}) });
       r.requoted++;
@@ -208,10 +212,10 @@ export async function mmTick(d: MmDeps, s: MmState, wallNow: number, markets: re
         const roll = rollCloseQuotes({ spot: q.price, strike: om.strike, sigma: sg, tauSeconds: om.expiry - now, side: om.side }, yes, no);
         want = withRollClose(orders, roll);
       }
-      // Near expiry: short-lived quotes (60 s) that never outlive T − stopBeforeExpiry, so the last
+      // Near expiry: short-lived quotes (150 s, ~2.5 MM ticks) that never outlive T − stopBeforeExpiry, so the last
       // minutes are covered on-chain even if the next requote is late (program v0.5 expiry).
       const tau = om.expiry - now;
-      const ttl = d.quoteTtlSec ? (tau < cfg.maxHalfSpread.nearSec ? Math.min(60, d.quoteTtlSec.outcome) : d.quoteTtlSec.outcome) : undefined;
+      const ttl = d.quoteTtlSec ? (tau < cfg.maxHalfSpread.nearSec ? Math.min(d.quoteTtlSec.near ?? 150, d.quoteTtlSec.outcome) : d.quoteTtlSec.outcome) : undefined;
       await apply(om.id, want, minReq.outcome, undefined, ttl, { urgent: tau < 900, expiresCap: om.expiry - cfg.stopBeforeExpiry });
     } catch (e) {
       r.errors.push(`${m.id}: ${errMsg(e)}`);
