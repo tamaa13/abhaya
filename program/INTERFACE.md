@@ -209,7 +209,8 @@ Per asset, for one sub-account:
 |---|---|---|---|
 | `init_config` | `{keeper, taker_fee_bps, liq_fee_bps}` | admin, payer | creates Config, mock USDC mint, vault, insurance |
 | `set_asset` | asset_id, AssetParams | admin | oracle (validated: PriceUpdateV2 with that feed), risk params; grid built on-chain |
-| `set_sigma` | asset_id, sigma_bps | keeper | |
+| `set_keeper` | keeper | admin | rotate the keeper (market lifecycle + vol authority) |
+| `set_sigma` | asset_id, sigma_bps | keeper | the vol authority; stamps `sigma_updated_ts` |
 | `init_market` | `{asset, side, strike_e6, expiry_ts, series, sigma_override_bps}` | keeper, payer | perp: side 0 / strike 0 / expiry 0 / series 0 (one per asset); outcome: expiry > now |
 | `close_market` | | keeper | settled outcome market, `holders == 0`, escrow 0, empty book; rent → `rent_receiver` |
 | `pause_market` / `resume_market` | | admin | pause only if the oracle is > 30 min stale; resume once it is fresh. Never sets a price |

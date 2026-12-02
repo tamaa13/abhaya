@@ -36,6 +36,11 @@ pub mod abhaya {
         instructions::admin::handle_set_asset(ctx, asset_id, params)
     }
 
+    /// Admin: rotate the keeper (market lifecycle + vol authority).
+    pub fn set_keeper(ctx: Context<SetKeeper>, keeper: Pubkey) -> Result<()> {
+        instructions::admin::handle_set_keeper(ctx, keeper)
+    }
+
     /// Keeper: update an asset's σ (annualised, bps).
     pub fn set_sigma(ctx: Context<SetSigma>, asset_id: u8, sigma_bps: u32) -> Result<()> {
         instructions::admin::handle_set_sigma(ctx, asset_id, sigma_bps)

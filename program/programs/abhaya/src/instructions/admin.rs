@@ -100,6 +100,20 @@ pub fn handle_set_asset<'info>(ctx: Context<'info, SetAsset<'info>>, asset_id: u
 }
 
 #[derive(Accounts)]
+pub struct SetKeeper<'info> {
+    pub admin: Signer<'info>,
+    #[account(mut, seeds = [CONFIG_SEED], bump, has_one = admin @ AbhayaError::Unauthorized)]
+    pub config: AccountLoader<'info, Config>,
+}
+
+/// Admin: rotate the keeper (market lifecycle + vol authority).
+pub fn handle_set_keeper(ctx: Context<SetKeeper>, keeper: Pubkey) -> Result<()> {
+    require!(keeper != Pubkey::default(), AbhayaError::InvalidParams);
+    ctx.accounts.config.load_mut()?.keeper = keeper;
+    Ok(())
+}
+
+#[derive(Accounts)]
 pub struct SetSigma<'info> {
     pub keeper: Signer<'info>,
     #[account(mut, seeds = [CONFIG_SEED], bump, has_one = keeper @ AbhayaError::Unauthorized)]
