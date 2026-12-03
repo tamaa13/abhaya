@@ -20,9 +20,15 @@ export type SidePolicy = 'above' | 'protect';
  *   'sigma'  near-the-money ladder, step scaled to σ√τ (Predict: "SOL > X at 21:00?")
  *   'pct'    fixed distances from spot on BOTH sides (Protect): "below" strikes protect longs,
  *            "above" strikes protect shorts. Re-laid when spot drifts by `recenter` (fraction).
+ *   'otm'    `perSide` strikes STRICTLY out of the money on each side, on the σ√τ grid: the
+ *            nearest grid points under spot are "below" rungs, those over it "above" rungs.
+ *            (10-minute series: a long and a short ticket each find one near the money; the
+ *            centred 3-strike ladder made the centre a "below" rung, and a 0.2 move left the long
+ *            side with nothing out of the money: 3 Dec 05:13Z, no 10-minute expiry for a long.)
  */
 export type LadderSpec =
   | { kind: 'sigma'; opts: LadderOptions }
+  | { kind: 'otm'; perSide: number; opts: LadderOptions }
   | { kind: 'pct'; offsets: Readonly<Record<Asset, readonly number[]>>; recenter?: Readonly<Record<Asset, number>> };
 
 export interface SeriesConfig {
@@ -53,9 +59,26 @@ export const DEFAULT_SERIES: readonly SeriesConfig[] = [
   { series: 'predict-hourly', enabled: true, lookahead: 1, sides: 'above', ladder: { kind: 'sigma', opts: { levels: 2, sigmaStep: 0.5 } } },
   { series: 'protect-daily', enabled: true, lookahead: 1, sides: 'protect', ladder: { kind: 'pct', offsets: PROTECT_OFFSETS, recenter: RECENTER_TOL } },
   { series: 'protect-weekly', enabled: true, lookahead: 1, sides: 'protect', ladder: { kind: 'pct', offsets: PROTECT_OFFSETS, recenter: RECENTER_TOL } },
-  // 10-minute series (DEMO_MODE=1; PM, 3 Dec: lean): 3 strikes per asset around spot, next expiry only.
-  { series: 'demo-10m', enabled: false, lookahead: 1, sides: 'protect', ladder: { kind: 'sigma', opts: { levels: 1, sigmaStep: 0.75 } } },
+  // 10-minute series (DEMO_MODE=1; PM, 3 Dec: lean): next expiry only, 2 strikes out of the money
+  // on each side per asset (4; a long and a short both find one near the money).
+  { series: 'demo-10m', enabled: false, lookahead: 1, sides: 'protect', ladder: { kind: 'otm', perSide: 2, opts: { sigmaStep: 0.75 } } },
 ];
+
+/** `perSide` grid strikes strictly below spot ("below") and strictly above it ("above"), nearest first. */
+export function otmLadder(spot: number, sigma: number, tauSeconds: number, perSide: number, opts: LadderOptions = {}): Array<{ side: OutcomeSide; strike: number }> {
+  const { step } = strikeLadder(spot, sigma, tauSeconds, { ...opts, levels: 0 });
+  const k = (x: number) => Number(x.toPrecision(12));
+  let lo = Math.floor(spot / step) * step;
+  if (k(lo) >= spot) lo -= step;
+  let hi = Math.ceil(spot / step) * step;
+  if (k(hi) <= spot) hi += step;
+  const out: Array<{ side: OutcomeSide; strike: number }> = [];
+  for (let i = 0; i < perSide; i++) {
+    if (k(lo - i * step) > 0) out.push({ side: 'below', strike: k(lo - i * step) });
+    out.push({ side: 'above', strike: k(hi + i * step) });
+  }
+  return out;
+}
 
 function sideFor(policy: SidePolicy, strike: number, center: number): OutcomeSide {
   if (policy === 'above') return 'above';
@@ -105,7 +128,7 @@ export function planNewMarkets(input: PlanInput): NewOutcomeMarket[] {
   // time: that ladder is only listed while the expiry has no markets, so a lone early roll
   // target would otherwise block it.
   for (const t of input.rollTargets ?? []) {
-    const cfg = input.series.find((c) => c.enabled && c.series === t.series && c.ladder.kind === 'sigma');
+    const cfg = input.series.find((c) => c.enabled && c.series === t.series && (c.ladder.kind === 'sigma' || c.ladder.kind === 'otm'));
     const cur = members.get(t.expiry) ?? [];
     if (cfg && !cur.includes(cfg)) members.set(t.expiry, [...cur, cfg]);
   }
@@ -128,6 +151,11 @@ export function planNewMarkets(input: PlanInput): NewOutcomeMarket[] {
           if (have.length) continue;
           const ladder = strikeLadder(spot, input.sigma[asset], expiry - input.now, cfg.ladder.opts);
           for (const strike of ladder.strikes) add(sideFor(cfg.sides, strike, ladder.center), strike);
+          continue;
+        }
+        if (cfg.ladder.kind === 'otm') {
+          if (have.length) continue;
+          for (const r of otmLadder(spot, input.sigma[asset], expiry - input.now, cfg.ladder.perSide, cfg.ladder.opts)) add(r.side, r.strike);
           continue;
         }
         const offsets = cfg.ladder.offsets[asset];

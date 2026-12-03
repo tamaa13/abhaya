@@ -101,8 +101,28 @@ test('demo series is off by default and small when on', () => {
   assert.ok(off.every((m) => m.series !== 'demo-10m'));
   const demo = DEFAULT_SERIES.filter((s) => s.series === 'demo-10m').map((s) => ({ ...s, enabled: true }));
   const on = planNewMarkets({ now: NOW, assets: ['SOL'], spot, sigma, series: demo, existing: [] });
-  assert.equal(on.length, 3); // lean (PM, 3 Dec): next expiry only × 3 strikes around spot
+  assert.equal(on.length, 4); // lean (PM, 3 Dec): next expiry only × 2 strikes out of the money per side
   assert.equal(new Set(on.map((m) => m.expiry)).size, 1);
+});
+
+test('10-minute series: two strikes strictly out of the money on each side, so a long and a short each find one near the money', async () => {
+  const { otmLadder } = await import('../src/keeper/plan.ts');
+  const ten = 600;
+  // 3 Dec 05:13Z: SOL 70.39 (the old centred ladder had below 70.4/70.6 and above 70.8: none out of the money for a long)
+  assert.deepEqual(otmLadder(70.39, 0.736, ten, 2, { sigmaStep: 0.75 }), [
+    { side: 'below', strike: 70.2 },
+    { side: 'above', strike: 70.4 },
+    { side: 'below', strike: 70 },
+    { side: 'above', strike: 70.6 },
+  ]);
+  // on the grid: the strike at spot is neither side's
+  const on = otmLadder(70.4, 0.736, ten, 2, { sigmaStep: 0.75 });
+  assert.deepEqual(on.map((r) => `${r.side} ${r.strike}`).sort(), ['above 70.6', 'above 70.8', 'below 70', 'below 70.2']);
+  for (const spot of [58621.6, 58600, 70.05, 141.97]) {
+    const rs = otmLadder(spot, 0.6, ten, 2, { sigmaStep: 0.75 });
+    assert.equal(rs.length, 4);
+    for (const r of rs) assert.ok(r.side === 'below' ? r.strike < spot : r.strike > spot, `${spot}: ${r.side} ${r.strike}`);
+  }
 });
 
 test('settlement groups by asset+expiry after the grace period', () => {
