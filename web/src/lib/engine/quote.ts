@@ -297,8 +297,13 @@ export function quote(t: TicketInput, account: AccountState, v: Venue): Quote | 
   const byCost = (x: Protection, y: Protection) => x.cost - y.cost;
   // the cheapest that reaches the room target; failing that, the one that leaves the most room
   const best = usable.filter((o) => o.reached).sort(byCost)[0] ?? [...usable].sort((x, y) => (y.room ?? 0) - (x.room ?? 0))[0] ?? offered.filter((o) => o.allowed).sort(byCost)[0] ?? offered[0] ?? null;
-  // in force: the strike picked by hand, else the best one if it reaches the target at no more than the cost cap
-  const chosen = offered.find((o) => o.market.strike === t.strike) ?? (best && best.reached && best.fillable && best.costPerDay <= COST_CAP + 1e-12 ? best : null);
+  // In force: the strike picked by hand; else the best one, if it reaches the target at no more than the cost cap.
+  // Past the plain limit the order exists only with protection, so there the best one is in force whatever it costs
+  // (as long as it makes the order admissible and can be bought): the ticket shows its price, and another strike
+  // can be picked.
+  const mandatory = t.leverage > plainCap(P) + 1e-9;
+  const byDefault = best && best.fillable && best.contracts > 0 && (mandatory ? best.allowed : best.reached && best.costPerDay <= COST_CAP + 1e-12) ? best : null;
+  const chosen = offered.find((o) => o.market.strike === t.strike) ?? byDefault;
 
   const needWithout = posted + buffer + fee + spread;
   const needWith = needWithout + (chosen?.cost ?? 0);
