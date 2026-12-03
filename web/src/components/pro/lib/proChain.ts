@@ -287,10 +287,15 @@ function marginFor(extraMarkets: PublicKey[], extraAssets: Asset[], makers: Publ
 
 const rid = () => new BN(Math.floor(Math.random() * 2 ** 31));
 const e6 = (usdc: number) => new BN(Math.round(usdc * 1e6));
-const marketNow = (k: string) => {
-  const m = markets.get(k);
-  return m ? liveMarket(m, Math.floor(Date.now() / 1000)) : undefined;
-};
+/** a market read fresh at send time (its book decides which makers the order must pass), live orders only */
+async function marketFresh(k: string): Promise<ChainMarket | undefined> {
+  const key = new PublicKey(k);
+  const info = await conn().getAccountInfo(key, "confirmed");
+  if (!info) return undefined;
+  const m = chainMarket(key, prog().coder.accounts.decode("market", info.data));
+  markets.set(k, m);
+  return liveMarket(m, Math.floor(Date.now() / 1000));
+}
 
 function perpArgs(m: ChainMarket, side: ProSide, size: number, price: number, orderType: number, reduceOnly: boolean): { args: OrderArgs; makers: PublicKey[] } {
   const buy = side === "long";
@@ -321,8 +326,8 @@ export type LimitOrder = { asset: Asset; side: ProSide; size: number; price: num
 /** a resting limit (or post-only) perp order; with expiresAt it is sent as place_orders_with_expiry */
 export async function placeLimit(o: LimitOrder): Promise<string> {
   await boot();
-  const m = marketNow(risk![o.asset].perpMarket.toBase58());
-  if (!m) throw new Error("The perp market is not loaded yet.");
+  const m = await marketFresh(risk![o.asset].perpMarket.toBase58());
+  if (!m) throw new Error("The perp market could not be read. Try again.");
   const { args, makers } = perpArgs(m, o.side, o.size, o.price, o.postOnly ? ORDER_TYPE.postOnly : ORDER_TYPE.limit, false);
   if (args.qtyLots.isZero()) throw new Error("The size is below one lot.");
   return send("The order", async (c) => {
@@ -356,13 +361,13 @@ export type MarketOrder = {
  */
 export async function placeMarket(o: MarketOrder): Promise<string> {
   await boot();
-  const perp = marketNow(risk![o.asset].perpMarket.toBase58());
-  if (!perp) throw new Error("The perp market is not loaded yet.");
+  const perp = await marketFresh(risk![o.asset].perpMarket.toBase58());
+  if (!perp) throw new Error("The perp market could not be read. Try again.");
   const po = perpArgs(perp, o.side, o.size, o.limit, ORDER_TYPE.ioc, o.reduceOnly);
   if (po.args.qtyLots.isZero()) throw new Error("The size is below one lot.");
   const protect = !o.reduceOnly && o.protect && o.protect.contracts > 0 ? o.protect : null;
-  const om = protect ? marketNow(protect.market.id) : undefined;
-  if (protect && !om) throw new Error("That protection market is not loaded. Pick another strike.");
+  const om = protect ? await marketFresh(protect.market.id) : undefined;
+  if (protect && (!om || om.status !== "active")) throw new Error("That protection market is not open any more. Pick another strike.");
   const oo = protect && om ? outcomeArgs(om, protect.contracts, protect.limit) : null;
   const newLeg = !!om && !mine.legMarkets.some((k) => k.equals(om.address));
   return send("The order", async (c) => {
