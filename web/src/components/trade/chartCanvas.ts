@@ -3,9 +3,9 @@
 //                   twice: by colour, --up and --down, and by shape, up hollow and down filled, so colour is never
 //                   the only sign); the two liquidation levels (dashed lines, named at their left
 //                   end, with a tag on the axis, and the hatched band between them; a level beyond the scale is
-//                   named at the edge it lies beyond, with an arrow); the newest price as a dot on its candle, a
-//                   dashed lead and a filled tag; on hover a crosshair with a price tag on the axis and a time tag
-//                   under it
+//                   named at the edge it lies beyond, with an arrow and how far it is from the price now); the
+//                   newest price as a dot on its candle, a dashed lead and a filled tag; on hover a crosshair with a
+//                   price tag on the axis and a time tag under it
 //   how it moves    a drag or shift+wheel goes back through the history, the wheel or a pinch zooms about the
 //                   pointer. On a touch screen a press-and-hold brings the crosshair, a sideways drag goes back, and
 //                   an upward or downward one scrolls the page as anywhere else
@@ -23,7 +23,7 @@
 // The numbers behind it (the window, the scale, the ticks, the time labels) are in lib/prices/scale.ts, with tests.
 
 import { ASSET_INFO, type Asset } from "@/lib/engine/params";
-import { clampView, followsLatest, inView, niceTicks, panView, prepended, priceScale, restView, stackTags, stamp, timeTicks, zoomView, type Limits, type View } from "@/lib/prices/scale";
+import { clampView, edgeNote, followsLatest, inView, niceTicks, panView, prepended, priceScale, restView, stackTags, stamp, timeTicks, zoomView, type Limits, type View } from "@/lib/prices/scale";
 import type { Candle } from "@/lib/prices/timeframes";
 
 export type Level = { price: number; label: string; strong?: boolean };
@@ -225,33 +225,49 @@ export function createChart(box: HTMLElement, canvas: HTMLCanvasElement, hooks: 
   };
 
   /** small capitals with the ground behind them, so a candle or a line under them does not cut through */
-  const caption = (x: number, y: number, label: string, value: string, align: "left" | "right" = "left") => {
+  const spaced = "letterSpacing" in ctx;
+  const space = (v: string) => {
+    if (spaced) (ctx as unknown as { letterSpacing: string }).letterSpacing = v;
+  };
+  /** how wide a caption is: its small capitals, its figure and its note */
+  const captionWidth = (label: string, value: string, note: string) => {
     ctx.font = `10px ${tok.mono}`;
-    const spaced = "letterSpacing" in ctx;
-    if (spaced) (ctx as unknown as { letterSpacing: string }).letterSpacing = "0.7px";
-    const text = label.toUpperCase();
-    const wl = ctx.measureText(text).width;
-    if (spaced) (ctx as unknown as { letterSpacing: string }).letterSpacing = "0px";
+    space("0.7px");
+    const wl = ctx.measureText(label.toUpperCase()).width;
+    space("0px");
     ctx.font = `600 12px ${tok.mono}`;
     const wv = value ? ctx.measureText(value).width + 8 : 0;
-    const x0 = align === "left" ? x : x - wl - wv;
+    ctx.font = `11px ${tok.mono}`;
+    const wn = note ? ctx.measureText(note).width + 8 : 0;
+    return { wl, wv, wn };
+  };
+  /**
+   * Small capitals with the ground behind them, so a candle or a line under them does not cut through; then a figure
+   * in ink, and after it a note in plain letters (how far a level is).
+   */
+  const caption = (x: number, y: number, label: string, value: string, note = "") => {
+    const { wl, wv, wn } = captionWidth(label, value, note);
     ctx.globalAlpha = 0.82;
     ctx.fillStyle = tok.bg;
-    ctx.fillRect(x0 - 3, y - 11, wl + wv + 6, 15);
+    ctx.fillRect(x - 3, y - 11, wl + wv + wn + 6, 15);
     ctx.globalAlpha = 1;
     ctx.textAlign = "left";
     ctx.textBaseline = "alphabetic";
     ctx.font = `10px ${tok.mono}`;
-    if (spaced) (ctx as unknown as { letterSpacing: string }).letterSpacing = "0.7px";
+    space("0.7px");
     ctx.fillStyle = tok.fg2;
-    ctx.fillText(text, x0, y);
-    if (spaced) (ctx as unknown as { letterSpacing: string }).letterSpacing = "0px";
+    ctx.fillText(label.toUpperCase(), x, y);
+    space("0px");
     if (value) {
       ctx.font = `600 12px ${tok.mono}`;
       ctx.fillStyle = tok.fg;
-      ctx.fillText(value, x0 + wl + 8, y);
+      ctx.fillText(value, x + wl + 8, y);
     }
-    return wl + wv;
+    if (note) {
+      ctx.font = `11px ${tok.mono}`;
+      ctx.fillStyle = tok.fg2;
+      ctx.fillText(note, x + wl + wv + 8, y);
+    }
   };
 
   /** one frame. `dt`: ms since the last one. Returns whether anything is still easing. */
@@ -281,7 +297,8 @@ export function createChart(box: HTMLElement, canvas: HTMLCanvasElement, hooks: 
         goal = null;
       } else moving = true;
     }
-    const top = padT;
+    // (the room over the plot is the readout row's: a chart set up without it gives that room to the plot)
+    const top = data.crosshair ? padT : 14;
     const bottom = H - padB;
     const [i0, i1] = inView(view, n) ?? [n - 1, n - 1];
     const last = cs[n - 1];
@@ -475,17 +492,26 @@ export function createChart(box: HTMLElement, canvas: HTMLCanvasElement, hooks: 
       ctx.lineTo(x + 3.5, y + 1.5 * s);
       ctx.stroke();
     };
+    // ...each with how far it is from the price now: "16.3% below", or only the share where the plot is too narrow
+    // for the word on every such line (the arrow says which way), or nothing where even that does not fit
+    const notes = off.map(({ l }) => ({ l, note: edgeNote(l.price, last[4]) }));
+    const fitsAll = (form: "long" | "short") => notes.every(({ l, note }) => !note || 17 + Object.values(captionWidth(l.label, priceText(l.price, decimals), `· ${note[form]}`)).reduce((a, b) => a + b, 0) <= pw - 4);
+    const form = fitsAll("long") ? "long" : fitsAll("short") ? "short" : null;
+    const said = (l: Level) => {
+      const note = form && notes.find((x) => x.l === l)?.note;
+      return note ? `· ${note[form]}` : "";
+    };
     below.forEach(({ l }, r) => {
       const y = bottom - stripB + 14 + r * ROW;
       if (y > bottom + 2) return;
       arrow(6, y - 4, true);
-      caption(17, y, l.label, priceText(l.price, decimals));
+      caption(17, y, l.label, priceText(l.price, decimals), said(l));
     });
     above.forEach(({ l }, r) => {
       const y = top + stripA - 8 - r * ROW;
       if (y < top) return;
       arrow(6, y - 4, false);
-      caption(17, y, l.label, priceText(l.price, decimals));
+      caption(17, y, l.label, priceText(l.price, decimals), said(l));
     });
 
     // ── the newest price: a dot on its candle and a lead to its tag ────────────────────────────────────────────

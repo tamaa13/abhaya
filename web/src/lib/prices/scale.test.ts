@@ -1,7 +1,7 @@
 // The chart's window, scale and labels, as numbers.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { GAP, clampView, decimalsOf, followsLatest, inView, niceTicks, panView, prepended, priceScale, restView, stackTags, stamp, timeTicks, zoomView } from "./scale";
+import { GAP, clampView, decimalsOf, edgeNote, followsLatest, inView, niceTicks, panView, prepended, priceScale, restView, stackTags, stamp, timeTicks, zoomView } from "./scale";
 import type { Candle } from "./timeframes";
 
 const LIM = { minCount: 20, maxCount: 600 };
@@ -187,4 +187,18 @@ test("whatever window is asked for, one that holds no candle is never kept: it i
   }
   // and with nothing loaded there is simply nothing in view, not an error
   assert.equal(inView(clampView({ right: 500, count: 100 }, 0, LIM), 0), null);
+});
+
+test("a level beyond the plot is named at its edge with how far it is from the price now", () => {
+  // a 5x long at 70.90: liquidated at 59.36 without protection, at 48.61 with it
+  assert.deepEqual(edgeNote(59.36, 70.9), { long: "16.3% below", short: "16.3%" });
+  assert.deepEqual(edgeNote(48.61, 70.9), { long: "31.4% below", short: "31.4%" });
+  // a short's levels lie above
+  assert.deepEqual(edgeNote(92.03, 70.9), { long: "29.8% above", short: "29.8%" });
+  // (the same share the ticket shows as room before liquidation: |level - price| / price)
+  assert.equal(edgeNote(54_473, 59_342)!.long, "8.2% below");
+  // nothing to say without a price, or for a level that is the price
+  assert.equal(edgeNote(59.36, 0), null);
+  assert.equal(edgeNote(70.9, 70.9), null);
+  assert.equal(edgeNote(NaN, 70.9), null);
 });
