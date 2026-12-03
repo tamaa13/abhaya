@@ -15,7 +15,7 @@ set -u
 here=$(cd "$(dirname "$0")/.." && pwd)
 SESSION=abhaya-svc
 T="=$SESSION" # exact-match target (no prefix matching onto other sessions)
-SERVICES=(keeper mm vol health watchdog)
+SERVICES=(keeper mm vol watchdog) # 'health' (liquidation-run-1 twins logger) retired 3 Dec 21:3xZ: run finished, twins flat; still runnable: svc.sh start health
 logs=${SVC_LOG_DIR:-$here/logs}
 command -v tmux >/dev/null || { echo "tmux not found" >&2; exit 1; }
 command -v node >/dev/null || { echo "node not found" >&2; exit 1; }

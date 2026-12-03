@@ -27,7 +27,7 @@ const log = logger('watchdog');
 svcStarted();
 const dir = process.env.SVC_STATE_DIR ?? join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'logs');
 const PM_INBOX = process.env.PM_INBOX ?? join(homedir(), 'projects', 'abhaya', '.pm-inbox');
-const SERVICES = (process.env.WATCH_SERVICES ?? 'keeper,mm,vol,health').split(',');
+const SERVICES = (process.env.WATCH_SERVICES ?? 'keeper,mm,vol').split(','); // health retired 3 Dec (liquidation run 1 finished)
 const EVERY_MS = Number(process.env.WATCHDOG_EVERY_MS ?? 30_000);
 const incidentsFile = join(dir, 'watchdog.incidents.json');
 
