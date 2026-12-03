@@ -157,15 +157,40 @@ function rememberLegs(owner: string, legs: ChainAccount["legs"]) {
 }
 
 // ── reads ───────────────────────────────────────────────────────────────────────────────────────────────────────────
-/** the risk parameters and the relay's key (rarely change) */
-async function readConfig() {
-  const p = prog();
-  if (!state.relay) {
-    const r = (await (await fetch("/api/relay")).json()) as { feePayer?: string };
-    if (r.feePayer) state = { ...state, relay: new PublicKey(r.feePayer) };
+/** the risk parameters and the relay's key (rarely change). The config account is kept in this browser, so a page
+ *  opened again has its oracle addresses and its parameters at once and its first read is the price itself (E2E run 3,
+ *  F4: a cold Trade page once waited 40 s for the price behind the config, the relay's key and the market scan). One
+ *  read at a time; the relay's key is asked alongside, not before. */
+const CONFIG_KEY = "abhaya-devnet-config-v1";
+type KeptRisk = Omit<AssetRisk, "oracle" | "perpMarket"> & { oracle: string; perpMarket: string };
+let configing: Promise<void> | null = null;
+function configFromMemory() {
+  if (state.risk) return;
+  const kept = load<{ risk: Record<Asset, KeptRisk>; fees: State["fees"] } | null>(CONFIG_KEY, null);
+  if (!kept?.risk?.SOL || !kept.risk.BTC) return;
+  try {
+    const revive = (r: KeptRisk): AssetRisk => ({ ...r, oracle: new PublicKey(r.oracle), perpMarket: new PublicKey(r.perpMarket) });
+    set({ risk: { SOL: revive(kept.risk.SOL), BTC: revive(kept.risk.BTC) }, fees: kept.fees });
+  } catch {
+    /* (kept by an older page: read it again) */
   }
-  const cfg = await p.account.config.fetch(configPda());
-  set({ risk: { SOL: assetRisk(cfg, 0), BTC: assetRisk(cfg, 1) }, fees: readFees(cfg) });
+}
+function readConfig(): Promise<void> {
+  return (configing ??= (async () => {
+    try {
+      const relay = state.relay ? null : fetch("/api/relay").then((r) => r.json() as Promise<{ feePayer?: string }>).catch(() => null);
+      const cfg = await prog().account.config.fetch(configPda());
+      const risk = { SOL: assetRisk(cfg, 0), BTC: assetRisk(cfg, 1) };
+      const fees = readFees(cfg);
+      set({ risk, fees });
+      const keep = (r: AssetRisk): KeptRisk => ({ ...r, oracle: r.oracle.toBase58(), perpMarket: r.perpMarket.toBase58() });
+      save(CONFIG_KEY, { risk: { SOL: keep(risk.SOL), BTC: keep(risk.BTC) }, fees });
+      const r = await relay;
+      if (r?.feePayer) state = { ...state, relay: new PublicKey(r.feePayer) };
+    } finally {
+      configing = null;
+    }
+  })());
 }
 /** which markets exist: the scan of the program's Market accounts (the dear call: see the timings above) */
 async function scan() {
@@ -798,7 +823,13 @@ function nextBeat() {
 const touched = () => touch();
 function run() {
   followSession();
-  void slow(true).then(fast).finally(nextBeat);
+  // the price first: the beat needs the config (kept from the last visit, else read now), not the scan of every market
+  configFromMemory();
+  void (state.risk ? Promise.resolve() : readConfig())
+    .catch(() => undefined)
+    .then(fast)
+    .finally(nextBeat);
+  void slow(true);
   timers = [setInterval(() => void slow(), TOCK_MS), setInterval(followSession, 500)];
 }
 function rest() {
