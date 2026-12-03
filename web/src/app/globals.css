@@ -37,6 +37,13 @@
   color-scheme: light;
 }
 
+/* Direction, the app's only two colours (Tama, 3 Dec): --up for a price that rose, a long, a profit; --down for a
+   price that fell, a short, a loss. Nothing else is coloured, and the landing, the film and the docs do not use them.
+   Colour is never the only sign: a plus or a minus, an arrow, or a hollow or filled candle says the same thing.
+   Near the reference's muted green and red, moved until text in them clears 4.5:1 on every ground here and on its
+   own tenth-strength tint (bg-up/10, bg-down/10), and until the pair stays apart for red-green colour blindness:
+     light  #066e42 5.4:1 on paper (4.7 on its tint)    #b52b20 5.3:1 (4.6)
+     dark   #3eb98f 6.4:1 on dusk raised (5.4)          #f16a4c 5.2:1 (4.5) */
 [data-ground="paper"],
 :root {
   --bg: var(--paper);
@@ -56,6 +63,8 @@
   /* a clickable row or card under the pointer, and pressed: one step of ink over the ground */
   --hover: rgb(23 23 26 / 0.045);
   --press: rgb(23 23 26 / 0.085);
+  --up: #066e42;
+  --down: #b52b20;
 }
 
 [data-ground="night"] {
@@ -73,6 +82,8 @@
   --scrim: rgb(0 0 0 / 0.5);
   --hover: rgb(242 240 234 / 0.06);
   --press: rgb(242 240 234 / 0.1);
+  --up: #3eb98f;
+  --down: #f16a4c;
   color-scheme: dark;
 }
 
@@ -93,6 +104,8 @@
   --scrim: rgb(0 0 0 / 0.5);
   --hover: rgb(236 233 225 / 0.06);
   --press: rgb(236 233 225 / 0.1);
+  --up: #3eb98f;
+  --down: #f16a4c;
   color-scheme: dark;
 }
 
@@ -164,6 +177,8 @@ html:has([data-app]) {
   --color-rule-strong: var(--rule-strong);
   --color-hover: var(--hover);
   --color-press: var(--press);
+  --color-up: var(--up);
+  --color-down: var(--down);
   --color-transparent: transparent;
   --color-current: currentColor;
 }
