@@ -78,7 +78,7 @@ The same 12-hour term, each priced by the same rule. The ticket picks the cheape
 | Below $185.00 | 80 | $0.80 | $47.03 | $162.40 | Open |
 | Below $174.50 | none | — | $49.98 | $193.55 | Liquidated at 20:59 UTC |
 
-Below $174.50 would pay only under $193.55, where the long has already been liquidated, so no number of these contracts moves its liquidation price; the ticket buys none.
+At $174.50 no number of contracts the order allows moves liquidation far enough; the ticket buys none.
 
 ## BTC: one order, priced twice
 
@@ -126,7 +126,7 @@ The same 12-hour term, priced the same way.
 | Below $111,000 | 40 | $0.40 | $23.16 | $104,349 | Open |
 | Below $108,000 | none | — | $24.51 | $113,140 | Liquidated at 20:56 UTC |
 
-Below $108,000 would pay only under $113,140, where the long has already been liquidated, so no number of these contracts moves its liquidation price; the ticket buys none.
+At $108,000 no number of contracts the order allows moves liquidation far enough; the ticket buys none.
 
 ## How the figures were made
 

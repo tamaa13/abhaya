@@ -148,13 +148,7 @@ function section(n: Night, first: boolean): string {
       );
     }
     out.push("");
-    const beyond = n.alternatives.filter(({ protection: o }) => o.contracts === 0 && bareLiq !== null && (o.market.side === "below" ? o.market.strike < bareLiq : o.market.strike > bareLiq));
-    if (beyond.length && bareLiq !== null) {
-      out.push(
-        `${beyond.map(({ protection: o }) => `${o.market.side === "below" ? "Below" : "Above"} ${px(o.market.strike)}`).join(" and ")} would pay only ${p.market.side === "below" ? "under" : "over"} ${px(bareLiq)}, where the long has already been liquidated, so no number of ${beyond.length > 1 ? "those" : "these"} contracts moves its liquidation price; the ticket buys none.`,
-        "",
-      );
-    } else if (useless.length) out.push(`At ${useless.join(" and ")} no number of contracts reaches the target; the ticket buys none.`, "");
+    if (useless.length) out.push(`At ${useless.join(" and ")} no number of contracts the order allows moves liquidation far enough; the ticket buys none.`, "");
   }
   return out.join("\n");
 }
