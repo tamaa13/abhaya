@@ -44,7 +44,8 @@ export function ProTradeView({ asset }: { asset: Asset }) {
   const tradesPane = <RecentTrades asset={asset} trades={trades} available={CLIENT_MODE === "devnet"} scanned={ps.scanned[asset]} />;
 
   return (
-    <div className="mx-auto w-full max-w-[1920px] px-[var(--gut)] pb-20 pt-5">
+    // (the same container as the app header, so the body's left edge is the logo's at every width)
+    <div className="wrap pb-20 pt-5">
       {/* compact header: the price the program margins at, the book, funding */}
       <div className="flex flex-wrap items-end gap-x-10 gap-y-3">
         <div>
