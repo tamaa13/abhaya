@@ -62,6 +62,19 @@ export type AccountState = {
   events: AccountEvent[];
 };
 
+/** What a perp market says about itself besides its book. On devnet every field is read from the market's account. */
+export type PerpStats = {
+  /** the rate charged at the last hourly funding, as a share per hour: positive, longs paid shorts */
+  fundingRate: number;
+  /** unix seconds: when funding last ran, and when the next is due (an hour later; anyone may run it from then) */
+  lastFunding: number;
+  nextFunding: number;
+  /** the most the rate may be in either direction, as a share per hour; null when not known */
+  fundingCap: number | null;
+  /** open interest in the asset, one side: the longs' total size, which the shorts' equals */
+  openInterest: number;
+};
+
 /** What the venue looks like right now: prices, volatility, which outcome markets exist and what is on their books. */
 export type Venue = {
   /** "mock": simulated from the keeper's and market maker's rules · "devnet": read from the program */
@@ -78,6 +91,8 @@ export type Venue = {
   markets: Record<Asset, OutcomeMarket[]>;
   book(m: OutcomeMarket): Book;
   perpBook(asset: Asset): Book;
+  /** funding and open interest of an asset's perp market; null where there is none to read (the mock simulates neither) */
+  perpStats(asset: Asset): PerpStats | null;
 };
 
 /** (program v0.5 lets an order carry a time after which it cannot fill: `expiresAt`, unix seconds. The app's own orders fill at once or not at all, so by default they send none.) */

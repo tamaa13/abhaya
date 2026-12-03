@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { PublicKey } from "@solana/web3.js";
-import { live, owed, type ChainOrder } from "./read";
+import { FUNDING_INTERVAL_SEC, live, owed, perpStats, type ChainOrder } from "./read";
 
 const M = { cumFunding: 0, cumLossLong: 0, cumLossShort: 0 };
 
@@ -34,4 +34,16 @@ test("a quote whose time has run out is not in the book: good-till-cancelled and
   );
   // a book made only of expired quotes is an empty book
   assert.equal(live([o(72, now - 1)], now).length, 0);
+});
+
+test("a perp market's own account says what its last funding charged, when the next is due, and its open interest", () => {
+  // last_funding_rate_ppm -23 (a share of -0.000023 an hour: shorts paid longs), cranked at 03:00:07; 130.258 SOL open
+  const st = perpStats({ lastFundingRate: -23 / 1e6, lastFundingTs: 1796266807, openInterest: 130.258 }, 500 / 1e6);
+  assert.equal(st.fundingRate, -0.000023);
+  assert.equal(st.lastFunding, 1796266807);
+  // the program lets funding run again an hour after the last one (instructions/perp.rs FUNDING_INTERVAL_SEC)
+  assert.equal(FUNDING_INTERVAL_SEC, 3600);
+  assert.equal(st.nextFunding, 1796266807 + 3600);
+  assert.equal(st.fundingCap, 0.0005);
+  assert.equal(st.openInterest, 130.258);
 });
