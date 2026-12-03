@@ -4,7 +4,8 @@ Perpetual futures on Solana where the protection you buy sits in the same margin
 
 Built for the Solana Foundation "Perps and Prediction Markets" hackathon (December 2026). **Devnet only:** mock USDC from a faucet, no real money.
 
-- **Live demo:** _(placeholder: URL)_
+- **App (devnet):** https://abhayafi.vercel.app
+- **Docs:** https://abhayafi.vercel.app/docs
 - **Video:** _(placeholder: URL)_
 - **Program (devnet):** `VfmiYzf4agsZeQeSLtCNpjyubV7Qbe6fxaiiMkdLxRK`, built from commit `b4575d9`
 
