@@ -57,6 +57,8 @@ export type AccountState = {
   collateral: number;
   perps: Partial<Record<Asset, PerpPosition>>;
   legs: Leg[];
+  /** devnet: what the account still owes after a liquidation left it short and the shortfall was covered for it. Repaid first from what its outcome positions pay out. Absent when there is none. */
+  debt?: number;
   events: AccountEvent[];
 };
 
@@ -78,7 +80,10 @@ export type Venue = {
   perpBook(asset: Asset): Book;
 };
 
+/** (program v0.5 lets an order carry a time after which it cannot fill: `expiresAt`, unix seconds. The app's own orders fill at once or not at all, so by default they send none.) */
 export type OpenOrder = {
+  /** optional: unix seconds after which the order must not fill (program v0.5). Not sent unless set. */
+  expiresAt?: number;
   asset: Asset;
   side: "long" | "short";
   /** size in the asset */
@@ -98,6 +103,8 @@ export type OutcomeOrder = {
   /** the worst price per contract, in the terms of the side being bought */
   limit: number;
   deposit: number;
+  /** optional: unix seconds after which the order must not fill (program v0.5). Not sent unless set. */
+  expiresAt?: number;
 };
 
 export type Receipt = { sig: string; text: string };

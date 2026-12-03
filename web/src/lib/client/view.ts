@@ -144,6 +144,17 @@ export function skippedLine(sk: NonNullable<Leg["skipped"]>, expiry: number, now
 
 export const protectiveSide = (side: "long" | "short") => (side === "long" ? "below" : "above") as "below" | "above";
 
+/**
+ * What an outcome purchase brings from the wallet. The program takes the price in cash from the margin account and
+ * then requires that cash to be zero or more: the value of contracts already held does not count, and with a perp
+ * open the account's free margin has to cover it too. Both are in `withdrawable` (the smaller of cash and free
+ * margin). The order can cost up to its limit price on every contract, so that is what is covered; whatever it costs
+ * less stays in the account.
+ */
+export function outcomeDeposit(withdrawable: number, contracts: number, limit: number): number {
+  return Math.max(0, Math.ceil((contracts * limit - Math.max(0, withdrawable)) * 100 - 1e-9) / 100);
+}
+
 /** legs that protect the perp on `asset`: YES on the side that hurts it, in a Protect series */
 export function protectionOf(a: AccountState, asset: Asset): Leg[] {
   const p = a.perps[asset];

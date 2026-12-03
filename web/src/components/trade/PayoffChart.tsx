@@ -107,9 +107,21 @@ export function PayoffChart({ asset, points, entry, strike, protect }: { asset: 
           </text>
           <g style={{ opacity: protect ? 1 : 0.35, transition: "opacity 400ms var(--ease-out)" }}>
             <line x1={g.x(strike)} x2={g.x(strike)} y1="6" y2={H - 26} stroke="var(--fg)" strokeOpacity="0.5" strokeDasharray="2 3" />
-            <text x={g.x(strike)} y={H - 8} textAnchor={strike < entry ? "end" : "start"} dx={strike < entry ? -6 : 6} className="tabular fill-[var(--fg-2)] font-mono text-[11px]">
-              pays {strike < entry ? "below" : "above"} {fmtPrice(asset, strike)}
-            </text>
+            {(() => {
+              // the label sits on the far side of the strike from the price; on a narrow chart there may be no room
+              // there, and then it sits inside the plot's edge instead (never cut off)
+              const label = `pays ${strike < entry ? "below" : "above"} ${fmtPrice(asset, strike)}`;
+              const wide = label.length * 6.7;
+              const below = strike < entry;
+              const x = below ? Math.max(g.x(strike) - 6, wide + 2) : Math.min(g.x(strike) + 6, g.plotR - wide);
+              // (and if that brings it into the "now" label, it goes one line up)
+              const clash = below ? x > g.x(entry) - 36 : x < g.x(entry) + 36;
+              return (
+                <text x={x} y={clash ? H - 22 : H - 8} textAnchor={below ? "end" : "start"} className="tabular fill-[var(--fg-2)] font-mono text-[11px]">
+                  {label}
+                </text>
+              );
+            })()}
           </g>
           {hovered && <line x1={g.x(hovered.price)} x2={g.x(hovered.price)} y1="6" y2={H - 26} stroke="var(--fg)" strokeOpacity="0.45" />}
           <path d={g.without} fill="none" stroke="var(--fg)" strokeOpacity="0.55" strokeWidth="1.25" strokeDasharray="4 4" />

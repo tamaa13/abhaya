@@ -103,6 +103,8 @@ export type Quote = {
   with: Protection | null;
   /** the cheapest strike that reaches the room target, whatever it costs: what protection would take right now */
   best: Protection | null;
+  /** strikes are listed but none has anything on offer (their books hold no live ask): protection cannot be bought right now */
+  dry: boolean;
   /** USDC this order takes: posted margin + buffer + fee + spread (+ protection) */
   need: { without: number; with: number };
   /** of which from the wallet, after what is already free in the margin account */
@@ -113,8 +115,8 @@ const EPS = 1e-9;
 export const PROTECT_SERIES: readonly ExpirySeries[] = ["protect-daily", "protect-weekly", "demo-10m"];
 
 /** the keeper renews protection in the last tenth of its period (at least two minutes): bots/README.md, "Auto-roll" */
-/** the keeper renews a leg inside the last min(1 h, life / 4) before it ends (program INTERFACE 5.1); life is taken as one period of its series */
-export const rollWindow = (series: ExpirySeries) => Math.min(3600, seriesPeriodSeconds(series) / 4);
+/** the keeper renews a leg inside the last min(6 h, life / 4) before it ends (program INTERFACE v0.5); life is taken as one period of its series */
+export const rollWindow = (series: ExpirySeries) => Math.min(6 * 3600, seriesPeriodSeconds(series) / 4);
 
 export function quote(t: TicketInput, account: AccountState, v: Venue): Quote | null {
   const price = v.price[t.asset];
@@ -151,8 +153,14 @@ export function quote(t: TicketInput, account: AccountState, v: Venue): Quote | 
   const other: Asset = t.asset === "SOL" ? "BTC" : "SOL";
   const rest = before.perAsset[other];
   const imBefore = before.perAsset[t.asset]?.initialMargin ?? 0;
+  /**
+   * what the order brings from the wallet: what it takes, less what is already free in the margin account. And never
+   * less than what leaves the account in cash (the fee and the protection's price): the program requires the account's
+   * cash to stay at zero or above, whatever the contracts it holds are worth
+   */
+  const depositFor = (cost: number) => Math.max(0, posted + buffer + fee + spread + cost - freeBefore, fee + cost - Math.max(0, account.collateral));
   /** collateral after the order: what is there, plus the deposit, less the fee and the protection's cost */
-  const collateralAfter = (cost: number) => account.collateral + Math.max(0, posted + buffer + fee + spread + cost - freeBefore) - fee - cost;
+  const collateralAfter = (cost: number) => account.collateral + depositFor(cost) - fee - cost;
 
   /** the order's asset after the order, holding `n` contracts of `m` on top of the legs already there */
   const after = (m: OutcomeMarket | null, n: number): Portfolio => {
@@ -282,12 +290,15 @@ export function quote(t: TicketInput, account: AccountState, v: Venue): Quote | 
         .sort((x, y) => dir * (y.strike - x.strike))
         .map(priceOne)
     : [];
-  const usable = options.filter((o) => o.allowed && o.fillable && o.contracts > 0);
+  // (a strike with nothing on offer cannot be bought and has no price: it is never the one shown or in force. Walking
+  //  its empty book costs nothing, which must not be read as "free")
+  const offered = options.filter((o) => o.available > EPS);
+  const usable = offered.filter((o) => o.allowed && o.fillable && o.contracts > 0);
   const byCost = (x: Protection, y: Protection) => x.cost - y.cost;
   // the cheapest that reaches the room target; failing that, the one that leaves the most room
-  const best = usable.filter((o) => o.reached).sort(byCost)[0] ?? [...usable].sort((x, y) => (y.room ?? 0) - (x.room ?? 0))[0] ?? options.filter((o) => o.allowed).sort(byCost)[0] ?? options[0] ?? null;
+  const best = usable.filter((o) => o.reached).sort(byCost)[0] ?? [...usable].sort((x, y) => (y.room ?? 0) - (x.room ?? 0))[0] ?? offered.filter((o) => o.allowed).sort(byCost)[0] ?? offered[0] ?? null;
   // in force: the strike picked by hand, else the best one if it reaches the target at no more than the cost cap
-  const chosen = options.find((o) => o.market.strike === t.strike) ?? (best && best.reached && best.fillable && best.costPerDay <= COST_CAP + 1e-12 ? best : null);
+  const chosen = offered.find((o) => o.market.strike === t.strike) ?? (best && best.reached && best.fillable && best.costPerDay <= COST_CAP + 1e-12 ? best : null);
 
   const needWithout = posted + buffer + fee + spread;
   const needWith = needWithout + (chosen?.cost ?? 0);
@@ -312,8 +323,9 @@ export function quote(t: TicketInput, account: AccountState, v: Venue): Quote | 
     options,
     with: chosen,
     best,
+    dry: options.length > 0 && offered.length === 0,
     need: { without: needWithout, with: needWith },
-    deposit: { without: Math.max(0, needWithout - freeBefore), with: Math.max(0, needWith - freeBefore) },
+    deposit: { without: depositFor(0), with: depositFor(chosen?.cost ?? 0) },
   };
 }
 

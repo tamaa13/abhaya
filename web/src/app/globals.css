@@ -6,9 +6,10 @@
    state are carried by tone and shape, never by colour. A section declares its ground with data-ground; every
    component reads the semantic tokens below (--bg, --fg, --rule, …), never a raw colour, so it works on either.
    Tailwind's default palette is switched off: only these colours exist.
-   Two themes: light (the default) and dark (html[data-theme="dark"], set before paint by the script in layout.tsx from
-   the visitor's choice or the system's). In dark, paper grounds turn to dusk, a dark a step lighter than night, and
-   night grounds stay night, so the page keeps its rhythm of grounds.
+   Two themes: light (the default) and dark ([data-theme="dark"] on the document or on any element). The landing and
+   the docs are light unless the visitor picks dark (the script in layout.tsx sets it on <html> before paint); the
+   app is always dark (its layout carries the attribute). In dark, paper grounds turn to dusk, a dark a step lighter
+   than night, and night grounds stay night, so a page keeps its rhythm of grounds.
    ─────────────────────────────────────────────────────────────────────────────────────────────────────────────── */
 
 :root {
@@ -25,6 +26,11 @@
 
   --gut: clamp(16px, 4.2vw, 64px);
   --wrap: 1440px;
+  /* the site's frame (landing, docs): one container for every section, its margin from the screen's edge, and the
+     padding inside it */
+  --frame: 1344px;
+  --frame-edge: clamp(12px, 3.3vw, 48px);
+  --frame-pad: clamp(20px, 3.2vw, 46px);
   --section-y: clamp(88px, 11vw, 168px);
   --header-h: 64px;
 
@@ -71,8 +77,8 @@
 }
 
 /* dark theme: the page and its paper grounds become dusk (night grounds keep their own tokens, declared on them) */
-html[data-theme="dark"],
-html[data-theme="dark"] [data-ground="paper"] {
+[data-theme="dark"],
+[data-theme="dark"] [data-ground="paper"] {
   --bg: var(--dusk);
   --bg-raised: var(--dusk-raised);
   --mark-t0: #eeede8;
@@ -93,6 +99,11 @@ html[data-theme="dark"] [data-ground="paper"] {
 [data-ground] {
   background-color: var(--bg);
   color: var(--fg);
+}
+/* (the app is dark whatever the document's theme: what shows beyond its edges on overscroll is dark too) */
+html:has([data-app]) {
+  background-color: var(--dusk);
+  color-scheme: dark;
 }
 
 /* Erode's stand-in while it loads from Fontshare: Georgia, scaled to Erode's measured width and vertical metrics
@@ -157,6 +168,9 @@ html[data-theme="dark"] [data-ground="paper"] {
   --color-current: currentColor;
 }
 
+/* dark: under the dark theme, wherever it is declared (the document, or the app's own wrapper) */
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
 /* wide screens that aren't portrait: the story's words take a left column, the film the right (else they stack) */
 @custom-variant wide {
   @media (min-width: 1024px) and (min-aspect-ratio: 4/5) {
@@ -180,6 +194,48 @@ html[data-theme="dark"] [data-ground="paper"] {
 
 @utility section-y {
   padding-block: var(--section-y);
+}
+
+/* ── the site's frame ───────────────────────────────────────────────────────────────────────────────────────────────
+   band: a section of the page, with a hairline across the whole screen at its top.
+   frame: the one container, the same width in every band, with a hairline down each side.
+   cross: a small cross where the band's hairline meets the frame's sides (put on the frame). */
+@utility band {
+  position: relative;
+  border-top: 1px solid var(--rule);
+}
+@utility frame {
+  position: relative;
+  width: min(var(--frame), calc(100% - 2 * var(--frame-edge)));
+  margin-inline: auto;
+  border-inline: 1px solid var(--rule);
+}
+@utility cross {
+  &::before,
+  &::after {
+    content: "";
+    position: absolute;
+    top: -5px;
+    z-index: 2;
+    width: 9px;
+    height: 9px;
+    pointer-events: none;
+    background:
+      linear-gradient(var(--fg-3), var(--fg-3)) center / 9px 1px no-repeat,
+      linear-gradient(var(--fg-3), var(--fg-3)) center / 1px 9px no-repeat;
+  }
+  &::before {
+    left: -5px;
+  }
+  &::after {
+    right: -5px;
+  }
+}
+/* dots: the faint grid of dots behind a small mock of the product */
+@utility dots {
+  background-image: radial-gradient(circle, var(--rule-strong) 0.75px, transparent 1px);
+  background-size: 20px 20px;
+  background-position: 10px 10px;
 }
 
 /* ── interaction: calm and functional (no glow, bounce or shadow). Under reduced motion every change is instant. ──
@@ -544,34 +600,73 @@ input[type="number"]::-webkit-outer-spin-button {
   margin: 0;
 }
 
-/* the landing's loader: the liquidation line, the tape, the floor, each drawn once from the left
-   (components/landing/Loader) */
-.ld-line,
-.ld-path,
-.ld-floor {
+/* ── the landing's loader ───────────────────────────────────────────────────────────────────────────────────────────
+   On a first visit (html[data-loader="run"], set before paint by the script in landing/Hero.tsx) a cover of paper
+   hides the page while the hero's own chart draws itself above it: the upper liquidation line, the tape running
+   through it, the lower line it stops above. Then the cover lifts and the words come in. The drawing is the hero's
+   chart, not a copy, so nothing has to be handed over. No spinner. Any other visit: nothing here applies. */
+.ld-cover {
+  display: none;
+}
+html[data-loader="run"] {
+  overflow: hidden;
+}
+html[data-loader="run"] .ld-cover {
+  display: block;
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  background: var(--bg);
+  animation: ab-lift 800ms var(--ease-out) 3000ms forwards;
+}
+html[data-loader="run"] .hero-tape {
+  z-index: 101;
+}
+html[data-loader="run"] .ld-line,
+html[data-loader="run"] .ld-path,
+html[data-loader="run"] .ld-floor {
   clip-path: inset(-20px 100% -20px 0);
 }
-.ld-line {
+html[data-loader="run"] .ld-line {
   animation: ab-reveal 900ms var(--ease-out) 100ms forwards;
 }
-.ld-path {
+html[data-loader="run"] .ld-path {
   animation: ab-reveal 1700ms cubic-bezier(0.5, 0, 0.2, 1) 700ms forwards;
 }
-.ld-floor {
+html[data-loader="run"] .ld-floor {
   animation: ab-reveal 800ms var(--ease-out) 1900ms forwards;
+}
+html[data-loader="run"] .ld-fade {
+  opacity: 0;
+  animation: ab-show 500ms var(--ease-out) var(--d, 0ms) forwards;
+}
+html[data-loader="run"] .ld-words {
+  opacity: 0;
+  animation: ab-enter 720ms var(--ease-out) 3050ms both;
 }
 @keyframes ab-reveal {
   to {
     clip-path: inset(-20px 0 -20px 0);
   }
 }
+@keyframes ab-show {
+  to {
+    opacity: 1;
+  }
+}
+@keyframes ab-lift {
+  to {
+    opacity: 0;
+    visibility: hidden;
+  }
+}
 
-/* ── the hero's film ────────────────────────────────────────────────────────────────────────────────────────────────
-   The track is tall and the stage inside it sticks: scrolling through the track scrubs the film (HeroFilm.tsx). The
-   first frame is an <img> placed exactly where the canvas will draw it (film.ts place()), so first paint needs one
-   image and nothing jumps when the canvas takes over. Under reduced motion there is no track to scroll through. */
+/* ── the landing's film ─────────────────────────────────────────────────────────────────────────────────────────────
+   The track is tall and the stage inside it sticks: scrolling through the track scrubs the film (FilmSection.tsx).
+   The first frame is an <img> placed exactly where the canvas will draw it (film.ts place()), so first paint needs
+   one image and nothing jumps when the canvas takes over. Under reduced motion there is no track to scroll through. */
 .hero-track {
-  height: 440svh;
+  height: 540svh;
 }
 .hero-still {
   position: absolute;
@@ -584,7 +679,7 @@ input[type="number"]::-webkit-outer-spin-button {
 }
 @media (max-width: 767px) {
   .hero-track {
-    height: 400svh;
+    height: 480svh;
   }
   .hero-still {
     aspect-ratio: 720 / 1080;

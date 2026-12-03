@@ -22,12 +22,16 @@ export const metadata: Metadata = {
     "Open a SOL or BTC perp on Solana and add protection in the same margin account. The protection lowers your margin and moves your liquidation price away. Devnet.",
 };
 
-export const viewport: Viewport = { themeColor: "#121214", colorScheme: "dark" };
+export const viewport: Viewport = { themeColor: "#f6f5f1", colorScheme: "light" };
+
+/** the visitor's theme for the landing and the docs, set before first paint (the app is always dark, see its layout) */
+const THEME = `try{if(localStorage.getItem("abhaya-theme")==="dark")document.documentElement.dataset.theme="dark"}catch(e){}`;
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html lang="en" className={apfel.variable} data-theme="dark">
+    <html lang="en" className={apfel.variable} suppressHydrationWarning>
       <head>
+        <script dangerouslySetInnerHTML={{ __html: THEME }} />
         <link rel="preconnect" href="https://api.fontshare.com" />
         <link rel="preconnect" href="https://cdn.fontshare.com" crossOrigin="" />
         {/* eslint-disable-next-line @next/next/no-page-custom-font -- Erode's licence requires Fontshare to serve it */}

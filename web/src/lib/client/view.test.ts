@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Leg } from "./types";
-import { health, settleState, skippedLine } from "./view";
+import { health, outcomeDeposit, settleState, skippedLine } from "./view";
 
 test("upkeep, from accounts only: liquidity paused when a perp book has no quote on a side; keeper delayed when funding or a settlement is late", () => {
   const now = 100_000;
@@ -54,4 +54,17 @@ test("a skipped renewal says why, in money, and until when the keeper keeps tryi
   assert.equal(skippedLine(sk, T, T - 120, money, hm), "Protection did not renew: it would cost $6.10, above your cap of $5.00. It ends at 08:00 as it is.");
   assert.equal(skippedLine({ ...sk, reason: 2 }, T, T - 1800, money, hm), "Protection did not renew: nobody was selling the next one at a fair price. Trying again until 07:55.");
   assert.equal(skippedLine({ ...sk, reason: 3, est: 3.2 }, T, T - 1800, money, hm), "Protection did not renew: not enough free collateral ($3.20 needed). Trying again until 07:55.");
+});
+
+test("an outcome purchase is paid in cash: the deposit covers the order at its limit, and contracts already held do not count", () => {
+  // E2E run 1, B2: the account held 50 YES worth $0.05 and no cash; a second purchase of 20 contracts at 5 cents was
+  // sent with a $0.95 deposit and refused. Cash that can leave (the smaller of cash and free margin) is zero there.
+  assert.equal(outcomeDeposit(0, 20, 0.05), 1);
+  // cash already in the account is used first
+  assert.equal(outcomeDeposit(0.4, 20, 0.05), 0.6);
+  assert.equal(outcomeDeposit(5, 20, 0.05), 0);
+  // rounded up to the cent, never down; a negative figure counts as nothing there
+  assert.equal(outcomeDeposit(0.001, 3, 0.333), 1);
+  assert.equal(outcomeDeposit(-2, 10, 0.5), 5);
+  assert.equal(outcomeDeposit(0, 0, 0.5), 0);
 });

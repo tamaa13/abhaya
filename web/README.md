@@ -6,7 +6,7 @@ margin and moves your liquidation price away. Next.js 16 (App Router), React 19,
 ```bash
 pnpm install
 pnpm dev        # http://localhost:3200
-pnpm test       # 22 tests: one-engine identity, ticket, evidence, program PDAs, relay rules
+pnpm test       # one-engine identity, ticket, evidence, program PDAs, relay rules, chart candles, film, docs
 pnpm typecheck
 ```
 
@@ -15,9 +15,10 @@ pnpm typecheck
 | route | what |
 |---|---|
 | `/trade/sol`, `/trade/btc` | the ticket: long/short, size, leverage, the Protect switch, and the same order priced without and with protection (margin, liquidation price, room, cost per day, payoff) |
-| `/predict` | hourly outcome markets, standalone |
-| `/portfolio` | equity, margin, positions, protection countdown and auto-renew, history |
-| `/` | landing: first-visit loader, the hero's scroll film of 10 Oct 2025, the problem in numbers, the same order priced twice |
+| `/markets` | the contracts behind Protect: the daily and weekly protection ladders the ticket buys from (both sides of the price) and the hourly questions, one order form for all of them. It was `/predict` until 3 Dec 2026; that path redirects here |
+| `/portfolio` | equity, margin, positions, protection countdown and auto-renew, contracts held on their own, history |
+| `/` | landing, light: the claim over the 10 Oct 2025 tape (which is also the first-visit loader), the scroll film of that evening, the night in one number, three cards, the settlement price live, auto-renew and one-signature panels, questions, footer |
+| `/docs`, `/docs/<slug>` | the documentation: Markdown pages from three folders of the repository, with a sidebar, "On this page", copy and previous/next |
 
 ## One engine for every number
 
@@ -94,17 +95,40 @@ and `ABHAYA_FEE_PAYER_SECRET`.
 - **Still a stand-in in devnet mode:**
   - Sign-in. With `NEXT_PUBLIC_PRIVY_APP_ID` set, the devnet build signs in through **Privy**
     (`src/components/shell/PrivySession.tsx`, `@privy-io/react-auth` 3.52.2): email login creates an embedded Solana
-    wallet configured to sign without a popup; Phantom and Solflare connect as external wallets on devnet. Its dialog
-    opens and the app builds and loads with it; **a real email login and a transaction signed by the embedded wallet
-    have not been run yet** (it needs a person with an inbox). What has been run end to end is the fallback offered
-    beside it: a **test wallet**, a devnet keypair made in the browser and kept in its localStorage
-    (`src/lib/session.ts`). The relay does not verify a Privy token yet.
-  - The chart's history and the 24h figures still come from Coinbase; the price the ticket trades on is the oracle's.
+    wallet that signs without a popup; Phantom and Solflare connect as external wallets on devnet. **Run on 3 Dec 2026
+    with the Privy dashboard's test account** (a fixed test email and code, not a person's inbox): sign-in in the
+    browser shows the embedded wallet `E86Yeucm…KheGXb` and reads its account. That wallet holds 0 SOL and its first
+    four transactions all carry the relay as fee payer and the wallet's own signature: init_user + faucet
+    [`2ADKoTRM…`](https://explorer.solana.com/tx/2ADKoTRMcFx8uaCUD1VqddL5h3NmonbYxBpMKw6wPerr9jSXvMdquZUe3RMSJXHTBpXmKEggPfB8YgerpSLX5d9A?cluster=devnet),
+    deposit [`5zLkhaFp…`](https://explorer.solana.com/tx/5zLkhaFpta5ov1Eome1cCDvNP5bRHr23xektkbB5kpsFAQpiWui3xygEJRuPjHwSz8HNwu8fqoqpJBe5rM3avrJn?cluster=devnet),
+    place_protected + set_auto_roll [`2eF5EXC8…`](https://explorer.solana.com/tx/2eF5EXC8kyTni2rwLGNKCHSCJUDMHigM1ByYtVe26SdxCoG4Vzy58nFgcARwwf4D1Zsorz7eLMj6eyeKSJhNJPn6?cluster=devnet),
+    place_order [`2c6SNofG…`](https://explorer.solana.com/tx/2c6SNofGppvDRzdNMRTXZnHasvDZB21hkR7TfcPhzETvaV3fMdSa9UU9BmiS4Gj5tbXb3jynGMfPm9zQx1vo2Wi4?cluster=devnet)
+    (sent during the program agent's end-to-end run through this app). **Not yet run:** a real person's email inbox,
+    and Phantom or Solflare. A **test wallet** (a devnet keypair made in the browser and kept in its localStorage,
+    `src/lib/session.ts`) is offered beside Privy. The relay does not verify a Privy token.
+  - The chart: 25 hours of five-minute candles from the first keyless source that answers (`/api/prices/history`:
+    Coinbase Exchange, Binance, Binance's public market-data mirror, then CoinGecko and DefiLlama price lines turned
+    into candles), with live candles from the on-chain oracle on top. The 24-hour figures are computed from those
+    same candles. If no source answers, the page says so and draws from the live price. Exchange prices (some quoted
+    in USDT) and the oracle's differ by a few basis points; the price the ticket trades on is the oracle's.
   - History is this browser's own log of what it sent, plus what it sees change (a settlement, a liquidation). The
     program keeps events in transaction logs, not in an account.
   - Closing is two transactions: the close, then a withdraw of what is free (the amount is only known after the close).
   - The ticket offers only protection rungs on the keeper's current ladder (`isActiveRung` from `@abhaya/shared`: the
     ones the market maker quotes); a rung left behind by a re-laid ladder shows in Portfolio if held, never on the ticket.
+  - Program v0.5: a resting order may carry a time after which it cannot fill. Every book the app reads leaves such
+    orders out once their time has passed (`live` in `src/lib/chain/read.ts`), so the prices on the ticket are only
+    ones that can fill, and a book made of expired quotes counts as "Liquidity paused". The app's own orders fill at
+    once or not at all and carry no expiry. The renewal window follows the program's six hours. An account's debt
+    after a resolved bankruptcy is shown on Portfolio.
+  - Settling without the keeper: `/api/settle` builds `settle_outcome` (and `claim` for the caller's position) from
+    what is on chain and the relay pays; the client asks for it 20 s after the time of a market it holds, and for one
+    market it is looking at after 45 s. It has been run up to the program's answer only: at the 18:00 UTC settlement of
+    2 Dec 2026 it reached the program twice (`BadOracle`: the feed had no price past the time yet) and the keeper
+    settled first, about 28 s after the time. It has not itself landed a settlement.
+  - Upkeep banners come from accounts only (`health` in `src/lib/client/view.ts`): "Liquidity paused" when a perp book
+    has had no live quote on a side for twenty seconds (a quote refresh is not a pause), "Keeper delayed since HH:MM"
+    when funding or a settlement is overdue. They never block closing or withdrawing.
   - A renewal the keeper skipped is shown on the protection's row and once in the history ("Protection did not renew:
     it would cost $6.10, above your cap of $5.00. Trying again until 07:55."), read from the program's `RollSkipped`
     event in the keeper's transactions (`src/lib/chain/events.ts`, tested on two real devnet transactions); a renewal
@@ -112,8 +136,14 @@ and `ABHAYA_FEE_PAYER_SECRET`.
   - The account's equity subtracts what its perps owe and the program has not yet taken: funding since the position's
     snapshot and, since program v0.3, its side's share of any socialized loss (`owed` in `src/lib/chain/read.ts`).
   - What the ticket shows before signing is the shared engine's preview with the program's own parameters and books;
-    the program's margin check decides. Every order deposits a 0.5% buffer so a price move before the block does not
-    fail it; the buffer stays free in the account.
+    the program's margin check decides. A perp order deposits a 0.5% buffer so a price move before the block does not
+    fail it; the buffer stays free in the account. A purchase of contracts on their own (Markets) deposits what the
+    order can cost at its limit price, in cash: the program requires the account's cash to stay at zero or above, and
+    contracts already held do not count as cash (`outcomeDeposit` in `src/lib/client/view.ts`; the Trade ticket's
+    deposit has the same floor for its fee and its protection's price).
+  - Close turns auto-renew off on the position's protection in the same transaction, before it sells it: what the
+    book does not take back stays until it settles, and does not renew. Portfolio lists such a contract under
+    Contracts as "Protection, its position is closed", with its renew state and, while it is still on, the switch.
 
 ## What is mocked today
 
@@ -122,12 +152,13 @@ In the default (mock) client nothing talks to Solana. Every item below is a stan
 | what | stand-in | file | replaced by |
 |---|---|---|---|
 | wallet and margin account, orders, settlement, liquidation, auto-renew | kept in the browser's localStorage behind the `AbhayaClient` interface; orders fill level by level against the mock books and fail whole if the book or the margin check cannot take them; "signatures" start with `mock:`; funding is not simulated | `src/lib/client/mock.ts` | `src/lib/client/chain.ts` against the program (`NEXT_PUBLIC_ABHAYA_CLIENT=devnet`) |
-| which outcome markets exist | the keeper's listing rules run in the browser (Predict strikes near the money; Protect strikes at fixed distances on both sides of the price); ladders are centred on the current price (on-chain a strike never moves once listed) | `src/lib/venue/sim.ts` | the program's Market accounts |
+| which outcome markets exist | the keeper's listing rules run in the browser (hourly strikes near the money; Protect strikes at fixed distances on both sides of the price); ladders are centred on the current price (on-chain a strike never moves once listed) | `src/lib/venue/sim.ts` | the program's Market accounts |
 | order books | the market maker's quote function at zero inventory and zero oracle confidence | `src/lib/venue/sim.ts` | the books inside the Market accounts |
-| σ per asset | 30-day realized vol of Coinbase hourly closes, computed like the bots' vol service (`/api/sigma`); 0.737 / 0.582 if that route is down | `src/app/api/sigma/route.ts`, `src/lib/engine/params.ts` | the program's Config (`sigma_bps`) |
-| live prices | Coinbase public market data through `/api/prices` | `src/app/api/prices/*` | the program's oracle (Pyth) |
-| sign-in and wallet | a demo session with a placeholder address; no wallet, no signing (Privy is only loaded in the devnet build) | `src/lib/session.ts` | the devnet build |
+| σ per asset | 30-day realized vol of hourly closes (Coinbase, else Binance, else Binance's public data mirror), computed like the bots' vol service (`/api/sigma`); 0.737 / 0.582 if no source answers | `src/app/api/sigma/route.ts`, `src/lib/engine/params.ts` | the program's Config (`sigma_bps`) |
+| live prices | Coinbase public market data through `/api/prices`; when Coinbase does not answer (it is blocked on some networks) the route reads the Pyth price accounts the devnet program reads instead, which have no 24-hour figures, and says so in its answer (`source`) | `src/app/api/prices/*` | the program's oracle (Pyth) |
+| sign-in and wallet | a practice account with a placeholder address (the app shows no "demo" label: the sign-in panel says the market and the account are simulated); no wallet, no signing (Privy is only loaded in the devnet build) | `src/lib/session.ts` | the devnet build |
 | faucet | adds $1,000 to the mock wallet | `src/lib/client/mock.ts` | the program's `faucet` instruction through a server relay |
+| the landing's settlement price | none: in both builds it is read from the Pyth price accounts the devnet program reads (`/api/oracle`), and the page says so when they cannot be read | `src/app/api/oracle/route.ts` | — |
 
 Known differences between the mock and the program, beyond the above: auto-renew (switched on per protection leg in
 both) rolls into the same strike at the next expiry of the same series, as the keeper does (the keeper's next Protect
@@ -150,6 +181,25 @@ listing constants and the market maker's quote constants, so they move when ab-b
 The "$19 billion liquidated" figure is attributed to CoinGlass in the text but is not yet linked to a source page.
 To do before submission.
 
+## The docs
+
+`/docs` is built from Markdown files in three folders of the repository, merged by slug, a later folder winning:
+`web/content/docs`, then `bots/docs/site`, then `program/docs/site`. Each author writes in their own tree, and a real
+page replaces the placeholder that has its slug. **The 19 files in `web/content/docs` today are placeholders**: each
+names its page and says it is being written. `ABHAYA_DOCS_DIRS=<dir>:<dir>` adds folders, to preview pages before
+they are merged.
+
+- Frontmatter: `title` and `group` (required), `order`, `description`, optional `slug` (default: the file name) and
+  `code` (repository paths, listed at the foot as "In the code"). A file without a title or group is left out with a
+  warning. Groups, in order: Get started, Concepts, Reference, Operate, Background.
+- Body: plain Markdown with GFM. It is read with `marked`'s lexer and turned into React elements by
+  `src/components/docs/Markdown.tsx`: no HTML from a page is ever injected (an HTML block is shown as text), and only
+  `http(s)`, `mailto`, site paths and `#` anchors become links.
+- Pages are generated when the site is built (`generateStaticParams`, `dynamicParams = false`); nothing is read from
+  disk at request time. `/docs/<slug>/raw` is the page as Markdown ("View as Markdown", and for programs).
+- The page: the sidebar by group, "Copy page" (the page's Markdown), "On this page" following the scroll, previous
+  and next, light and dark. The pipeline is `src/lib/docs/` (tested).
+
 ## Design
 
 Tokens, type scale, rules and motion come from the Canary Court site (same owner). Fonts: Apfel Grotezk (SIL OFL,
@@ -160,8 +210,26 @@ shape. On charts an up candle is hollow and a down candle is filled, both in ink
 a status is a solid, hollow or dim square beside its word. Charts have a hover and keyboard readout and a table of the
 same data.
 
-**The hero** is a scroll-driven film of a machined object: the evening of 10 Oct 2025 as a row of 15-minute candles
-standing on pins (the form and storyboard Tama approved on 2 Dec).
+**The landing and the docs** follow one layout system (Tama, 3 Dec 2026: the structure of the Agate site, not its
+copy or pictures): one framed container the same width in every section, hairlines down its sides and across the
+page between sections with a small cross where they meet, sections alternating between paper and night, section
+heads with the heading on the left in the display face and a short line on the right, three cards each with a small
+mock of the product, half-and-half panels, a questions accordion, a closing line with two buttons, and a footer of
+four link columns (`src/components/site/`, and `band`, `frame`, `cross`, `dots` in `globals.css`). They are light by
+default; the moon in the nav switches the document to dark and the choice is kept in the browser. The app is always
+dark: its layout carries the theme itself.
+
+**The hero** is on paper: the claim in the display face, two buttons, and under them SOL on the evening of 10 Oct
+2025 as one ink line (Coinbase one-minute candles), with the two liquidation prices of a 10x long opened at 20:00 UTC
+drawn across it: dashed where it ends without protection, solid where it would with it. The line goes through the
+first and stops 14.45 above the second (`src/components/landing/TapeChart.tsx`; every figure from
+`src/lib/evidence/oct10`). On a first visit in a tab that same drawing is the loader: a cover of paper hides the
+rest while the lines draw, then lifts (`data-loader` on `<html>`, set before paint by the script in `Hero.tsx`; the
+`ld-*` rules in `globals.css`). No spinner, no second copy of the chart. Skipped on later visits, under reduced
+motion and without JavaScript.
+
+**The film** is the landing's second part: a scroll-driven film of a machined object, the same evening as a row of
+15-minute candles standing on pins (the form and storyboard Tama approved on 2 Dec).
 
 - *What it shows.* Bodies are bars from open to close, brushed aluminium when the candle closed up and graphite when it
   closed down; wicks are polished pins to the high and the low; each candle stands on a dark pin with a groove per
@@ -179,11 +247,12 @@ standing on pins (the form and storyboard Tama approved on 2 Dec).
   folder and the fixture in `bots/fixtures`. `--shot film` renders 151 frames at 1600x1000, `--shot film --portrait
   --frames 76` the phone framing at 720x1080, `--shot track` the label positions; `film_encode.py` flattens the frames
   over the hero's ground and writes WebP into `public/hero/film/`.
-- *How it plays* (`src/components/landing/HeroFilm.tsx`, `film.ts`). First paint needs one frame (the one the page rests
-  on: the 20:59 wick at the glass). Frames then load every 4th first and the rest after; a frame not loaded yet shows
-  its nearest neighbour. On a first visit the loader hands over to frame 0 and the opening plays once by itself up to
-  the resting frame; from there scroll drives it. Under reduced motion there is no scrubbing: the last frame is shown
-  as a still with its labels.
+- *How it plays* (`src/components/landing/FilmSection.tsx`, `film.ts`). The section is pinned and scroll drives the
+  whole film, from the first candle lowered onto its pin to the whole row; the quiet opening takes the first quarter
+  of the scroll. Its frames are fetched once the section is within two screens: the first frame, then every 4th, then
+  the rest; a frame not loaded yet shows its nearest neighbour. Five captions follow the film at the frame's inner
+  edge. Under reduced motion there is no scrubbing: the last frame is shown as a still with its labels.
 
-`forms.py`, `concepts*.py` and `hero.py` are earlier rounds (`public/hero/wick.webp` is the last of them and is no
-longer used).
+`forms.py`, `concepts*.py` and `hero.py` are earlier, rejected rounds, kept for the record: they import helpers from
+another repository of the same owner and do not run from this one alone (`public/hero/wick.webp` is the last of
+their outputs and is no longer used).

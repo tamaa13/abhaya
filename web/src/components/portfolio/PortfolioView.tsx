@@ -72,6 +72,11 @@ export function PortfolioView() {
         <Fig k="In your wallet">{usd(account.wallet, true)}</Fig>
         <Fig k="Nearest liquidation">{nearest !== null ? `${pct(nearest)} away` : "—"}</Fig>
       </dl>
+      {!!account.debt && account.debt > 0.005 && (
+        <p className="mt-5 border-t border-rule pt-4 text-[14px] leading-snug text-fg">
+          This account owes {usd(account.debt, true)}. A liquidation left it short and the shortfall was covered for it. It is repaid first from whatever its outcome positions pay out.
+        </p>
+      )}
       {account.wallet > 0.005 && (
         <form
           className="mt-5 flex flex-wrap items-baseline justify-between gap-x-8 gap-y-2 border-t border-rule pt-4"
@@ -177,6 +182,9 @@ export function PortfolioView() {
             return (
               <li key={l.market.id} className="grid items-center gap-x-8 gap-y-3 border-b border-rule py-4 sm:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
                 <div className="min-w-0">
+                  <span className="label mb-1.5 block text-fg-2">
+                    Protection on {l.market.asset} {(account.perps[l.market.asset]?.size ?? 0) > 0 ? "long" : "short"}
+                  </span>
                   <span className="text-[17px] font-medium tracking-[-0.02em] text-fg">
                     Pays {usd(l.qty)} if {l.market.asset} is {l.market.side} {fmtPrice(l.market.asset, l.market.strike)}
                   </span>
@@ -203,10 +211,10 @@ export function PortfolioView() {
       {/* everything else held in outcome markets */}
       {others.length > 0 && (
         <>
-          <SectionHead title="Outcome positions" />
+          <SectionHead title="Contracts" />
           <ul>
             {others.map((l) => (
-              <OtherLeg key={l.market.id} l={l} now={venue.now} />
+              <OtherLeg key={l.market.id} l={l} now={venue.now} onStopRenewing={() => run("roll", () => client.setAutoRoll(l.market.id, 0))} />
             ))}
           </ul>
         </>
@@ -227,18 +235,30 @@ export function PortfolioView() {
   );
 }
 
-function OtherLeg({ l, now }: { l: Leg; now: number }) {
+function OtherLeg({ l, now, onStopRenewing }: { l: Leg; now: number; onStopRenewing: () => void }) {
   const n = Math.abs(l.qty);
   const st = settleState(l, now, (x) => fmtPrice(l.market.asset, x), (x) => usd(x));
+  // a protection contract whose position is gone (closed with no buyer for it, or liquidated): it still pays if the
+  // price ends there, and it must not go on renewing unseen
+  const leftover = l.qty > 0 && l.market.series !== "predict-hourly";
   return (
     <li className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-6 border-b border-rule py-3.5">
       <span className="text-[15px] text-fg">
+        {leftover && <span className="label mb-1 block text-fg-2">Protection, its position is closed</span>}
         {l.qty > 0 ? "Yes" : "No"}: {l.market.asset} {l.market.side} <span className="tabular">{fmtPrice(l.market.asset, l.market.strike)}</span> at {when(l.market.expiry * 1000)}
         <span className="text-fg-2">
           {" "}
           · {n} contracts · paid {usd(l.cost, true)} · pays {usd(n)} if right
         </span>
         {st.state !== "open" && <span className="mt-1 block text-[13px] text-fg">{st.text}</span>}
+        {leftover && st.state === "open" && (
+          <span className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2">
+            <span className={cx("text-[13px] leading-snug", l.roll ? "text-fg" : "text-fg-2")}>
+              {l.roll ? `Still set to renew by itself, up to ${usd(l.roll, true)} a renewal, with nothing left to protect.` : "Does not renew. It pays if the price ends there, and then it is over."}
+            </span>
+            {!!l.roll && <Switch label="Renew this protection automatically" checked onChange={(v) => !v && onStopRenewing()} />}
+          </span>
+        )}
       </span>
       <span className="tabular font-mono text-[12px] text-fg-2">{st.state === "open" ? (now ? left((l.market.expiry - now) * 1000) : "") : st.state === "settling" ? "Settling…" : "Settled"}</span>
     </li>
