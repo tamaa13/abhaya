@@ -6,12 +6,13 @@ import { Odometer } from "@/components/ui/Odometer";
 import { client, summarize, useAccount, useVenue } from "@/lib/client";
 import { cx } from "@/lib/cx";
 import { ASSETS, ASSET_INFO, plainCap, protectedCap, type Asset } from "@/lib/engine/params";
-import { payoff, quote, type Side } from "@/lib/engine/quote";
+import { payoff, type Side, type TicketInput } from "@/lib/engine/quote";
 import { cents, left, lev, pct, price as fmtPrice, size as fmtSize, usd, when } from "@/lib/format";
 import { SIGN_IN_HINT, requestSignIn, useSession } from "@/lib/session";
 import { CandleChart, type Level } from "./CandleChart";
 import { MarketStats } from "./MarketStats";
 import { PayoffChart } from "./PayoffChart";
+import { useQuote } from "./useQuote";
 
 export function TradeView({ asset }: { asset: Asset }) {
   const venue = useVenue();
@@ -34,7 +35,9 @@ export function TradeView({ asset }: { asset: Asset }) {
   const [note, setNote] = useState<{ tone: "ok" | "bad"; text: string; link?: boolean } | null>(null);
 
   const notional = Math.max(0, Number(amount) || 0);
-  const q = useMemo(() => quote({ asset, side, notional, leverage, expiry, strike }, account, venue), [asset, side, notional, leverage, expiry, strike, account, venue]);
+  // (priced at once when the ticket changes, and refreshed off this thread as the venue moves: ./useQuote.ts)
+  const ticket = useMemo<TicketInput>(() => ({ asset, side, notional, leverage, expiry, strike }), [asset, side, notional, leverage, expiry, strike]);
+  const q = useQuote(ticket, account, venue);
   // the column shows the protection in force; when none is pre-selected (too dear), what the cheapest would take
   const w = q?.with ?? q?.best ?? null;
   const shown = useMemo(() => (q && w ? { ...q, with: w } : q), [q, w]);
@@ -158,7 +161,8 @@ export function TradeView({ asset }: { asset: Asset }) {
               Mark price{venue.source === "devnet" ? " · Pyth oracle" : ""}
             </span>
           </div>
-          <h1 className="mt-5 text-[clamp(3.5rem,1.6rem+7.4vw,8rem)] font-bold leading-[0.86] tracking-[-0.055em] text-fg">{px ? <Odometer value={fmtPrice(asset, px)} /> : <span className="text-fg-3">—</span>}</h1>
+          {/* (until the price is read, a dash set exactly as the number will be: the line is as tall with either) */}
+          <h1 className="mt-5 text-[clamp(3.5rem,1.6rem+7.4vw,8rem)] font-bold leading-[0.86] tracking-[-0.055em] text-fg">{px ? <Odometer value={fmtPrice(asset, px)} /> : <Odometer value="—" className="text-fg-3" />}</h1>
           <Rule strong className="mt-6" />
           <div className="py-4">
             <MarketStats asset={asset} />
@@ -207,7 +211,7 @@ export function TradeView({ asset }: { asset: Asset }) {
           <label htmlFor="size" className="label text-fg-2">
             Size
           </label>
-          <span className="tabular text-[13px] text-fg-2">{q ? `${fmtSize(asset, q.size)} ${asset}` : ""}</span>
+          <span className="tabular text-[13px] text-fg-2">{q ? `${fmtSize(asset, q.size)} ${asset}` : "\u00a0"}</span>
         </div>
         <div className="mt-2 flex h-14 items-center border border-rule-strong focus-within:border-fg">
           <input
@@ -302,30 +306,36 @@ export function TradeView({ asset }: { asset: Asset }) {
             plainB={!!w && !w.allowed}
           />
           <Row k="Room before liquidation" a={q && q.without.allowed && q.without.room !== null ? pct(q.without.room) : "—"} b={w && w.allowed && w.room !== null ? pct(w.room) : "—"} on={protect && !dry} />
-          <Row k="Protection cost" a="—" b={w && w.contracts > 0 ? `${pct(w.costPerDay, 2)} a day` : "—"} sub={w && w.contracts > 0 ? `${usd(w.cost, true)} now, for ${left(w.left * 1000)}` : dry ? "none on offer right now" : undefined} on={protect && !dry} plainA plainB />
+          <Row k="Protection cost" a="—" b={w && w.contracts > 0 ? `${pct(w.costPerDay, 2)} a day` : "—"} sub={w && w.contracts > 0 ? `${usd(w.cost, true)} now, for ${left(w.left * 1000)}` : dry ? "none on offer right now" : "\u00a0"} on={protect && !dry} plainA plainB />
         </div>
-        {/* what exactly is bought, so the cost can be checked */}
-        {w && w.contracts > 0 && (
-          <p className={cx("mt-3 font-mono text-[11px] leading-relaxed transition-colors duration-300", protect ? "text-fg-2" : "text-fg-3")}>
-            {w.contracts} contracts of “{asset} {hurt} {fmtPrice(asset, w.market.strike)} at {when(w.market.expiry * 1000)}”, {cents(w.avgPrice)} each on the book (model value {cents(w.fair)}). Each pays $1 if that happens.{" "}
-            {w.sizedBy === "room" ? `Protection sized to move your liquidation price at least ${pct(q!.targetRoom, 0)} away.` : w.sizedBy === "margin" ? `Protection sized to make ${lev(leverage)} possible.` : `The most this ticket buys at this strike.`}
-          </p>
-        )}
+        {/* what exactly is bought, so the cost can be checked. (Its room is kept from the first paint: nothing below it
+            moves when the quote arrives, or when there is no protection to describe.) */}
+        <p className={cx("mt-3 min-h-[4lh] font-mono text-[11px] leading-relaxed transition-colors duration-300 xl:min-h-[3lh]", protect ? "text-fg-2" : "text-fg-3")}>
+          {w && w.contracts > 0 && (
+            <>
+              {w.contracts} contracts of “{asset} {hurt} {fmtPrice(asset, w.market.strike)} at {when(w.market.expiry * 1000)}”, {cents(w.avgPrice)} each on the book (model value {cents(w.fair)}). Each pays $1 if that happens.{" "}
+              {w.sizedBy === "room" ? `Protection sized to move your liquidation price at least ${pct(q!.targetRoom, 0)} away.` : w.sizedBy === "margin" ? `Protection sized to make ${lev(leverage)} possible.` : `The most this ticket buys at this strike.`}
+            </>
+          )}
+        </p>
 
         <div className="mt-5 flex items-baseline justify-between gap-4">
           <Label className="shrink-0">You pay now</Label>
           <span className="tabular text-[17px] font-medium leading-none tracking-[-0.02em] text-fg">{q ? usd(need, true) : "—"}</span>
         </div>
-        {q && (
-          <p className="tabular mt-1.5 text-right text-[12px] leading-snug text-fg-2">
-            {usd(q.posted, true)} margin{buying && w ? ` + ${usd(w.cost, true)} protection` : ""} + {usd(q.fee + q.spread, true)} fee and spread + {usd(q.buffer, true)} buffer against price moves (stays yours)
-          </p>
-        )}
+        <p className="tabular mt-1.5 min-h-[2lh] text-right text-[12px] leading-snug text-fg-2">
+          {q && (
+            <>
+              {usd(q.posted, true)} margin{buying && w ? ` + ${usd(w.cost, true)} protection` : ""} + {usd(q.fee + q.spread, true)} fee and spread + {usd(q.buffer, true)} buffer against price moves (stays yours)
+            </>
+          )}
+        </p>
         {q && s.free > 0.005 && need > deposit + 0.005 && <p className="mt-1 text-right text-[12px] text-fg-2">{usd(need - deposit, true)} of it from what is free in your account.</p>}
         <Button full arrow className="mt-3" onClick={action.onClick} disabled={action.disabled || !action.onClick}>
           {action.label}
         </Button>
-        {action.hint && <p className="mt-2.5 text-[13px] leading-snug text-fg-2">{action.hint}</p>}
+        {/* (two lines kept for what stands in the way of the action: the lines under it do not move when it comes or goes) */}
+        <p className="mt-2.5 min-h-[2lh] text-[13px] leading-snug text-fg-2">{action.hint}</p>
         {note && (
           <div className="enter mt-4 flex items-center justify-between gap-4 border-t border-rule pt-3">
             <Status tone={note.tone}>{note.tone === "ok" ? "Done" : "Not sent"}</Status>
