@@ -137,6 +137,13 @@ export const fairlyPriced = (o: Protection) => o.markup <= FAIR_MULTIPLE + 1e-9;
  * its total and its price per contract.
  */
 export const costPerDayMeans = (series: ExpirySeries) => series === "protect-daily" || series === "protect-weekly";
+/**
+ * Whether protection of this series is ever renewed by itself: only the daily and the weekly (E2E run 3, F11). A
+ * 10-minute contract is not: the market maker pulls its book minutes before the end, so a renewal near then could buy
+ * the new contracts without selling the old ones. The keeper skips such legs, and the app never offers it.
+ */
+export const autoRenewable = (series: ExpirySeries) => series === "protect-daily" || series === "protect-weekly";
+export const AUTO_RENEW_WHY = "Auto-renew is for daily and weekly protection.";
 
 /** the keeper renews protection in the last tenth of its period (at least two minutes): bots/README.md, "Auto-roll" */
 /** the keeper renews a leg inside the last min(6 h, life / 4) before it ends (program INTERFACE v0.5); life is taken as one period of its series */

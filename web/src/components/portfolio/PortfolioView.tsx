@@ -9,7 +9,7 @@ import { CloseConfirm, ClosedNote } from "@/components/trade/CloseFlow";
 import { client, protectionOf, settleState, skippedLine, summarize, useAccount, useVenue, type AccountEvent, type Leg } from "@/lib/client";
 import { cx } from "@/lib/cx";
 import { ASSETS, rollCeiling, type Asset } from "@/lib/engine/params";
-import { rollWindow } from "@/lib/engine/quote";
+import { rollWindow, AUTO_RENEW_WHY, autoRenewable } from "@/lib/engine/quote";
 import { clock, left, pct, price as fmtPrice, size as fmtSize, usd, usdSigned, when, whenPast } from "@/lib/format";
 import { SIGN_IN_HINT, requestSignIn, useSession } from "@/lib/session";
 
@@ -237,14 +237,18 @@ export function PortfolioView() {
                   </span>
                 </div>
                 <div className="flex flex-col gap-1 sm:items-end">
-                  <Status tone={soon ? "bad" : "ok"}>{ended.state === "settled" ? "Settled" : ended.state === "settling" ? "Settling" : soon ? (l.roll ? (l.skipped ? "Not renewed yet" : "Renewing") : "Ending soon") : "Active"}</Status>
+                  <Status tone={soon ? "bad" : "ok"}>{ended.state === "settled" ? "Settled" : ended.state === "settling" ? "Settling" : soon ? (l.roll && autoRenewable(l.market.series) ? (l.skipped ? "Not renewed yet" : "Renewing") : "Ending soon") : "Active"}</Status>
                   {ended.state === "open" ? <span className="tabular text-[15px] text-fg">{venue.now ? left(ms) : "—"} left</span> : <span className="max-w-[40ch] text-[13px] leading-snug text-fg sm:text-right">{ended.text}</span>}
                   {l.skipped && l.market.expiry > venue.now && <span className="max-w-[40ch] text-[13px] leading-snug text-fg sm:text-right">{skippedLine(l.skipped, l.market.expiry, venue.now, (x) => usd(x, true), clock)}</span>}
-                  {/* auto-renew is set per protection, as on chain */}
-                  <label className="mt-1 flex items-center gap-3">
-                    <span className={cx("text-[13px]", l.roll ? "text-fg" : "text-fg-2")}>{l.roll ? `Renews by itself, up to ${usd(l.roll, true)} a renewal` : "Does not renew"}</span>
-                    <Switch label="Renew this protection automatically" checked={!!l.roll} onChange={(v) => run("roll", () => client.setAutoRoll(l.market.id, v ? rollCeiling(l.cost) : 0))} />
-                  </label>
+                  {/* auto-renew is set per protection, as on chain; only daily and weekly protection renews (F11) */}
+                  {autoRenewable(l.market.series) ? (
+                    <label className="mt-1 flex items-center gap-3">
+                      <span className={cx("text-[13px]", l.roll ? "text-fg" : "text-fg-2")}>{l.roll ? `Renews by itself, up to ${usd(l.roll, true)} a renewal` : "Does not renew"}</span>
+                      <Switch label="Renew this protection automatically" checked={!!l.roll} onChange={(v) => run("roll", () => client.setAutoRoll(l.market.id, v ? rollCeiling(l.cost) : 0))} />
+                    </label>
+                  ) : (
+                    <span className="mt-1 max-w-[40ch] text-[13px] leading-snug text-fg-2 sm:text-right">Does not renew. {AUTO_RENEW_WHY}</span>
+                  )}
                 </div>
               </li>
             );
