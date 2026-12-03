@@ -47,9 +47,9 @@ On the October night, the app's own ticket asked at 20:00 UTC and the shared eng
 
 - **One margin account per wallet:** cash, a SOL and a BTC perp, up to 8 protection positions.
 - **On-chain order books** for every market. The team's market maker quotes them around the model value and never through it: its bids sit strictly below fair value and its asks strictly above (bots `a708ebc`).
-- **Pyth pull oracle,** read and verified inside every instruction. Protection settles from Pyth at T, and anyone can settle it.
+- **Pyth price feeds** (the sponsored pull-oracle accounts), checked inside every instruction: the feed, full verification, the age and the confidence. Protection settles from Pyth at T, and anyone can settle it.
 - **Auto-renew:** protection rolls into the next expiry before it lapses, only within a window and only up to a cost the user sets.
-- **Email sign-in:** an embedded wallet, plus a relay that pays fees and rent, so users never hold SOL.
+- **Sign-in with Google or an email code** (an embedded wallet is made for you), **or with your own wallet** (Phantom, Solflare). A relay pays fees and rent, so users never hold SOL.
 - **Two ways to trade, one signature each:**
   - **Simple:** size, leverage and a Protect switch; the ticket picks the protection and shows both liquidation prices.
   - **Pro:** the order book with depth and running totals (a click on a level prices the order), recent trades read from the program's own fill events, market and limit orders sized in the asset or in USDC, reduce-only, post-only, an order expiry, the protection's strike and expiry with its auto-renew cap, and tables for positions (liquidation with and without protection), open orders, history and funding.
@@ -59,7 +59,7 @@ On the October night, the app's own ticket asked at 20:00 UTC and the shared eng
 
 ## Safeguards
 
-- **Three independent reviews**, each by a fresh reviewer with its own proof-of-concept tests.
+- **Three independent AI review passes**, each by a fresh reviewer with its own proof-of-concept tests (`program/SECURITY.md` §8, §8b, §8c).
   - 1 critical, 3 high, 8 medium and 4 low findings, all fixed with regression tests except one documented medium.
   - The critical one (an off-market order that could drain the vault) is refused on devnet.
   - Not a professional audit; we say so.
@@ -78,7 +78,7 @@ On the October night, the app's own ticket asked at 20:00 UTC and the shared eng
   - a full scenario check with 8 protection positions on the deployed 13-point grid costs about 40,000 compute units;
   - the same check in floating point does not fit in Solana's 1.4 million limit;
   - the heaviest instruction uses about 120,000.
-- **Pyth's pull oracle** lets the program verify the price it uses inside the same transaction.
+- **Pyth's pull-oracle accounts** let the program check the price it uses (feed, verification level, age, confidence) inside the same instruction.
 - **Fee payers** let an email user trade without ever holding SOL.
 - **Low fees and fast blocks** make a full on-chain order book and hourly funding practical.
 
@@ -99,9 +99,9 @@ Program `VfmiYzf4agsZeQeSLtCNpjyubV7Qbe6fxaiiMkdLxRK`, built from commit `b4575d
 
 The whole user flow has been run end to end through the web app, every on-chain effect checked by decoding the transactions:
 - **Run 1** (development build): sign-in by email, faucet, protected long and short, close, auto-renew, BTC. All passed; two web bugs were found, then fixed and re-verified the same night (`docs/E2E-RUN-1.md`).
-- **Run 2** (production, https://abhayafi.vercel.app): every flow passed on-chain. Its three findings were fixed and re-verified on production (`docs/E2E-RUN-2.md`).
+- **Run 2** (production, https://abhayafi.vercel.app): every flow passed on-chain. Of its three findings, R2-1 and R2-2 were fixed and re-verified on production; R2-3 (a settlement missing from History when the browser was closed during it) is fixed on production (web `33d9c9e`) and is re-checked in run 3 (`docs/E2E-RUN-2.md`).
 - **Run 3** (production): in progress _(refresh at freeze, Fri 5 Dec: ab-bots' run 3 report, to be linked here)_.
-- **Pro view on devnet,** with the email test account: a limit order that rests and is cancelled, an order with an expiry, a protected order with an expiry and auto-renew, and a reduce-only close.
+- **Pro view on devnet,** with the email test account and a test wallet: a limit order that rests and is cancelled ([2Fdt7USm…](https://explorer.solana.com/tx/2Fdt7USm8ueToRo3rFVdL44fBjPJbDbLsHfnHNmjtAtU78aDVLKfoFsMMR7czsg9AjsNfMhA2SERAvdx7u8rsNHw?cluster=devnet), [32e6soVg…](https://explorer.solana.com/tx/32e6soVgBbqjsWqaYHcnxC1zz9WqSfxkuSH4AejFgJPPmzxVvvCkid2QcFtcjKZFN36CFneZ5FL2AHdbDY5NpTVa?cluster=devnet)), a limit order with an expiry ([i45bPucY…](https://explorer.solana.com/tx/i45bPucYzwgt1Y3d1oT578gnU5NRoRZWu8t1jD7td3hqPeyhGXX89YtmDQHSTPACqhqF9r4UrbaqRHQoZo3RMGu?cluster=devnet)), a protected order with an expiry and auto-renew ([3RYtZJv7…](https://explorer.solana.com/tx/3RYtZJv7k9UauUkwrJNaaCPrGiheSydnQBaNZ334ENysT4hcYZLcz2Bd68F2scz52MWpfE5kEaH1VaDdApY8CobS?cluster=devnet)), and a reduce-only close that also switches auto-renew off ([8GyHCvq6…](https://explorer.solana.com/tx/8GyHCvq65JwVZVaqLamZt2P52RbNs79zEetXjykHa8EpgZNTQpShDrDiY8uQG2HHuZh4vjM7DjM9Q16MFLJrqAe?cluster=devnet)).
 
 ## What's next
 
