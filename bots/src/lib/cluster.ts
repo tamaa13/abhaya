@@ -50,8 +50,34 @@ export function sendRpcUrl(): string | undefined {
   return url;
 }
 
+/**
+ * A read that the public RPC refuses with 429 is sent once more to the send RPC (Helius, 1 credit)
+ * instead of web3.js backing off for up to 7.5 s (3 Dec: settlements landed 50 s late at 05:30Z,
+ * and an MM tick skipped books, on public-RPC 429s). A quiet public RPC costs nothing extra.
+ */
+export function fallbackOn429(fallbackUrl: string, onFallback: () => void, f: typeof fetch = fetch): typeof fetch {
+  return (async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+    const r = await f(input, init);
+    if (r.status !== 429) return r;
+    onFallback();
+    return f(fallbackUrl, init);
+  }) as typeof fetch;
+}
+
+let fallbacks = 0;
+function countFallback(): void {
+  if (fallbacks++ === 0) {
+    // one line a minute while it happens, so the Helius credits it costs stay visible
+    setTimeout(() => {
+      const n = fallbacks;
+      fallbacks = 0;
+      process.stdout.write(`${JSON.stringify({ ts: new Date().toISOString(), svc: process.env.SVC_NAME ?? 'bots', level: 'info', msg: 'read RPC 429s served by the send RPC (last minute)', count: n })}\n`);
+    }, 60_000).unref?.();
+  }
+}
+
 export async function connectGuarded(url = rpcUrl()): Promise<{ conn: Connection; cluster: 'devnet' | 'localnet'; sendConn?: Connection }> {
-  const conn = new Connection(url, 'confirmed');
+  let conn = new Connection(url, 'confirmed');
   const hash = await conn.getGenesisHash();
   const cluster = classifyGenesis(hash, url);
   if (cluster === 'forbidden') throw new Error(`refusing to run: ${url} has genesis ${hash}, which is not devnet or a local validator`);
@@ -61,6 +87,8 @@ export async function connectGuarded(url = rpcUrl()): Promise<{ conn: Connection
   const sendConn = new Connection(s, 'confirmed');
   const sendHash = await sendConn.getGenesisHash();
   if (sendHash !== hash) throw new Error('refusing to run: the send RPC is not on the same cluster as SOLANA_RPC_URL (URL not shown: it holds an API key)');
+  // services only (under the supervisor): one-off scripts keep the plain public reads
+  if (process.env.SVC_NAME && process.env.NO_READ_FALLBACK !== '1') conn = new Connection(url, { commitment: 'confirmed', fetch: fallbackOn429(s, countFallback) });
   return { conn, cluster, sendConn };
 }
 
