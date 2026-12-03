@@ -6,6 +6,7 @@
 //   pnpm test                               fails when the page and the engine disagree (oct10Page.test.ts)
 
 import { ASSET_INFO, COST_CAP } from "@/lib/engine/params";
+import { FAIR_MULTIPLE, fairlyPriced } from "@/lib/engine/quote";
 import { cents, lev, pct, price as fmtPrice, size, usd } from "@/lib/format";
 import { backAbove, night, SIGMA_NOTE, SOURCE, type Fate, type Night } from "./oct10";
 
@@ -40,7 +41,7 @@ function section(n: Night, first: boolean): string {
     `At 20:00 UTC the ticket is asked for a $500 long at ${lev(n.leverage)}, the most ${a} allows without protection. It buys ${size(a, q.size)} ${a} on the book (${a} trades in steps of ${ASSET_INFO[a].lot} ${a}) at an average of ${px(q.entry)}.`,
     "",
   );
-  out.push(`| ${lev(n.leverage)} ${a} long, ${size(a, q.size)} ${a} (${money(q.notional)}) | Without protection | With protection |`, "|---|---:|---:|");
+  out.push(`| ${lev(n.leverage)} ${a} long, ${size(a, q.size)} ${a} (${money(q.notional)}) | Without protection | With protection${n.overCap ? ", picked by hand" : ""} |`, "|---|---:|---:|");
   out.push(`| Minimum margin | ${money(q.without.margin)} | ${money(p.margin)} |`);
   out.push(`| Highest leverage allowed | ${lev(q.without.maxLeverage)} | ${lev(p.maxLeverage)} |`);
   out.push(`| Liquidation price | ${bareLiq !== null ? px(bareLiq) : "none"} | ${p.liquidation !== null ? px(p.liquidation) : "none"} |`);
@@ -100,6 +101,12 @@ function section(n: Night, first: boolean): string {
   // what the protection was, so its cost can be checked
   out.push(`### What the ${money(p.cost)} bought`, "");
   out.push(`- **The contract.** “${contract}”. Each pays $1 if ${a} is ${p.market.side} ${px(p.market.strike)} then, and nothing otherwise.`);
+  const ratio = (m: number) => (m >= 10 ? `${Math.round(m)}` : m.toFixed(1)) + " times";
+  out.push(
+    n.overCap
+      ? `- **Why this one.** At that evening's quote the ticket pre-selects nothing for a ${lev(n.leverage)} ${a} long: ${!fairlyPriced(p) ? `every strike that moves liquidation far enough asks more than ${FAIR_MULTIPLE} times its model value (this one ${ratio(p.markup)})` : `every strike that moves liquidation far enough costs more than ${pct(COST_CAP, 0)} of the position a day`}. The account here takes the cheapest that does, as a trader picking it by hand would.`
+      : `- **Why this one.** The cheapest strike that moves liquidation far enough, among those fairly priced: the one the ticket pre-selects.`,
+  );
   const why =
     p.sizedBy === "room"
       ? `the fewest that move liquidation at least ${pct(q.targetRoom, 1).replace(".0%", "%")} of the price further away than without protection`
@@ -133,28 +140,22 @@ function section(n: Night, first: boolean): string {
     out.push("### Every strike listed that evening", "");
     out.push(
       first
-        ? `The same ${hours}-hour term, each priced by the same rule. The ticket picks the cheapest that moves liquidation far enough, if it costs no more than ${pct(COST_CAP, 0)} of the position a day; between two at the same cost, the one nearer the price.`
+        ? `The same ${hours}-hour term, each priced by the same rule. The ticket picks the cheapest that moves liquidation far enough, among strikes fairly priced (the book asks at most ${FAIR_MULTIPLE} times the model value) and costing no more than ${pct(COST_CAP, 0)} of the position a day; between two at the same cost, the one nearer the price.`
         : `The same ${hours}-hour term, priced the same way.`,
       "",
     );
-    out.push("| Strike | Contracts | Cost | Minimum margin | Liquidation | After that night |", "|---|---:|---:|---:|---:|---|");
+    out.push("| Strike | Contracts | Cost | Price ÷ model value | Minimum margin | Liquidation | After that night |", "|---|---:|---:|---:|---:|---:|---|");
     const useless: string[] = [];
     for (const { protection: o, fate: f } of n.alternatives) {
       const name = `${o.market.side === "below" ? "Below" : "Above"} ${px(o.market.strike)}`;
       const none = o.contracts === 0;
       if (none) useless.push(px(o.market.strike));
       out.push(
-        `| ${o === p ? `**${name}** (picked)` : name} | ${none ? "none" : o.contracts} | ${none ? "—" : money(o.cost)} | ${money(o.margin)} | ${o.liquidation !== null ? px(o.liquidation) : "none"} | ${fate(f)} |`,
+        `| ${o === p ? `**${name}** (${n.overCap ? "picked by hand" : "picked"})` : name} | ${none ? "none" : o.contracts} | ${none ? "—" : money(o.cost)} | ${!Number.isFinite(o.markup) ? "—" : o.markup >= 1000 ? "over 1,000×" : `${o.markup >= 10 ? Math.round(o.markup) : o.markup.toFixed(1)}×`} | ${money(o.margin)} | ${o.liquidation !== null ? px(o.liquidation) : "none"} | ${fate(f)} |`,
       );
     }
     out.push("");
-    const beyond = n.alternatives.filter(({ protection: o }) => o.contracts === 0 && bareLiq !== null && (o.market.side === "below" ? o.market.strike < bareLiq : o.market.strike > bareLiq));
-    if (beyond.length && bareLiq !== null) {
-      out.push(
-        `${beyond.map(({ protection: o }) => `${o.market.side === "below" ? "Below" : "Above"} ${px(o.market.strike)}`).join(" and ")} would pay only ${p.market.side === "below" ? "under" : "over"} ${px(bareLiq)}, where the long has already been liquidated, so no number of ${beyond.length > 1 ? "those" : "these"} contracts moves its liquidation price; the ticket buys none.`,
-        "",
-      );
-    } else if (useless.length) out.push(`At ${useless.join(" and ")} no number of contracts reaches the target; the ticket buys none.`, "");
+    if (useless.length) out.push(`At ${useless.join(" and ")} no number of contracts the order allows moves liquidation far enough; the ticket buys none.`, "");
   }
   return out.join("\n");
 }
@@ -169,6 +170,7 @@ export function oct10Page(): string {
   const end = (n: Night) => n.bars[n.bars.length - 1];
   const both = [sol, btc];
   const liquidatedBoth = both.every((n) => n.bare.liquidated && !n.covered.liquidated);
+  const byHand = both.filter((n) => n.overCap).map((n) => n.asset);
 
   const lines = [
     "---",
@@ -186,7 +188,7 @@ export function oct10Page(): string {
     "",
     `On 10 October 2025 more than $19 billion of crypto derivatives positions were liquidated in 24 hours, the largest liquidation event CoinGlass has recorded ([as Decrypt reported on 11 Oct 2025](${COINGLASS})). That evening SOL fell ${fall(sol).slice(1)} from 20:00 UTC to its low at ${at(sol, sol.low.i)}, and BTC ${fall(btc).slice(1)} to its low at ${at(btc, btc.low.i)}.`,
     "",
-    `This page asks Abhaya's order ticket what it would have said at 20:00 UTC that evening, before the fall, and runs that night's real one-minute prices past the two accounts it would have opened: a long on its own, and the same long with the protection the ticket picks by default. It does it for SOL and for BTC.${liquidatedBoth ? " Both longs were liquidated without protection; both stayed open with it." : ""}`,
+    `This page asks Abhaya's order ticket what it would have said at 20:00 UTC that evening, before the fall, and runs that night's real one-minute prices past the two accounts it would have opened: a long on its own, and the same long with the protection the ticket picks by default${byHand.length ? ` (for ${byHand.join(" and ")} it picks none that evening; the account takes the cheapest that does the job, as a trader would by hand)` : ""}. It does it for SOL and for BTC.${liquidatedBoth ? " Both longs were liquidated without protection; both stayed open with it." : ""}`,
     "",
     `Abhaya did not exist that night. These are its margin engine's figures on those prices, not on-chain transactions, and nothing in them is tuned to the outcome ([how the figures were made](#how-the-figures-were-made)).`,
     "",

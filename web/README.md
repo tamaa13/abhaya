@@ -184,8 +184,19 @@ and `ABHAYA_FEE_PAYER_SECRET`.
     into candles), with live candles from the on-chain oracle on top. The 24-hour figures are computed from those
     same candles. If no source answers, the page says so and draws from the live price. Exchange prices (some quoted
     in USDT) and the oracle's differ by a few basis points; the price the ticket trades on is the oracle's.
-  - History is this browser's own log of what it sent, plus what it sees change (a settlement, a liquidation). The
-    program keeps events in transaction logs, not in an account.
+  - History is read back from the chain (E2E run 3, F6/F7/F3), so every browser signed into the same wallet sees the
+    same list, whoever sent each transaction: this browser or another, Simple or Pro, the relay, the keeper. The
+    reader (`src/lib/client/chain.ts`) lists the signatures of the margin account and of the owner's USDC account (the
+    faucet touches only that one), reads each transaction once per device and keeps the decoded facts in this browser
+    by signature; `src/lib/chain/history.ts` decodes them from the program's events (deposits, withdrawals, fills on
+    either side, protected opens, renewals and skipped renewals, liquidations, claims, resting orders) and from its
+    instructions for what no event says (auto-renew on with its cap or off, the faucet's amount);
+    `src/lib/client/historyLines.ts` replays them oldest first, so a line says what a trade did to the position and,
+    on a close, which protection stayed in the account because nobody bought it back. Both are tested on two real
+    devnet histories (`src/lib/chain/fixtures/history-logs.json`). Cost: the two addresses' newest signatures once a
+    minute and just after a send, and each transaction once per device; a browser with nothing kept rebuilt the test
+    wallet's 12 transactions in under 8 s for 22 calls. A line this browser writes for a transaction it has just sent
+    is shown until the chain's own line for it arrives.
   - Closing is two transactions: the close, then a withdraw of what is free (the amount is only known after the close).
   - The ticket offers only protection rungs on the keeper's current ladder (`isActiveRung` from `@abhaya/shared`: the
     ones the market maker quotes); a rung left behind by a re-laid ladder shows in Portfolio if held, never on the ticket.
@@ -228,7 +239,8 @@ and `ABHAYA_FEE_PAYER_SECRET`.
     market's hold `Settled` (the price, how long after its time that price was published, the late mark). A closed
     market's terms are in neither; its address is derived from them, so they are found again by trying the strikes
     near the settlement price (`src/lib/chain/settlements.ts`, tested on a real devnet claim whose market was closed
-    a minute later). What the account held is said when this browser has seen it; otherwise only the payout is.
+    a minute later). What the account held comes from replaying its history; when that does not reach the account's
+    creation, only the payout is said.
   - A renewal the keeper skipped is shown on the protection's row and once in the history ("Protection did not renew:
     it would cost $6.10, above your cap of $5.00. Trying again until 07:55."), read from the program's `RollSkipped`
     event in the keeper's transactions (`src/lib/chain/events.ts`, tested on two real devnet transactions); a renewal
