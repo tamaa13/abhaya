@@ -70,7 +70,9 @@ export const fees = (cfg: ConfigData) => ({ taker: num(cfg.takerFeeBps) / 1e4, l
 
 // ── markets ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 /** a resting order. expiresAt (program v0.5): unix seconds after which it can no longer fill; 0 = good till cancelled */
-export type ChainOrder = { maker: PublicKey; price: number; size: number; ticks: number; lots: number; expiresAt: number };
+/** a resting order. `orderId`: the program's (u32); `clientOrderId`: the owner's own (a u64, so a decimal string). A
+ *  cancel names either, so an owner's orders can be read from the book itself, with no read of their own. */
+export type ChainOrder = { maker: PublicKey; price: number; size: number; ticks: number; lots: number; expiresAt: number; orderId: number; clientOrderId: string };
 
 /** the orders that can still fill at `nowSec`: an expired quote is not a quote (INTERFACE v0.5, "live book") */
 export const live = (orders: readonly ChainOrder[], nowSec: number): ChainOrder[] => orders.filter((o) => o.expiresAt === 0 || o.expiresAt > nowSec);
@@ -109,7 +111,16 @@ export function chainMarket(address: PublicKey, m: MarketData): ChainMarket {
   const lotsPerUnit = num(m.lotsPerUnit);
   const side = num(m.side);
   const asset = ASSET_OF[num(m.asset)];
-  const order = (o: MarketData["bids"][number]): ChainOrder => ({ maker: o.user, ticks: num(o.priceTicks), lots: num(o.qtyLots), price: num(o.priceTicks) * tick, size: num(o.qtyLots) / lotsPerUnit, expiresAt: num(o.expiresAt) });
+  const order = (o: MarketData["bids"][number]): ChainOrder => ({
+    maker: o.user,
+    ticks: num(o.priceTicks),
+    lots: num(o.qtyLots),
+    price: num(o.priceTicks) * tick,
+    size: num(o.qtyLots) / lotsPerUnit,
+    expiresAt: num(o.expiresAt),
+    orderId: num(o.orderId),
+    clientOrderId: (o.clientOrderId as { toString(): string }).toString(),
+  });
   const status = num(m.status) === STATUS.settled ? "settled" : num(m.status) === STATUS.paused ? "paused" : "active";
   const out: ChainMarket = {
     address,
@@ -181,10 +192,13 @@ export type ChainAccount = {
   legMarkets: PublicKey[];
   /** what the account still owes after a bankruptcy was resolved for it (program v0.4); repaid first from what its legs pay out */
   debt: number;
+  /** per asset, what its perp owes in funding and socialized loss that the program has not yet taken (Pro's tables) */
+  owed: Partial<Record<Asset, number>>;
 };
 
 export function chainAccount(u: UserData, risk: Record<Asset, AssetRisk>, markets: Map<string, ChainMarket>): ChainAccount {
   const perps: ChainAccount["perps"] = {};
+  const owedBy: ChainAccount["owed"] = {};
   let due = 0;
   u.perps.forEach((p, id) => {
     const lots = num(p.baseLots);
@@ -194,7 +208,11 @@ export function chainAccount(u: UserData, risk: Record<Asset, AssetRisk>, market
     // quote_e6 is the signed cost basis: entry price = −quote / base
     perps[asset] = { asset, size: lots / per, entry: (-num(p.quoteE6) / lots) * (per / USDC), openedAt: 0, bareLiquidation: null };
     const pm = markets.get(risk[asset].perpMarket.toBase58());
-    if (pm) due += owed(lots, num(p.fundingSnapshot), num(u.lossSnapLong[id]), num(u.lossSnapShort[id]), pm);
+    if (pm) {
+      const o = owed(lots, num(p.fundingSnapshot), num(u.lossSnapLong[id]), num(u.lossSnapShort[id]), pm);
+      due += o;
+      owedBy[asset] = o;
+    }
   });
   const legs: Leg[] = [];
   const legMarkets: PublicKey[] = [];
@@ -210,5 +228,5 @@ export function chainAccount(u: UserData, risk: Record<Asset, AssetRisk>, market
     legs.push({ market, qty, cost: num(l.costE6) / USDC, openedAt: 0, roll: num(l.rollMaxPremiumE6) / USDC });
   }
   // (collateral as the margin check will see it: less what the positions owe in funding and socialized loss)
-  return { collateral: num(u.collateralE6) / USDC - due, locked: num(u.lockedE6) / USDC, perps, legs, legMarkets, debt: num(u.debtE6) / USDC };
+  return { collateral: num(u.collateralE6) / USDC - due, locked: num(u.lockedE6) / USDC, perps, legs, legMarkets, debt: num(u.debtE6) / USDC, owed: owedBy };
 }

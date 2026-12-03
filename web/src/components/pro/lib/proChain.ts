@@ -15,7 +15,8 @@ import type { OutcomeMarket } from "@/lib/venue/sim";
 import type { Asset } from "@/lib/engine/params";
 import { getSigner } from "@/lib/session";
 import type { ProSide, RawFill } from "./math";
-import { beatMs, pageUse, touch, watchUse, type PageUse } from "@/lib/client/pageUse";
+import { pageUse, touch, watchUse, type PageUse } from "@/lib/client/pageUse";
+import { chainClient, chainRead } from "@/lib/client/chain";
 
 const ASSETS: Asset[] = ["SOL", "BTC"];
 const num = (v: unknown): number => (typeof v === "number" ? v : Number((v as { toString(): string }).toString()));
@@ -231,12 +232,36 @@ async function pollEvents() {
   }
 }
 
+// ── the account's orders, from what the client already reads (no read of Pro's own) ──────────────────────────────────
+// Every market the client reads carries its resting orders with their makers (lib/chain/read ChainOrder, with the
+// program's order id and the owner's client id): the owner's orders are the ones whose maker is its account. Taken
+// again each time the client has read (it paces itself by the page's use). Pro reads the account itself only when it
+// builds a transaction (pollOrders, fresh), and once after sending.
+function deriveOrders() {
+  const r = chainRead();
+  if (!r.risk) return;
+  const owner = getSigner()?.address ?? r.owner ?? null;
+  if (!owner) {
+    if (!state.ready || state.owner !== null || state.orders.length) set({ ready: true, owner: null, orders: [], owedNow: {}, error: null });
+    return;
+  }
+  const me = userPda(new PublicKey(owner));
+  const orders: MyOrder[] = [];
+  for (const [key, m] of r.markets) {
+    for (const [side, list] of [["bid", m.bids], ["ask", m.asks]] as const) {
+      for (const o of list) {
+        if (!o.maker.equals(me)) continue;
+        orders.push({ market: key, kind: m.kind, asset: m.asset, outcome: m.outcome, side, price: o.price, size: o.size, orderId: o.orderId, clientOrderId: o.clientOrderId, expiresAt: o.expiresAt });
+      }
+    }
+  }
+  set({ ready: true, owner, orders, owedNow: r.user?.owed ?? state.owedNow, error: null });
+}
+
 // ── pace (lib/client/pageUse: every read costs the RPC plan the app, the keeper and the market maker share) ─────────
-//   the account's orders   active every 5 s, idle every 15 s, left every 60 s, hidden never (one read on return)
+//   the account's orders   none of Pro's own: from the client's reads (deriveOrders)
 //   fills and funding      only while the page is used, a minute apart (one read on return, and on a market switch)
-const ORDERS_MS = { quick: 5_000, slow: 15_000, slowest: 60_000 } as const;
 const EVENTS_MS = 60_000;
-let ordersTimer: ReturnType<typeof setTimeout> | null = null;
 let eventsTimer: ReturnType<typeof setTimeout> | null = null;
 let lastEvents = 0;
 let unwatch: (() => void) | null = null;
@@ -268,13 +293,6 @@ async function runEvents() {
     eventsBusy = false;
   }
 }
-function scheduleOrders() {
-  if (ordersTimer) clearTimeout(ordersTimer);
-  ordersTimer = null;
-  const ms = beatMs(pageUse(), ORDERS_MS.quick, ORDERS_MS.slow, ORDERS_MS.slowest);
-  if (ms === null || !subs.size) return;
-  ordersTimer = setTimeout(() => void runOrders().then(scheduleOrders), ms);
-}
 function scheduleEvents() {
   if (eventsTimer) clearTimeout(eventsTimer);
   eventsTimer = null;
@@ -288,36 +306,36 @@ function scheduleEvents() {
 }
 function onUse(now: PageUse, was: PageUse) {
   if (now === "hidden") {
-    if (ordersTimer) clearTimeout(ordersTimer);
     if (eventsTimer) clearTimeout(eventsTimer);
-    ordersTimer = eventsTimer = null;
+    eventsTimer = null;
     return;
   }
   if (was === "hidden") {
-    // back from the background: one refresh of each, then the usual pace
-    void runOrders().then(scheduleOrders);
+    // back from the background: one refresh, then the usual pace (the orders come with the client's own refresh)
     void runEvents().then(scheduleEvents);
     return;
   }
-  scheduleOrders();
   scheduleEvents();
 }
+let unclient: (() => void) | null = null;
 
 export function subscribePro(f: () => void): () => void {
   subs.add(f);
   if (!unwatch) {
     unwatch = watchUse(onUse);
-    void runOrders().then(scheduleOrders);
+    unclient = chainClient.subscribe(deriveOrders);
+    void boot().then(deriveOrders).catch(() => undefined);
     void runEvents().then(scheduleEvents);
   }
   return () => {
     subs.delete(f);
     if (!subs.size) {
-      if (ordersTimer) clearTimeout(ordersTimer);
       if (eventsTimer) clearTimeout(eventsTimer);
-      ordersTimer = eventsTimer = null;
+      eventsTimer = null;
       unwatch?.();
       unwatch = null;
+      unclient?.();
+      unclient = null;
     }
   };
 }
