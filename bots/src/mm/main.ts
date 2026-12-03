@@ -19,6 +19,7 @@ import { errMsg, logger } from '../lib/log.ts';
 import { hermesSource, sponsoredSource } from '../price/sources.ts';
 import { PublicKey } from '@solana/web3.js';
 import { mmTick, newMmState } from './tick.ts';
+import { guardSleep } from '../lib/sleepGuard.ts';
 
 const log = logger('mm');
 svcStarted();
@@ -44,6 +45,7 @@ log.info('mm up', { role: ROLE, quoteTtlSec: ifaceAtLeast('0.5') ? { perp: Numbe
 
 // A long-running bot must survive transient RPC errors (e.g. a 429 inside web3.js confirmation).
 process.on('unhandledRejection', (e) => log.error('unhandled rejection (continuing)', { err: errMsg(e) }));
+guardSleep(log); // after a host sleep: exit, the supervisor restarts with fresh connections
 let stop = false;
 process.on('SIGINT', () => (stop = true));
 process.on('SIGTERM', () => (stop = true));

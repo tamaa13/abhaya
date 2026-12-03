@@ -24,6 +24,7 @@ import { keeperTick, newRollStats } from './tick.ts';
 import { newSettleWatchState, nextExpiryAfter, settlePass } from './settleWatch.ts';
 import { liquidationPass } from './liquidationWatch.ts';
 import type { Market } from '../chain/engine.ts';
+import { guardSleep } from '../lib/sleepGuard.ts';
 
 const log = logger('keeper');
 svcStarted();
@@ -55,6 +56,7 @@ log.info('keeper up', { role: ROLE, permissionlessOnly: process.env.KEEPER_PERMI
 
 // A long-running bot must survive transient RPC errors (e.g. a 429 inside web3.js confirmation).
 process.on('unhandledRejection', (e) => log.error('unhandled rejection (continuing)', { err: errMsg(e) }));
+guardSleep(log); // after a host sleep: exit, the supervisor restarts with fresh connections
 const rollStats = newRollStats(Math.floor(Date.now() / 1000));
 let lastRollStatsLog = Date.now();
 // Keeper SOL alert (PM): below 0.3 SOL, log an error and append one line to the PM inbox (hourly at most).
