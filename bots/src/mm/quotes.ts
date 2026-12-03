@@ -230,6 +230,34 @@ export function rollCloseQuotes(fv: FairValueInput, yesContracts: number, noCont
   return out;
 }
 
+/**
+ * Buy-back of protection the MM is short (PM decision F8, 3 Dec 2026): a bid at >= 90% of model
+ * value for up to the MM's short size, so a user closing a protected position sells all of it at a
+ * fair price (before: the cap put the bid at mid - 3.5c, which floors at 1c on cheap protection,
+ * and only 150 deep: E2E-3 sold 150 of 396 at 1c, bought at 5-6c). Never above model value: when
+ * no 1c tick lies in [0.9 v, v] (v under ~1.1c) the highest tick at or under v is bid, and none
+ * when v is under 1c.
+ */
+export const MM_BUYBACK_FACTOR = 0.9;
+export function buyBackQuote(fv: FairValueInput, shortContracts: number, factor = MM_BUYBACK_FACTOR): QuoteOrder | null {
+  if (!(shortContracts > 0)) return null;
+  const v = yesFairValue(fv);
+  const hi = Math.min(99, Math.floor(v * 100 + 1e-9));
+  const lo = Math.max(1, Math.ceil(factor * v * 100 - 1e-9));
+  const t = lo <= hi ? lo : hi;
+  if (t < 1) return null;
+  return { side: 'bid', price: t / 100, size: shortContracts, clientId: 302 };
+}
+
+/** Add the buy-back bid: at most 4 bids, best prices kept (roll-close and buy-back first). */
+export function withBuyBack(orders: QuoteOrder[], bb: QuoteOrder | null): QuoteOrder[] {
+  if (!bb) return orders;
+  const asks = orders.filter((o) => o.side === 'ask' && o.price > bb.price);
+  const special = orders.filter((o) => o.side === 'bid' && (o.clientId === 300 || o.clientId === 301));
+  const normal = orders.filter((o) => o.side === 'bid' && o.clientId !== 300 && o.clientId !== 301 && o.price !== bb.price).sort((x, y) => y.price - x.price);
+  return [...normal.slice(0, Math.max(0, 4 - 1 - special.length)), ...asks, ...special, bb];
+}
+
 /** Add roll-close quotes to a quote set without crossing our own other side. */
 export function withRollClose(orders: QuoteOrder[], roll: QuoteOrder[]): QuoteOrder[] {
   if (!roll.length) return orders;
