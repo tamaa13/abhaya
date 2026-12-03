@@ -10,22 +10,23 @@ import { Connection, PublicKey, type TransactionInstruction } from "@solana/web3
 import type { Program } from "@anchor-lang/core";
 import { MARKET_SIZE, PROGRAM_ID, USDC, configPda, usdcAccountOf, userPda, type Abhaya } from "@/lib/chain/program";
 import { assetRisk, bookOf, chainAccount, chainMarket, fees as readFees, programFor, readOracle, type AssetRisk, type ChainAccount, type ChainMarket, type OracleRead, liveMarket, perpStats } from "@/lib/chain/read";
-import { rollEvents, type Skipped } from "@/lib/chain/events";
+import type { Skipped } from "@/lib/chain/events";
+import { factsOf, programIxs } from "@/lib/chain/history";
+import { historyLines, type HistTx } from "./historyLines";
 import { beatMs, pageUse, touch, watchUse, type PageUse } from "./pageUse";
 import { rollPlan } from "./rollPlan";
 import { mayAsk, nextAsk, readAnswer, type SettleAnswer, type SettleHelp } from "./settleHelp";
-import { recoverTerms, settleEvents, settledLine, type SettleEvent, type Terms } from "@/lib/chain/settlements";
+import { recoverTerms, settleEvents, type SettleEvent, type Terms } from "@/lib/chain/settlements";
 import { ExpiredError, RefusedError, relayDeps, sendThroughRelay } from "@/lib/chain/send";
 import { assemble, deposit, faucet, initUser, marginAccounts, outcomeOrder, perpOrder, placeOrder, placeProtected, setAutoRoll, withdraw, type Ctx } from "@/lib/chain/tx";
 import { DEFAULT_MARGIN_PARAMS } from "@/lib/engine/margin";
 import { ASSETS, FALLBACK_SIGMA, LIQ_FEE, TAKER_FEE, rollCeiling, type Asset } from "@/lib/engine/params";
-import { clock, price as fmtPrice, size as fmtSize, usd, when } from "@/lib/format";
+import { price as fmtPrice, size as fmtSize, usd, when } from "@/lib/format";
 import { feed } from "@/lib/prices/store";
 import { getSigner } from "@/lib/session";
 import type { Book, OutcomeMarket } from "@/lib/venue/sim";
 import { EMPTY_ACCOUNT, type AbhayaClient, type AccountEvent, type AccountState, type EventKind, type OpenOrder, type OutcomeOrder, type Receipt, type Venue } from "./types";
-import { rollWindow } from "@/lib/engine/quote";
-import { health, protectionOf, skippedLine, summarize, type Health } from "./view";
+import { health, protectionOf, summarize, type Health } from "./view";
 
 export const FAUCET_AMOUNT = 1000;
 // How often the chain is read. Every read costs the RPC plan this runs on (a program-account scan ten credits, any
@@ -87,9 +88,13 @@ function set(patch: Partial<State>) {
   subs.forEach((f) => f());
 }
 
-// ── events: this browser's own log per owner (the chain keeps events in transaction logs, not in an account) ────────
+// ── events: the History list ────────────────────────────────────────────────────────────────────────────────────────
+// Written from the chain (the reader below): every transaction of the account, whoever sent it. This browser's own
+// line for a transaction it has just sent is shown at once and kept until that transaction is read back.
 const eventsKey = (owner: string) => `abhaya-devnet-events-${owner}`;
 const rid = () => Math.random().toString(36).slice(2, 10);
+let localLog: AccountEvent[] = [];
+let chainEvents: AccountEvent[] = [];
 function loadEvents(owner: string): AccountEvent[] {
   try {
     return JSON.parse(localStorage.getItem(eventsKey(owner)) ?? "[]") as AccountEvent[];
@@ -97,25 +102,33 @@ function loadEvents(owner: string): AccountEvent[] {
     return [];
   }
 }
-/** one line of history. `at`: when it happened, if that is not now (read back from the chain); a line for a
- *  transaction and kind that is already there is not added twice. */
+/** the list: the chain's lines, and this browser's own lines for transactions not read back yet (a stable sort: the
+ *  lines of one transaction keep their order) */
+function mergeEvents() {
+  const owner = state.owner;
+  if (!owner) return;
+  const read = new Set(chainEvents.map((e) => e.sig));
+  const pending = localLog.filter((e) => !(e.sig && read.has(e.sig)));
+  if (pending.length !== localLog.length) {
+    localLog = pending;
+    save(eventsKey(owner), localLog);
+  }
+  set({ events: [...chainEvents, ...pending].sort((a, b) => b.at - a.at).slice(0, 300) });
+}
+/** a line for a transaction this browser has just sent, shown until the chain's own line for it arrives */
 function note(kind: EventKind, text: string, sig?: string, at: number = Date.now()) {
   if (!state.owner) return;
-  if (sig && state.events.some((e) => e.sig === sig && e.kind === kind && e.text === text)) return;
-  const events = [{ id: rid(), at, kind, text, sig }, ...state.events].sort((a, b) => b.at - a.at).slice(0, 200);
-  try {
-    localStorage.setItem(eventsKey(state.owner), JSON.stringify(events));
-  } catch {}
-  set({ events });
+  if (sig && localLog.some((e) => e.sig === sig && e.kind === kind && e.text === text)) return;
+  localLog = [{ id: rid(), at, kind, text, sig }, ...localLog].slice(0, 100);
+  save(eventsKey(state.owner), localLog);
+  mergeEvents();
 }
 
 // ── what this browser remembers besides the history ─────────────────────────────────────────────────────────────────
-// The contracts it has seen the account hold (so a settlement read back later can say what was held), and which of the
-// account's transactions it has already read for settlements. Both are conveniences: without them the history is still
-// rebuilt from the chain, with the market's terms found again from its address.
+// The contracts it has seen the account hold: their terms, a convenience for the History (without it the terms of a
+// closed market are found again from its settlement and its address).
 type KnownLeg = Terms & { qty: number };
 const legsKey = (owner: string) => `abhaya-devnet-legs-${owner}`;
-const readKey = (owner: string) => `abhaya-devnet-read-${owner}`;
 const load = <T,>(key: string, empty: T): T => {
   try {
     return (JSON.parse(localStorage.getItem(key) ?? "null") as T | null) ?? empty;
@@ -194,19 +207,169 @@ async function slow(all = false) {
   } catch {
     set({ stale: true });
   }
-  if (all || n % HISTORY_EVERY === 0) {
-    void watchRenewals();
-    void watchSettlements();
-  }
+  if (all || n % HISTORY_EVERY === 0) void readHistory();
 }
 
-// ── settlements: what became of the contracts the account held, read from the chain's history ───────────────────────
-// A market settles and the keeper pays the account out and closes the market, whether or not this browser is open.
-// The program says it in events (lib/chain/settlements.ts): Claimed is in a transaction that touches the account, so
-// the account's own history has it; Settled is in the market's. One line of history per claim, with its transaction.
-let readingSettlements = false;
+// ── history: the account's transactions, read back from the chain (E2E run 3: F6, F7, F3) ────────────────────────────
+// Every transaction that touched the margin account (whoever sent it: this browser or another, Simple or Pro, the
+// relay, the keeper's renewals, claims and liquidations) or the owner's USDC account (the faucet), decoded once
+// (lib/chain/history.ts) and kept in this browser by signature, then written as lines (./historyLines.ts). What it
+// costs the RPC plan: the newest signatures of the two addresses once a minute and just after a send (one credit each),
+// and each transaction once per device (one credit, a few at a time). A contract whose market has closed is named
+// again from its settlement (read once from the market's own history) and its address; both are kept for good.
+type HistStore = { v: 1; txs: Record<string, HistTx>; pending: Record<string, { slot: number; at: number }>; newest: Record<string, string>; complete: Record<string, boolean> };
+type SettledInfo = { price: number; publishTime: number; expiry: number; late: boolean };
+const histKey = (owner: string) => `abhaya-devnet-history-${owner}`;
+const TERMS_KEY = "abhaya-devnet-terms";
+const SETTLED_KEY = "abhaya-devnet-settled";
+/** signatures per address and read: the account's whole history in one call, up to this many */
+const HISTORY_MAX = 1000;
+/** transactions read at once */
+const HISTORY_BATCH = 5;
+const OUTCOME_TICK = 0.01;
+let hist: { owner: string; store: HistStore } | null = null;
+let histBusy = false;
+let histWanted = false;
+let histNext: ReturnType<typeof setTimeout> | null = null;
+const lookedUp = new Map<string, number>();
+function histStore(owner: string): HistStore {
+  if (hist?.owner !== owner) hist = { owner, store: load<HistStore>(histKey(owner), { v: 1, txs: {}, pending: {}, newest: {}, complete: {} }) };
+  return hist.store;
+}
+/** read the history soon (after a send: the new transaction is listed within a second or two) */
+function historySoon(ms = 1500) {
+  if (histNext) clearTimeout(histNext);
+  histNext = setTimeout(() => void readHistory(), ms);
+}
+async function readHistory(newest = true) {
+  const owner = state.owner;
+  if (!owner || pageUse() === "hidden") return;
+  if (histBusy) {
+    histWanted ||= newest;
+    return;
+  }
+  histBusy = true;
+  const store = histStore(owner);
+  try {
+    const ownerKey = new PublicKey(owner);
+    if (newest) {
+      for (const a of [userPda(ownerKey), usdcAccountOf(ownerKey)]) {
+        const id = a.toBase58();
+        const known = store.newest[id];
+        const sigs = await conn().getSignaturesForAddress(a, { limit: HISTORY_MAX, ...(known ? { until: known } : {}) });
+        if (state.owner !== owner) return;
+        if (sigs.length) store.newest[id] = sigs[0].signature;
+        if (!known) store.complete[id] = sigs.length < HISTORY_MAX;
+        for (const x of sigs) if (!x.err && !store.txs[x.signature]) store.pending[x.signature] = { slot: x.slot, at: x.blockTime ?? Math.floor(Date.now() / 1000) };
+      }
+    }
+    // a few transactions, newest first
+    const batch = Object.entries(store.pending)
+      .sort((a, b) => b[1].slot - a[1].slot)
+      .slice(0, HISTORY_BATCH);
+    const got = await Promise.all(batch.map(([sig]) => conn().getTransaction(sig, { maxSupportedTransactionVersion: 0, commitment: "confirmed" }).catch(() => undefined)));
+    if (state.owner !== owner) return;
+    const account = userPda(ownerKey).toBase58();
+    got.forEach((r, i) => {
+      if (!r) return; // (not served yet, or the RPC did not answer: next round)
+      const [sig, s] = batch[i];
+      const keys = r.transaction.message.getAccountKeys({ accountKeysFromLookups: r.meta?.loadedAddresses ?? undefined });
+      const tx = { logs: r.meta?.logMessages ?? [], ixs: programIxs(keys, r.transaction.message.compiledInstructions) };
+      store.txs[sig] = { sig, slot: r.slot ?? s.slot, at: r.blockTime ?? s.at, facts: r.meta?.err ? [] : factsOf(tx, account, owner) };
+      delete store.pending[sig];
+    });
+    save(histKey(owner), store);
+    applyHistory();
+  } catch {
+    // (a busy RPC: the next round tries again)
+  } finally {
+    histBusy = false;
+  }
+  if (state.owner !== owner) return;
+  if (histWanted) {
+    histWanted = false;
+    historySoon(200);
+  } else if (Object.keys(store.pending).length) historySoon(900);
+}
+/** the History list from what has been read, with every market's terms and settlement this browser knows */
+function applyHistory() {
+  const owner = state.owner;
+  const risk = state.risk;
+  if (!owner || !risk || hist?.owner !== owner) return;
+  const store = hist.store;
+  const terms = load<Record<string, Terms>>(TERMS_KEY, {});
+  const settled = load<Record<string, SettledInfo>>(SETTLED_KEY, {});
+  const known = load<Record<string, KnownLeg>>(legsKey(owner), {});
+  let learned = false;
+  const out = historyLines(Object.values(store.txs), {
+    perps: {
+      [risk.SOL.perpMarket.toBase58()]: { asset: "SOL", tick: risk.SOL.tick, lotsPerUnit: risk.SOL.lotsPerUnit },
+      [risk.BTC.perpMarket.toBase58()]: { asset: "BTC", tick: risk.BTC.tick, lotsPerUnit: risk.BTC.lotsPerUnit },
+    },
+    outcomeTick: OUTCOME_TICK,
+    terms: (m) => {
+      const live = state.markets.get(m)?.outcome;
+      if (live) {
+        // (kept for when the market is closed and gone)
+        if (!terms[m]) {
+          terms[m] = { asset: live.asset, side: live.side, strike: live.strike, expiry: live.expiry };
+          learned = true;
+        }
+        return terms[m];
+      }
+      const k = known[m];
+      return terms[m] ?? (k ? { asset: k.asset, side: k.side, strike: k.strike, expiry: k.expiry } : null);
+    },
+    settled: (m) => {
+      const live = state.markets.get(m);
+      if (live?.outcome && live.settle) return { price: live.settle.price, publishTime: live.settle.publishTime, expiry: live.outcome.expiry, late: live.settle.late };
+      return settled[m] ?? null;
+    },
+    complete: store.complete[userPda(new PublicKey(owner)).toBase58()] === true,
+  });
+  if (learned) save(TERMS_KEY, terms);
+  chainEvents = out.events;
+  if (JSON.stringify(out.skips) !== JSON.stringify(state.skips)) set({ skips: out.skips });
+  mergeEvents();
+  void lookUp([...new Set([...out.want.settled, ...out.want.terms])]);
+}
+/** the settlement, and so the terms, of markets the History names but this browser cannot: two at a time, each once
+ *  every ten minutes at most (a market not settled yet is asked again later) */
+let lookingUp = false;
+async function lookUp(markets: string[]) {
+  if (lookingUp) return;
+  const now = Date.now();
+  const due = markets.filter((m) => !state.markets.get(m)?.outcome && now - (lookedUp.get(m) ?? 0) > 600_000).slice(0, 2);
+  if (!due.length) return;
+  lookingUp = true;
+  let found = false;
+  try {
+    for (const m of due) {
+      lookedUp.set(m, now);
+      const st = await settledOf(m);
+      if (!st) continue;
+      const settled = load<Record<string, SettledInfo>>(SETTLED_KEY, {});
+      settled[m] = { price: st.price, publishTime: st.publishTime, expiry: st.expiry, late: st.late };
+      save(SETTLED_KEY, settled);
+      const terms = load<Record<string, Terms>>(TERMS_KEY, {});
+      if (!terms[m]) {
+        const t = await recoverTerms(m, st.expiry, st.price);
+        if (t) {
+          terms[m] = t;
+          save(TERMS_KEY, terms);
+        }
+      }
+      found = true;
+    }
+  } catch {
+    // (next time)
+  } finally {
+    lookingUp = false;
+  }
+  if (found) applyHistory();
+}
+/** a market's settlement, from its own last transactions (its settlement is a few before its claims and its closing) */
 async function settledOf(market: string): Promise<Extract<SettleEvent, { kind: "settled" }> | null> {
-  // (the market's last transactions: its settlement is a few before its claims and its closing)
   const sigs = await conn().getSignaturesForAddress(new PublicKey(market), { limit: 25 });
   for (const s of sigs) {
     if (s.err) continue;
@@ -214,96 +377,6 @@ async function settledOf(market: string): Promise<Extract<SettleEvent, { kind: "
     for (const e of settleEvents(tx?.meta?.logMessages)) if (e.kind === "settled" && e.market === market) return e;
   }
   return null;
-}
-async function watchSettlements() {
-  const owner = state.owner;
-  if (!owner || readingSettlements) return;
-  readingSettlements = true;
-  try {
-    const account = userPda(new PublicKey(owner)).toBase58();
-    const sigs = await conn().getSignaturesForAddress(new PublicKey(account), { limit: 30 });
-    const read = new Set(load<string[]>(readKey(owner), []));
-    // oldest first, a few each round (a browser that has never read this account's history catches up over a minute)
-    const fresh = sigs.filter((s) => !s.err && !read.has(s.signature)).reverse().slice(0, 8);
-    for (const s of fresh) {
-      const tx = await conn().getTransaction(s.signature, { maxSupportedTransactionVersion: 0, commitment: "confirmed" });
-      if (!tx) continue; // (not served yet: it is read next round)
-      if (state.owner !== owner) return;
-      const events = settleEvents(tx.meta?.logMessages);
-      for (const e of events) {
-        if (e.kind !== "claimed" || e.user !== account) continue;
-        const known = load<Record<string, KnownLeg>>(legsKey(owner), {})[e.market];
-        const live = state.markets.get(e.market);
-        // the settlement: in the same transaction, on the market account while it exists, else in the market's history
-        let st = events.find((x): x is Extract<SettleEvent, { kind: "settled" }> => x.kind === "settled" && x.market === e.market) ?? null;
-        if (!st && live?.outcome && live.settle) st = { kind: "settled", market: e.market, price: live.settle.price, publishTime: live.settle.publishTime, expiry: live.outcome.expiry, yes: false, late: live.settle.late };
-        if (!st) st = await settledOf(e.market);
-        const terms: Terms | null = known
-          ? { asset: known.asset, side: known.side, strike: known.strike, expiry: known.expiry }
-          : live?.outcome
-            ? { asset: live.outcome.asset, side: live.outcome.side, strike: live.outcome.strike, expiry: live.outcome.expiry }
-            : st
-              ? await recoverTerms(e.market, st.expiry, st.price)
-              : null;
-        if (state.owner !== owner) return;
-        const line = settledLine({ terms, settle: st ? { price: st.price, lag: st.publishTime - st.expiry, late: st.late } : null, held: known?.qty ?? null, payout: e.payout }, { price: fmtPrice, usd: (v) => usd(v, true), when: (ms) => when(ms) });
-        note(e.payout > 0 ? "paid" : "expired", line, s.signature, (s.blockTime ?? Math.floor(Date.now() / 1000)) * 1000);
-      }
-      read.add(s.signature);
-      save(readKey(owner), [...read].slice(-300));
-    }
-  } catch {
-    /* the RPC did not answer: next round */
-  } finally {
-    readingSettlements = false;
-  }
-}
-
-// ── renewals: what the keeper did with the legs that asked to be renewed ────────────────────────────────────────────
-// The program says it in events (ProtectionRolled, RollSkipped), which live in the keeper's transaction logs. They are
-// read only while it matters: a leg with auto-renew on is inside its renewal window (or one that was has just gone).
-const seenRenewals = new Set<string>();
-let watching = new Set<string>();
-async function watchRenewals() {
-  const owner = state.owner;
-  const u = state.user;
-  if (!owner || !u) return;
-  const now = Math.floor(Date.now() / 1000);
-  const near = u.legs.filter((l) => (l.roll ?? 0) > 0 && l.market.expiry > now && l.market.expiry - now < rollWindow(l.market.series) + 600).map((l) => l.market.id);
-  const gone = [...watching].some((id) => !u.legs.some((l) => l.market.id === id));
-  if (!near.length && !gone) return;
-  watching = new Set(near);
-  try {
-    const account = userPda(new PublicKey(owner));
-    const sigs = await conn().getSignaturesForAddress(account, { limit: 12 });
-    const skips = { ...state.skips };
-    let changed = false;
-    for (const s of sigs.reverse()) {
-      if (s.err || seenRenewals.has(s.signature)) continue;
-      seenRenewals.add(s.signature);
-      const tx = await conn().getTransaction(s.signature, { maxSupportedTransactionVersion: 0, commitment: "confirmed" });
-      for (const e of rollEvents(tx?.meta?.logMessages)) {
-        if (e.user !== account.toBase58()) continue;
-        changed = true;
-        if (e.kind === "rolled") {
-          delete skips[e.oldMarket];
-          const next = state.markets.get(e.newMarket)?.outcome;
-          note("rolled", `Protection renewed${next ? ` until ${when(next.expiry * 1000)} at ${fmtPrice(next.asset, next.strike)}` : ""}. Cost ${usd(e.premium, true)}.`, s.signature);
-        } else {
-          // one line in the history per leg and reason, however many times the keeper retries; the row shows the latest
-          const before = skips[e.oldMarket];
-          skips[e.oldMarket] = { reason: e.reason, est: e.est, cap: e.cap, at: (s.blockTime ?? now) * 1000 };
-          if (!before || before.reason !== e.reason) {
-            const m = state.markets.get(e.oldMarket)?.outcome;
-            note("skipped", skippedLine(skips[e.oldMarket], m?.expiry ?? now, now, (x) => usd(x, true), clock), s.signature);
-          }
-        }
-      }
-    }
-    if (changed) set({ skips });
-  } catch {
-    // (a busy RPC: the next slow read tries again)
-  }
 }
 
 async function fast() {
@@ -422,13 +495,13 @@ function helpSettle() {
   for (const m of state.markets.values()) if (m.outcome && m.status === "active" && nowSec >= m.outcome.expiry + 45 && nowSec < m.outcome.expiry + 900 && ask(m.address.toBase58(), null)) break;
 }
 
-/** what changed in the account without this browser doing it: the keeper liquidated a perp. (A settled contract's
- *  payout is read back from the chain with its transaction, by watchSettlements; a leg that went from the account
- *  past its time asks for that reading at once.) */
+/** what changed in the account without this browser doing it (the keeper paid out a contract that ended, or liquidated
+ *  a perp): its transaction is a line in the History, read at once */
 function diff(before: ChainAccount, after: ChainAccount) {
   const now = Math.floor(Date.now() / 1000);
-  if (before.legs.some((l) => l.market.expiry <= now && !after.legs.some((x) => x.market.id === l.market.id))) void watchSettlements();
-  for (const a of ASSETS) if (before.perps[a] && !after.perps[a] && !closing.has(a)) note("liquidated", `${a} ${before.perps[a]!.size > 0 ? "long" : "short"} was liquidated.`);
+  const legGone = before.legs.some((l) => l.market.expiry <= now && !after.legs.some((x) => x.market.id === l.market.id));
+  const perpGone = ASSETS.some((a) => before.perps[a] && !after.perps[a] && !closing.has(a));
+  if (legGone || perpGone) historySoon(300);
 }
 const closing = new Set<Asset>();
 
@@ -538,6 +611,7 @@ async function send(label: string, build: (c: Ctx) => Promise<TransactionInstruc
     freshUntil = Date.now() + 5_000;
     touched();
     void fast();
+    historySoon();
   }
   await fast();
   return signature;
@@ -691,7 +765,15 @@ function followSession() {
   const s = getSigner();
   const owner = s?.address ?? null;
   if (owner === state.owner) return;
-  set({ owner, user: null, wallet: 0, events: owner ? loadEvents(owner) : [] });
+  localLog = owner ? loadEvents(owner) : [];
+  chainEvents = [];
+  hist = null;
+  set({ owner, user: null, wallet: 0, events: localLog, skips: {} });
+  if (owner) {
+    histStore(owner);
+    applyHistory();
+    void readHistory();
+  }
   void fast();
 }
 
