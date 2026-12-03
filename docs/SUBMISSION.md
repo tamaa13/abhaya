@@ -115,6 +115,7 @@ The whole user flow has been run end to end through the web app, every on-chain 
 - **The engine:**
   - a size-weighted book cap on initial protection credit (the one documented review finding);
   - liquidation sized to restore health rather than chosen by the liquidator.
+- **Stop-loss and take-profit orders** on the mark price, reduce-only. Protection keeps a position open through a wick; a stop closes it during one. Traders should be able to hold both.
 - **More assets,** using the same engine.
 
 ## Links

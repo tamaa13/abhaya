@@ -183,8 +183,8 @@ test('auto-roll (program M2): opted-in legs only, inside [T − min(1h, life/4),
   assert.deepEqual(planRolls(accounts, withTarget, T1 - 3601), [], 'before the window');
   assert.deepEqual(planRolls(accounts, withTarget, T1 - 10), [], 'too close to T');
   assert.deepEqual(planRolls(accounts, withTarget, T1 - 600), [
-    { account: 'opt', from: 'old', to: 'n69', contracts: 40 },
-    { account: 'no', from: 'old', to: 'n69', contracts: 25 },
+    { account: 'opt', from: 'old', to: 'n69', contracts: 40, yesHeld: true },
+    { account: 'no', from: 'old', to: 'n69', contracts: 25, yesHeld: false },
   ]);
   // short-lived market: life 40 min → window = last 10 min
   const short = [om({ id: 'h', strike: 69, expiry: T1, side: 'below', createdTs: T1 - 2400 }), om({ id: 'h2', strike: 69, expiry: T2, side: 'below' })];
@@ -305,7 +305,7 @@ test('auto-roll crosses daily → weekly label for continuous cover, never into 
     perp: { marketId: 'SOL-PERP', asset: 'SOL', size: 2, entry: 72, fundingOwed: 0 },
     outcomes: [{ marketId: 'thu', yes: 10, no: 0, rollCap: 0.5 }],
   };
-  assert.deepEqual(planRolls([acct], markets, thu - 600), [{ account: 'a', from: 'thu', to: 'fri', contracts: 10 }]);
+  assert.deepEqual(planRolls([acct], markets, thu - 600), [{ account: 'a', from: 'thu', to: 'fri', contracts: 10, yesHeld: true }]);
   assert.deepEqual(planRolls([acct], markets, thu - 300), [], 'attempts and retries stop at T − 5 min');
 });
 
@@ -370,6 +370,7 @@ test('a skipped roll is retried every tick until T − 5 min, each attempt logge
   const ms = await engine.listMarkets();
   const oldM = ms.find((m) => m.kind === 'outcome' && m.expiry === T1)! as OutcomeMarket;
   Object.assign(oldM, { createdTs: T1 - 86400, openPairs: 16, holders: 2 });
+  await engine.replaceQuotes(oldM.id, [{ side: 'bid', price: 0.99, size: 1000, clientId: 1 }]); // the MM quotes the old book (F11 check)
   const holder: AccountSnapshot = { address: 'u', owner: 'x', collateral: 100, outcomes: [{ marketId: oldM.id, yes: 16, no: 0, rollCap: 5 }] };
   const wrapped = { ...engine, listMarkets: async () => ms, listAccounts: async () => [holder] };
   const prices = { get: async (a: 'SOL' | 'BTC') => ({ price: a === 'SOL' ? 72 : 59750, conf: 0.02, publishTime: clock, source: 'sponsored' as const }) };
@@ -417,6 +418,7 @@ test('deterministic roll skips (cap, collateral) back off to every 5 min, then e
     const ms = await engine.listMarkets();
     const old = ms.find((m) => m.kind === 'outcome' && m.expiry === T)! as OutcomeMarket;
     Object.assign(old, { createdTs: T - 86400, openPairs: 16, holders: 2 });
+    await engine.replaceQuotes(old.id, [{ side: 'bid', price: 0.99, size: 1000, clientId: 1 }]); // the MM quotes the old book (F11 check)
     const holder: AccountSnapshot = { address: 'u', owner: 'x', collateral: 0.014, outcomes: [{ marketId: old.id, yes: 16, no: 0, rollCap: 5 }] };
     const wrapped = { ...engine, listMarkets: async () => ms, listAccounts: async () => [holder] };
     const prices = { get: async (a: 'SOL' | 'BTC') => ({ price: a === 'SOL' ? 72 : 59750, conf: 0.02, publishTime: clock, source: 'sponsored' as const }) };
@@ -434,4 +436,59 @@ test('deterministic roll skips (cap, collateral) back off to every 5 min, then e
     assert.ok(Math.abs(early - expectEarly) <= 1, `${label}: ${early} attempts before T − 35 min (expected ~${expectEarly})`);
     assert.ok(late >= 53 && late <= 56, `${label}: every tick in the last 30 min (${late})`);
   }
+});
+
+test('F11 (PM, 3 Dec): no auto-roll for the 10-minute series; no roll after the MM pulls the book (T - 135 s); a roll is held while the old book cannot absorb the leg at the close limit', async () => {
+  const { simEngine } = await import('../src/chain/sim.ts');
+  const { keeperTick, newRollStats } = await import('../src/keeper/tick.ts');
+  const { closeLiquidity } = await import('../src/keeper/risk.ts');
+  // 1. the 10-minute series is never rolled, and says so once
+  const T = Date.UTC(2026, 11, 3, 7, 30) / 1000;
+  const ten = [om({ id: 'd1', strike: 66.4, expiry: T, side: 'below', series: 'demo-10m', createdTs: T - 600 }), om({ id: 'd2', strike: 66.4, expiry: T + 600, side: 'below', series: 'demo-10m' })];
+  const acct: AccountSnapshot = { address: 'a', owner: 'x', collateral: 100, outcomes: [{ marketId: 'd1', yes: 92, no: 0, rollCap: 66.24 }] };
+  const skipped: Array<{ account: string; from: string; reason: string }> = [];
+  assert.deepEqual(planRolls([acct], ten, T - 100, undefined, skipped), []);
+  assert.equal(skipped.length, 1);
+  assert.match(skipped[0]!.reason, /10-minute/);
+  // 2. a short daily-style window: no roll in the last 135 s (the MM pulls at T - 120)
+  const T8 = Date.UTC(2026, 11, 3, 8) / 1000;
+  const short = [om({ id: 's1', strike: 69, expiry: T8, side: 'below', createdTs: T8 - 800 }), om({ id: 's2', strike: 69, expiry: T8 + 86400, side: 'below' })];
+  const acc2: AccountSnapshot = { address: 'b', owner: 'x', collateral: 100, outcomes: [{ marketId: 's1', yes: 5, no: 0, rollCap: 1 }] };
+  assert.equal(planRolls([acc2], short, T8 - 150).length, 1, 'window open (life/4 = 200 s), MM still quoting');
+  assert.deepEqual(planRolls([acc2], short, T8 - 130), [], 'after T - 135 s: the MM has pulled or is about to');
+  // 3. liquidity check
+  const book = { bids: [{ price: 0.58, size: 150 }, { price: 0.57, size: 250 }], asks: [{ price: 0.68, size: 150 }] };
+  assert.equal(closeLiquidity(book, true, 58, 92), true, '150 bid at 58c >= 92 contracts');
+  assert.equal(closeLiquidity(book, true, 60, 92), false, 'no bid at the 60c limit');
+  assert.equal(closeLiquidity(book, false, 70, 92), true, 'NO leg: buys from asks at <= limit');
+  assert.equal(closeLiquidity(book, false, 66, 92), false);
+  // 4. in the tick: held (logged once) while the old book has no bid, rolled once the MM quotes it
+  const T1 = Date.UTC(2026, 11, 3, 8) / 1000;
+  let clock = T1 - 600;
+  const engine = simEngine({ now: () => clock });
+  await engine.createOutcomeMarkets([
+    { asset: 'SOL', side: 'below', strike: 64.8, expiry: T1, series: 'protect-daily' },
+    { asset: 'SOL', side: 'below', strike: 64.8, expiry: T1 + 86400, series: 'protect-weekly' },
+  ]);
+  const ms = await engine.listMarkets();
+  const oldM = ms.find((m) => m.kind === 'outcome' && m.expiry === T1)! as OutcomeMarket;
+  Object.assign(oldM, { createdTs: T1 - 86400, openPairs: 16, holders: 1 });
+  const holder: AccountSnapshot = { address: 'u', owner: 'x', collateral: 100, outcomes: [{ marketId: oldM.id, yes: 16, no: 0, rollCap: 5 }] };
+  let rolls = 0;
+  const wrapped = { ...engine, listMarkets: async () => ms, listAccounts: async () => [holder], rollProtection: async (...x: Parameters<typeof engine.rollProtection>) => ((rolls += 1), engine.rollProtection(...x)) };
+  const prices = { get: async (a: 'SOL' | 'BTC') => ({ price: a === 'SOL' ? 72 : 59750, conf: 0.02, publishTime: clock, source: 'sponsored' as const }) };
+  const settlement = { resolve: async () => ({ status: 'wait' as const, publishTime: clock }) };
+  const warns: string[] = [];
+  const log = { debug() {}, info() {}, warn: (m: string) => warns.push(m), error() {} };
+  const rollStats = newRollStats(clock);
+  const tick = () => keeperTick({ engine: wrapped, prices, settlement, log, assets: ['SOL'] as const, series: [], rollStats, closeSuperseded: false }, clock);
+  await tick();
+  clock += 30;
+  await tick();
+  assert.equal(rolls, 0, 'held: no bid on the old book');
+  assert.equal(warns.filter((m) => m.startsWith('roll held')).length, 1, 'logged once');
+  await engine.replaceQuotes(oldM.id, [{ side: 'bid', price: 0.99, size: 1000, clientId: 1 }]);
+  clock += 30;
+  await tick();
+  assert.equal(rolls, 1, 'rolled once the old leg can be closed');
 });
