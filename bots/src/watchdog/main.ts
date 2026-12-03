@@ -13,9 +13,9 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { logger } from '../lib/log.ts';
 import { svcStarted, svcState } from '../lib/svcState.ts';
-import { evaluate, transitions } from './check.ts';
+import { evaluate, STALE_SEC, transitions } from './check.ts';
 import type { Condition, NoAskState, SvcStatus } from './check.ts';
-import { booksWithoutAsk } from './books.ts';
+import { booksWithoutAsk, trackEmpty } from './books.ts';
 import { PublicKey } from '@solana/web3.js';
 import type { Connection } from '@solana/web3.js';
 import type { Asset } from '@abhaya/shared';
@@ -38,6 +38,7 @@ let expiredSince: number | undefined;
 // On-chain book liveness (read-only; books.ts). Every BOOKS_EVERY_MS: markets, live asks, spot.
 const BOOKS_EVERY_MS = Number(process.env.WATCHDOG_BOOKS_EVERY_MS ?? 60_000);
 const noAsk: { protection?: NoAskState; hourly?: NoAskState } = {};
+const emptySince: { protection: Map<string, number>; hourly: Map<string, number> } = { protection: new Map(), hourly: new Map() };
 let lastBooks = 0;
 let mmLastTxOnChain: number | undefined;
 let mmPubkey: PublicKey | null = null;
@@ -77,7 +78,9 @@ async function checkBooks(): Promise<void> {
   for (const a of ['SOL', 'BTC'] as const) sigma[a] = await e.getSigma(a).catch(() => undefined);
   const r = booksWithoutAsk(markets, live, spot, now, sigma);
   for (const what of ['protection', 'hourly'] as const) {
-    if (r[what].length) noAsk[what] = { since: noAsk[what]?.since ?? now, books: r[what] };
+    const t = trackEmpty(emptySince[what], r[what], now, STALE_SEC);
+    emptySince[what] = t.since;
+    if (t.persistent.length) noAsk[what] = { since: t.earliest!, books: t.persistent };
     else delete noAsk[what];
   }
   svcState({ booksCheckedAt: now, protectionNoAsk: r.protection.length, hourlyNoAsk: r.hourly.length, noAskPossible: r.noAskPossible ?? 0 });
