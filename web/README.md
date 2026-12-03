@@ -53,6 +53,13 @@ NEXT_PUBLIC_ABHAYA_CLIENT=devnet ABHAYA_DIST_DIR=.next-devnet pnpm exec next dev
 node --import tsx scripts/devnet-smoke.ts http://localhost:3201   # a 0-SOL owner through the relay, on devnet
 ```
 
+The relay's fee payer is the keypair file named by `ABHAYA_FEE_PAYER_PATH`. On a host with no files it is given as
+`ABHAYA_FEE_PAYER_SECRET`, the same content as a string (the JSON array of the keypair's 64 bytes), read only when the
+path is not set, so a wrong path fails visibly and never switches keys quietly (`src/lib/server/payer.ts`, tested).
+Neither is logged or returned; a failure logs its reason, never what was read. The deployed build (Vercel, root
+directory `web`, branch `main`) sets `NEXT_PUBLIC_ABHAYA_CLIENT=devnet`, `NEXT_PUBLIC_PRIVY_APP_ID`, `ABHAYA_RPC_URL`
+and `ABHAYA_FEE_PAYER_SECRET`.
+
 ### The devnet client
 
 - **Reads** go through `/api/rpc`, a proxy to the server's RPC endpoint (its URL can hold an API key, so it never

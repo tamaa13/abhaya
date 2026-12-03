@@ -1,9 +1,11 @@
 import "server-only";
 // Server-side Solana access: the RPC endpoint (its URL may carry an API key, so it never reaches the browser) and the
-// relay's fee-payer keypair (read from a file outside the repo; never logged, never returned).
+// relay's fee-payer keypair (from a file outside the repo, or on a host without files from an environment variable:
+// lib/server/payer.ts; never logged, never returned).
 
 import { readFileSync } from "node:fs";
-import { Connection, Keypair } from "@solana/web3.js";
+import { Connection, type Keypair } from "@solana/web3.js";
+import { feePayerFrom } from "./payer";
 
 export const rpcUrl = () => process.env.ABHAYA_RPC_URL || "https://api.devnet.solana.com";
 
@@ -11,15 +13,16 @@ let conn: Connection | null = null;
 export const connection = () => (conn ??= new Connection(rpcUrl(), "confirmed"));
 
 let payer: Keypair | null | undefined;
-/** the relay's keypair, or null when ABHAYA_FEE_PAYER_PATH is not set or unreadable (the relay then answers 503) */
+/**
+ * The relay's keypair: the file named by ABHAYA_FEE_PAYER_PATH, or when that is not set the keypair in
+ * ABHAYA_FEE_PAYER_SECRET (a JSON array of its 64 bytes). null when neither is set or what is there is not a keypair
+ * (the relay then answers 503). Looked up once per process. What is logged on a failure is the reason only.
+ */
 export function feePayer(): Keypair | null {
   if (payer !== undefined) return payer;
-  try {
-    const path = process.env.ABHAYA_FEE_PAYER_PATH;
-    payer = path ? Keypair.fromSecretKey(Uint8Array.from(JSON.parse(readFileSync(path, "utf8")) as number[])) : null;
-  } catch {
-    payer = null;
-  }
+  const r = feePayerFrom({ ABHAYA_FEE_PAYER_PATH: process.env.ABHAYA_FEE_PAYER_PATH, ABHAYA_FEE_PAYER_SECRET: process.env.ABHAYA_FEE_PAYER_SECRET }, (path) => readFileSync(path, "utf8"));
+  if (r.problem) console.warn(`[relay] no fee payer: ${r.problem}`);
+  payer = r.keypair;
   return payer;
 }
 
