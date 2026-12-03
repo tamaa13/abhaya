@@ -18,7 +18,7 @@ export function chartLegend(tf: Tf, series: { status: "loading" | "ok" | "none";
   const size = tf === "1D" ? "Daily candles (UTC days)" : `${cap(word)} candles`;
   const history =
     series.status === "loading"
-      ? `${size}: reading the history`
+      ? size // (on their way: the plot shows it, with candles building themselves; no sentence says it)
       : series.status === "none" || !series.source
         ? "Price history is unavailable right now: the chart starts from when this page was opened"
         : series.kind === "prices"

@@ -301,6 +301,17 @@ heads with the heading on the left in the display face and a short line on the r
 mock of the product, half-and-half panels, a questions accordion, a closing line with two buttons, and a footer of
 four link columns (`src/components/site/`, and `band`, `frame`, `cross`, `dots` in `globals.css`).
 
+**Waiting** is drawn, not written (Tama, 3 Dec 2026: no sentence on the screen while something loads, and no
+spinner). One kit, `src/components/ui/Loading.tsx`, in the motif of the landing's opening, small candles whose pins
+extend and whose bodies grow one after another: `ChartSkeleton` where a chart's candles will be (the Trade chart with
+no candles yet; the Pro screen while its code arrives, or before the page's script runs for a browser that chose
+Pro); `CandleLoader`, three small candles in a line of text (a button that is sending, earlier candles being read,
+another candle size being read while the previous one stays dimmed); `Skel` and `SkelRows`, bars where figures and
+rows will be (the ticket's figures and the big price before the price is read, Markets' ladders before they are
+read, Portfolio before the account is read: an account that has not been read is marked `loading` and its figures
+are bars, not $0.00). Each is the size of what replaces it, so nothing moves when it does; each says what it stands
+for to a screen reader only; with reduced motion nothing moves. A failure still says so in words, with Retry.
+
 **Light and dark**, for the whole site (`src/lib/theme.ts`, tested). One choice, made with the moon or sun in either
 header and kept in the browser. Until it is made, the landing and the docs are light and the app (Trade, Markets,
 Portfolio) follows the system. A script in the document's head applies it before the first paint, so no page comes up

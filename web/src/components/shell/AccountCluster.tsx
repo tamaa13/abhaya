@@ -4,6 +4,7 @@ import { Button, Label, Status } from "@/components/ui";
 import { CLIENT_MODE, client, useAccount, useChainStale } from "@/lib/client";
 import { shortAddr, usd } from "@/lib/format";
 import { requestSignIn, signOut, useSession } from "@/lib/session";
+import { CandleLoader, Skel } from "@/components/ui/Loading";
 
 /** The header's right side: the network, the USDC in your wallet, the faucet, and who you are (or the way to sign in). */
 export function AccountCluster() {
@@ -55,10 +56,12 @@ export function AccountCluster() {
       {session.status === "in" && (
         <>
           <span className="tabular text-[14px] text-fg max-sm:hidden">
-            {usd(account.wallet, true)} <span className="text-fg-2">in wallet</span>
+            {/* (not read yet: a bar where the figure will be, not $0.00) */}
+            {account.loading ? <Skel w="7ch" /> : usd(account.wallet, true)} <span className="text-fg-2">in wallet</span>
           </span>
           <button type="button" onClick={drip} disabled={busy} className="ulink text-[14px] text-fg disabled:opacity-50">
-            {busy ? "Sending…" : "Faucet"}
+            Faucet
+            {busy && <CandleLoader label="Sending test USDC" size={12} className="ml-1.5" />}
           </button>
         </>
       )}

@@ -60,6 +60,9 @@ export type AccountState = {
   /** devnet: what the account still owes after a liquidation left it short and the shortfall was covered for it. Repaid first from what its outcome positions pay out. Absent when there is none. */
   debt?: number;
   events: AccountEvent[];
+  /** signed in, and the account has not been read yet: its figures are not known (they are not zero). Pages draw
+   *  them as on their way (components/ui/Loading.tsx), not as $0.00. */
+  loading?: boolean;
 };
 
 /** What a perp market says about itself besides its book. On devnet every field is read from the market's account. */

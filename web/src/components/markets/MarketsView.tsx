@@ -9,6 +9,7 @@ import { PROTECT_OFFSETS, isActiveRung } from "@abhaya/shared";
 import Link from "next/link";
 import { useMemo, useRef, useState } from "react";
 import { Arrow, Button, Label, Rule, Segmented, Status } from "@/components/ui";
+import { CandleLoader, Skel } from "@/components/ui/Loading";
 import { client, outcomeDeposit, protectionOf, settleState, summarize, useAccount, useVenue } from "@/lib/client";
 import { cx } from "@/lib/cx";
 import { ASSETS, type Asset } from "@/lib/engine/params";
@@ -128,8 +129,8 @@ export function MarketsView() {
   else if (!sel || !chosen) action = { label: "Pick Yes or No on a line", hint: "Each line is one contract. Tap its Yes or No price." };
   else if (!levels.length) action = { label: "No offer on that side right now", hint: "The market maker is not quoting this side. Try the other, or another line." };
   else if (buy.contracts < 1) action = { label: "Enter an amount", hint: `One contract costs ${cents(levels[0].price)}.` };
-  else if (account.wallet < deposit - 1e-6) action = { label: busy ? "Sending test USDC…" : "Get test USDC", onClick: busy ? undefined : drip, hint: `This costs ${usd(buy.cost, true)}. Your wallet holds ${usd(account.wallet, true)}.` };
-  else action = { label: busy ? "Buying…" : `Buy ${sel.pick === "yes" ? "Yes" : "No"} for ${usd(buy.cost, true)}`, onClick: busy ? undefined : () => submit(chosen.market) };
+  else if (account.wallet < deposit - 1e-6) action = { label: busy ? "Sending test USDC" : "Get test USDC", onClick: busy ? undefined : drip, hint: `This costs ${usd(buy.cost, true)}. Your wallet holds ${usd(account.wallet, true)}.` };
+  else action = { label: busy ? "Buying" : `Buy ${sel.pick === "yes" ? "Yes" : "No"} for ${usd(buy.cost, true)}`, onClick: busy ? undefined : () => submit(chosen.market) };
 
   const line = (r: Row, name: React.ReactNode) => (
     <div key={r.market.id} className="grid grid-cols-[minmax(0,1fr)_5.5rem_5.5rem] items-center gap-x-3 border-b border-rule py-2 sm:grid-cols-[minmax(0,1fr)_8rem_8rem]">
@@ -153,13 +154,15 @@ export function MarketsView() {
       })}
     </div>
   );
-  /** a line that is not read yet: the same cells at the same height, a dash in each */
+  /** a line that is not read yet: the same cells at the same height, a bar where each figure will be (ui/Loading) */
   const blank = (key: number) => (
     <div key={key} aria-hidden className="grid grid-cols-[minmax(0,1fr)_5.5rem_5.5rem] items-center gap-x-3 border-b border-rule py-2 sm:grid-cols-[minmax(0,1fr)_8rem_8rem]">
-      <span className="text-[17px] font-medium tracking-[-0.02em] text-fg-3">—</span>
+      <span className="text-[17px] font-medium tracking-[-0.02em]">
+        <Skel w={`${9 + ((key * 3) % 4)}ch`} wave={key} />
+      </span>
       {(["yes", "no"] as const).map((p) => (
-        <span key={p} className="tabular flex h-11 items-center border border-rule px-3 text-[16px] font-medium text-fg-3">
-          —
+        <span key={p} className="tabular flex h-11 items-center border border-rule px-3 text-[16px] font-medium">
+          <Skel w="3ch" wave={key} />
         </span>
       ))}
     </div>
@@ -214,7 +217,11 @@ export function MarketsView() {
             </p>
             {LADDERS.map((series) => (
               <div key={series} className="mt-6 border-t border-rule-strong">
-                {head(<>{TERM[series]} · ends — · — left</>)}
+                {head(
+                  <>
+                    {TERM[series]} · <Skel w="18ch" />
+                  </>,
+                )}
                 {Array.from({ length: rungsOf(asset) }, (_, k) => blank(k))}
               </div>
             ))}
@@ -258,7 +265,7 @@ export function MarketsView() {
               </>
             ) : (
               <>
-                Closes — · — left · {asset} now —
+                <Skel w="30ch" />
               </>
             ),
           )}
@@ -343,6 +350,7 @@ export function MarketsView() {
         {levels.length > 0 && take(levels, Infinity).filled <= buy.contracts && buy.contracts > 0 && <p className="mt-2 text-[12px] leading-snug text-fg-2">That is everything on offer on this side right now.</p>}
         <Button full arrow className="mt-5" onClick={action.onClick} disabled={!action.onClick || busy}>
           {action.label}
+          {busy && <CandleLoader label={null} className="ml-2.5" />}
         </Button>
         {/* (two lines kept for the hint: the lines under it do not move when the session is known or the pick changes) */}
         <p className="mt-2.5 min-h-[2lh] text-[13px] leading-snug text-fg-2">{action.hint}</p>
