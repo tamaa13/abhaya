@@ -8,7 +8,7 @@
 import { BN } from "@anchor-lang/core";
 import { Connection, PublicKey, type TransactionInstruction } from "@solana/web3.js";
 import { configPda, ORDER_SIDE, ORDER_TYPE, OUTCOME_MAX_TICKS, OUTCOME_TICK, userPda } from "@/lib/chain/program";
-import { assetRisk, chainMarket, liveMarket, programFor, type AssetRisk, type ChainMarket, type ChainOrder } from "@/lib/chain/read";
+import { assetRisk, chainMarket, liveMarket, owed, programFor, type AssetRisk, type ChainMarket, type ChainOrder } from "@/lib/chain/read";
 import { ExpiredError, RefusedError, relayDeps, sendThroughRelay } from "@/lib/chain/send";
 import { assemble, deposit as depositIx, initUser, makersFor, marginAccounts, placeOrder, placeProtected, setAutoRoll, type Ctx, type OrderArgs } from "@/lib/chain/tx";
 import type { OutcomeMarket } from "@/lib/venue/sim";
@@ -46,10 +46,14 @@ export type ProState = {
   funding: Record<Asset, FundingPoint[]>;
   /** perp market units, from Config */
   units: Partial<Record<Asset, { tick: number; lotsPerUnit: number; perpMarket: string }>>;
+  /** per open perp: funding and socialized loss it owes that the program has not yet taken from collateral (USDC; negative = it is owed) */
+  owedNow: Partial<Record<Asset, number>>;
+  /** per perp market: the last funding rate (ppm per hour) and when it was cranked (unix s) */
+  lastFunding: Partial<Record<Asset, { ratePpm: number; at: number }>>;
   error: string | null;
 };
 
-let state: ProState = { ready: false, owner: null, orders: [], fills: { SOL: [], BTC: [] }, funding: { SOL: [], BTC: [] }, units: {}, error: null };
+let state: ProState = { ready: false, owner: null, orders: [], fills: { SOL: [], BTC: [] }, funding: { SOL: [], BTC: [] }, units: {}, owedNow: {}, lastFunding: {}, error: null };
 let version = 0;
 const subs = new Set<() => void>();
 const set = (patch: Partial<ProState>) => {
@@ -101,11 +105,22 @@ async function pollOrders() {
   if (infos[0]) raw.push({ key: keys[0], data: infos[0].data as Buffer });
   if (infos[1]) raw.push({ key: keys[1], data: infos[1].data as Buffer });
   mine = { legMarkets: [], perps: [], legAssets: [], exists: false };
+  const owedNow: ProState["owedNow"] = {};
+  const lastFunding: ProState["lastFunding"] = {};
+  for (const [i, a] of ASSETS.entries()) {
+    if (!infos[i]) continue;
+    const pm = p.coder.accounts.decode("market", infos[i]!.data);
+    lastFunding[a] = { ratePpm: num(pm.lastFundingRatePpm), at: num(pm.lastFundingTs) };
+  }
   if (user && infos[2]) {
     const u = p.coder.accounts.decode("userAccount", infos[2].data);
     mine.exists = true;
-    u.perps.forEach((pp: { baseLots: unknown; openBidLots: unknown; openAskLots: unknown }, i: number) => {
-      if (num(pp.baseLots) !== 0) mine.perps.push(ASSETS[i]);
+    u.perps.forEach((pp: { baseLots: unknown; fundingSnapshot: unknown }, i: number) => {
+      const lots = num(pp.baseLots);
+      if (lots === 0) return;
+      mine.perps.push(ASSETS[i]);
+      const pm = next.get(keys[i].toBase58());
+      if (pm) owedNow[ASSETS[i]] = owed(lots, num(pp.fundingSnapshot), num(u.lossSnapLong[i]), num(u.lossSnapShort[i]), pm);
     });
     for (const l of u.legs) {
       const k = l.market.toBase58();
@@ -141,7 +156,7 @@ async function pollOrders() {
       take("ask", m.asks, m.askCount);
     }
   }
-  set({ ready: true, owner, orders, error: null });
+  set({ ready: true, owner, orders, owedNow, lastFunding, error: null });
 }
 
 // ── events from the perp markets' transactions: fills and funding ───────────────────────────────────────────────────
