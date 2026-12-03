@@ -41,6 +41,8 @@ export interface MmDeps {
   staleHoldSec?: number;
   /** Markets requoted in parallel (default 4). */
   concurrency?: number;
+  /** Near-expiry price changes sent per tick, worst-priced first (default 10); refreshes and fills always go. */
+  maxNearChangesPerTick?: number;
 }
 
 export interface MmState {
@@ -174,7 +176,7 @@ export async function mmTick(d: MmDeps, s: MmState, wallNow: number, markets: re
   const freshQuote = async (a: Asset): Promise<Quote | null> => {
     const t = d.clock() ?? wallNow;
     const c = freshAt.get(a);
-    if (c && t - c.at < 2) return c.q;
+    if (c && t - c.at < 4) return c.q;
     let q: Quote | null = null;
     try {
       const x = await d.prices.get(a);
@@ -434,7 +436,16 @@ export async function mmTick(d: MmDeps, s: MmState, wallNow: number, markets: re
   actions.sort((x, y) => x.cls - y.cls || y.age - x.age || (expiryOf.get(x.id) ?? 0) - (expiryOf.get(y.id) ?? 0));
   const perps = actions.filter((a) => a.perp);
   // F10 (PM, 3 Dec): near-expiry books right after the perps, biggest mispricing first, each priced at send.
-  const near = actions.filter((a) => !a.perp && a.cls === 0).sort((x, y) => (y.mis ?? 0) - (x.mis ?? 0));
+  // Bounded (3 Dec 08:11Z): before the daily 08:00Z expiry ~33 books are near-expiry at once and
+  // ticks ran 115-122 s. At most maxNearChangesPerTick price changes per tick, worst-priced first;
+  // refreshes (else they lapse) and empty books always go; the rest wait a tick, and the
+  // between-sends model-cross check still re-prices any that become wrong.
+  const nearAll = actions.filter((a) => !a.perp && a.cls === 0).sort((x, y) => (y.mis ?? 0) - (x.mis ?? 0));
+  const nearMust = nearAll.filter((a) => a.refresh || a.fill || !a.near);
+  const nearChanges = nearAll.filter((a) => !(a.refresh || a.fill || !a.near));
+  const nearCap = d.maxNearChangesPerTick ?? 10;
+  const near = [...nearMust, ...nearChanges.slice(0, nearCap)].sort((x, y) => (y.mis ?? 0) - (x.mis ?? 0));
+  if (nearChanges.length > nearCap) r.deferred = (r.deferred ?? 0) + nearChanges.length - nearCap;
   const fills = actions.filter((a) => !a.perp && a.fill && a.cls !== 0);
   const keepAlive = actions.filter((a) => !a.perp && a.refresh && a.cls !== 0).sort((x, y) => (x.lifeLeft ?? 0) - (y.lifeLeft ?? 0));
   const rest = [...fills, ...keepAlive, ...actions.filter((a) => !a.perp && !a.fill && !a.refresh && a.cls !== 0)];
@@ -444,7 +455,7 @@ export async function mmTick(d: MmDeps, s: MmState, wallNow: number, markets: re
   const allowed = Math.max(budget, Math.min(d.catchUpPerTick ?? 30, refreshes));
   const sent = rest.slice(0, allowed);
   const queue = [...perps, ...near, ...sent.filter((a) => a.fill), ...sent.filter((a) => a.refresh), ...sent.filter((a) => !a.fill && !a.refresh)];
-  if (rest.length > allowed) r.deferred = rest.length - allowed;
+  if (rest.length > allowed) r.deferred = (r.deferred ?? 0) + rest.length - allowed;
   // F10 fast-market rule: between sends, a resting near-expiry book whose spot moved more than
   // 2 sigma of its remaining time since it was priced goes to the front and is re-priced.
   const pending = new Set(queue.map((a) => a.id)); // still waiting to be sent

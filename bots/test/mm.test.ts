@@ -753,3 +753,23 @@ test('F10 replay of a 07:00-07:05Z-shaped sell-off (SOL -1% in 5 min): 10-minute
   assert.ok(under <= 60, `ask under model: ${under} book-seconds`);
   assert.ok(worst < 0.08, `worst ${worst.toFixed(3)}`);
 });
+
+test('bounded near-expiry sends (3 Dec 07:52-08:00Z, 115-122 s ticks): at most 10 near-expiry price changes per tick, worst-priced first; the rest wait a tick', async () => {
+  const { simEngine } = await import('../src/chain/sim.ts');
+  const { mmTick, newMmState } = await import('../src/mm/tick.ts');
+  const quiet = { debug() {}, info() {}, warn() {}, error() {} };
+  const t0 = Date.UTC(2026, 11, 3, 7, 50) / 1000;
+  const sim = simEngine({ now: () => t0 });
+  const T = t0 + 600; // the daily expiry: everything near-expiry
+  await sim.createOutcomeMarkets(Array.from({ length: 30 }, (_, i) => ({ asset: 'SOL' as const, side: 'above' as const, strike: Number((66 + i * 0.1).toFixed(1)), expiry: T, series: 'predict-hourly' as const })));
+  const ms = (await sim.listMarkets()).filter((m) => m.kind === 'outcome');
+  let px = 67.4;
+  const prices = { get: async (a: 'SOL' | 'BTC') => ({ price: a === 'SOL' ? px : 59750, conf: 0.01, publishTime: t0, source: 'sponsored' as const }) };
+  const st = newMmState();
+  const deps = { engine: sim, prices, log: quiet, assets: ['SOL'] as const, clock: () => t0, quoteTtlSec: { perp: 180, outcome: 600, near: 150 }, minRequoteSec: { perp: 0, outcome: 0 } };
+  await mmTick(deps, st, t0, ms); // first placement: empty books are fills, all go
+  px = 67.46; // every near-money book changes
+  const r = await mmTick(deps, st, t0, ms);
+  assert.ok(r.requoted <= 10, `requoted ${r.requoted}`);
+  assert.ok((r.deferred ?? 0) > 0);
+});
