@@ -2,7 +2,7 @@
 // are offered, and when the hidden test-wallet button shows.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { KNOWN_WALLETS, browseLink, cleanCode, explainSignIn, looksLikePhone, pageToOpen, testWalletAllowed, toBase64, validEmail, walletChoices, walletRows } from "./signin";
+import { KNOWN_WALLETS, browseLink, cleanCode, errorDetails, explainSignIn, looksLikePhone, pageToOpen, refusedWithoutAsking, siwsInput, siwsText, solanaAccount, testWalletAllowed, toBase64, validEmail, walletChoices, walletRows } from "./signin";
 
 /** an error shaped like the sign-in SDK's: a message, its own code, sometimes an HTTP status */
 const sdk = (message: string, privyErrorCode?: string, status?: number) => Object.assign(new Error(message), { privyErrorCode, status });
@@ -62,8 +62,20 @@ test("sign-in: a wallet's failure names the wallet and says what is known, no mo
   // its approval window is already open for an earlier request
   assert.match(explainSignIn(phantom(-32002, "Requested resource not available"), "wallet", { wallet: "Phantom", during: "connect" }), /^Phantom already has a request open\./);
   assert.match(explainSignIn(phantom(4100, "The requested method and/or account has not been authorized by the user."), "wallet", { wallet: "Phantom", during: "sign" }), /^Phantom has not allowed this site yet\./);
-  assert.match(explainSignIn(phantom(-32000, "Invalid input"), "wallet", { wallet: "Phantom", during: "sign" }), /^Phantom could not sign the sign-in message\./);
-  assert.match(explainSignIn(new Error("the wallet shared no account"), "wallet", { wallet: "Backpack", during: "connect" }), /^Backpack shared no account\./);
+  // -32000: by Phantom's documentation, a message that reads as a sign-in and fails its check is refused unshown
+  assert.equal(explainSignIn(phantom(-32000, "Invalid input"), "wallet", { wallet: "Phantom", during: "sign" }), "Phantom refused the sign-in message before showing it to you. Nothing you did: use email or Google for now.");
+  assert.match(explainSignIn(phantom(-32601, "Method not found"), "wallet", { wallet: "Phantom", during: "sign" }), /^Phantom could not sign the sign-in message\./);
+  // what the dialog itself found in what the wallet handed over: each has its own sentence, none is the catch-all
+  assert.equal(explainSignIn(new Error("the wallet shared no account"), "wallet", { wallet: "Backpack", during: "connect" }), "Backpack connected but shared no account. Open Backpack, choose an account, then try again.");
+  assert.equal(explainSignIn(new Error("no Solana account"), "wallet", { wallet: "MetaMask", during: "connect" }), "MetaMask shared no Solana account. Switch to a Solana account in MetaMask, then try again.");
+  assert.match(explainSignIn(new Error("signed with another account"), "wallet", { wallet: "Phantom", during: "sign" }), /^Phantom signed with a different account/);
+  // the reference wallets' own words when the account they are handed is not the one they hold
+  assert.match(explainSignIn(new Error("invalid account"), "wallet", { wallet: "Phantom", during: "sign" }), /^Phantom did not accept the account/);
+  assert.match(explainSignIn(new Error("not connected"), "wallet", { wallet: "Phantom", during: "sign" }), /^Phantom did not accept the account/);
+  // the sign-in service already has a session for this browser
+  assert.equal(explainSignIn(new Error("User already authenticated"), "wallet", { wallet: "Phantom", during: "service" }), "This browser is already signed in. Reload the page.");
+  // anything else while signing is said as not signed, not as "did not connect"
+  assert.equal(explainSignIn(new TypeError("x is not iterable"), "wallet", { wallet: "Phantom", during: "sign" }), "Phantom did not sign the sign-in message. Try again, or use email.");
   // the wallet did its part and the sign-in service did not take the signature
   assert.match(explainSignIn(sdk("Invalid signature", "invalid_data", 400), "wallet", { wallet: "Phantom", during: "service" }), /not accepted by the sign-in service/);
   assert.match(explainSignIn(new TypeError("Failed to fetch"), "wallet", { wallet: "Phantom", during: "service" }), /cannot be reached/);
@@ -182,6 +194,109 @@ test("sign-in: a phone or a tablet is told from a computer", () => {
   assert.equal(looksLikePhone("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36", 0), false);
   // a Windows laptop with a touch screen is still a computer: extensions live there
   assert.equal(looksLikePhone("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36", 10), false);
+});
+
+test("sign-in: only a wallet that is on Solana, connects and signs messages there is listed", () => {
+  const sol = { "standard:connect": {}, "solana:signMessage": {}, "solana:signIn": {} };
+  // a wallet for Ethereum that announces itself the same way: it cannot sign in here
+  const evmOnly = { name: "MetaMask", features: { "standard:connect": {}, "eip155:signMessage": {} }, chains: ["eip155:1"] };
+  // the same wallet when it does hold Solana
+  const withSolana = { name: "MetaMask", features: sol, chains: ["eip155:1", "solana:mainnet"] };
+  const phantom = { name: "Phantom", features: sol, chains: ["solana:mainnet", "solana:devnet", "solana:testnet", "solana:localnet"] };
+  // a wallet's entry for another chain under the same name (Phantom announces one per chain it holds)
+  const phantomSui = { name: "Phantom", features: { "standard:connect": {}, "sui:signTransaction": {} }, chains: ["sui:mainnet"] };
+  assert.deepEqual(
+    walletChoices([evmOnly, phantomSui, phantom]).map((w) => w.chains[0]),
+    ["solana:mainnet"],
+    "the Ethereum wallet and the other chain's entry are not listed; Phantom's Solana entry is",
+  );
+  assert.deepEqual(
+    walletChoices([withSolana, phantom]).map((w) => w.name),
+    ["Phantom", "MetaMask"],
+  );
+  // on Solana but cannot sign a message; signs but says no chain; says it is on Solana by a chain that is not a word
+  assert.deepEqual(walletChoices([{ name: "A", features: { "standard:connect": {} }, chains: ["solana:mainnet"] }]), []);
+  assert.deepEqual(walletChoices([{ name: "B", features: sol }]), []);
+  assert.deepEqual(walletChoices([{ name: "C", features: sol, chains: [] }]), []);
+  assert.deepEqual(walletRows([evmOnly], { phone: false, page: "https://x.example/", origin: "https://x.example" }).map((r) => r.kind + " " + r.name), ["get Phantom", "get Solflare"]);
+});
+
+test("sign-in: the account signed in with is the wallet's first Solana account that signs messages", () => {
+  const sol = { address: "So1anaAddr", chains: ["solana:mainnet", "solana:devnet"], features: ["solana:signMessage", "solana:signTransaction"] };
+  const btc = { address: "bc1qaddr", chains: ["bitcoin:mainnet"], features: ["bitcoin:signMessage"] };
+  const eth = { address: "0xabc", chains: ["eip155:1"] };
+  assert.equal(solanaAccount([sol]), sol);
+  assert.equal(solanaAccount([btc, eth, sol]), sol, "another chain's account listed first is passed over");
+  assert.equal(solanaAccount([btc, eth]), null);
+  assert.equal(solanaAccount([]), null);
+  // one that is on Solana but only signs transactions comes after one that signs messages
+  const txOnly = { address: "TxOnly", chains: ["solana:mainnet"], features: ["solana:signTransaction"] };
+  assert.equal(solanaAccount([txOnly, sol]), sol);
+  assert.equal(solanaAccount([txOnly]), txOnly);
+  // an account that does not say its chains is the wallet's own word (it was listed as a Solana wallet)
+  const bare = { address: "Bare" };
+  assert.equal(solanaAccount([bare]), bare);
+  assert.equal(solanaAccount([{ address: "" }]), null);
+});
+
+test("sign-in: the sign-in message's fields are read back from its text, and written out again they are the same text", () => {
+  // the sign-in service's own layout (@privy-io/js-sdk-core): host, address, a statement, then the fields
+  const address = "2i64dYkUsBGGtsrKmbPGWw2mghfcdHnfq1pompcxS3HB";
+  const message = `abhaya.example wants you to sign in with your Solana account:\n${address}\n\nYou are proving you own ${address}.\n\nURI: https://abhaya.example\nVersion: 1\nChain ID: devnet\nNonce: a1b2c3d4e5f6\nIssued At: 2026-12-03T04:40:00.000Z\nResources:\n- https://privy.io`;
+  const input = siwsInput(message);
+  assert.deepEqual(input, {
+    domain: "abhaya.example",
+    address,
+    statement: `You are proving you own ${address}.`,
+    uri: "https://abhaya.example",
+    version: "1",
+    chainId: "devnet",
+    nonce: "a1b2c3d4e5f6",
+    issuedAt: "2026-12-03T04:40:00.000Z",
+    resources: ["https://privy.io"],
+  });
+  assert.equal(siwsText(input!), message, "a wallet that writes the message from these fields writes the same message");
+  // a host with a port, no statement, more fields
+  const bare = "localhost:3201 wants you to sign in with your Solana account:\nAddr\n\nURI: http://localhost:3201\nVersion: 1\nNonce: 12345678\nExpiration Time: 2026-12-03T05:00:00Z";
+  assert.equal(siwsText(siwsInput(bare)!), bare);
+  assert.equal(siwsInput("localhost:3201 wants you to sign in with your Solana account:\nAddr")?.address, "Addr");
+  // not such a message: nothing is made of it
+  assert.equal(siwsInput("Sign this to prove it is you"), null);
+  assert.equal(siwsInput("x.example wants you to sign in with your Ethereum account:\n0xabc"), null);
+  assert.equal(siwsInput(message + "\nSomething: else"), null);
+  assert.equal(siwsInput(message.replace("\n\nURI", "\nURI")), null);
+});
+
+test("sign-in: an error's own words for the Details line, with nothing that could be a secret or a person", () => {
+  assert.equal(errorDetails({ code: -32000, message: "Invalid input" }), "code -32000: Invalid input");
+  assert.equal(errorDetails(Object.assign(new Error("User rejected the request."), { code: 4001 })), "code 4001: User rejected the request.");
+  assert.equal(errorDetails(new TypeError("Cannot read properties of undefined (reading 'accounts')")), "TypeError: Cannot read properties of undefined (reading 'accounts')");
+  assert.equal(errorDetails(new Error("the wallet shared no account")), "the wallet shared no account");
+  assert.equal(errorDetails(sdk("Login with solana wallet not allowed", "disallowed_login_method", 403)), "code disallowed_login_method: Login with solana wallet not allowed");
+  assert.equal(errorDetails("exited_auth_flow"), "exited_auth_flow");
+  assert.equal(errorDetails(undefined), "the error said nothing");
+  // a signature, a token, a key or an email in an error's text does not reach the screen or the console
+  const signature = "5VERv8NMvzbJMEkV8xnrLkEaWRtSz9CosKDYjCJjBRnbJLgp8uirBgmQpjKhoR4tjF3ZpRzrFmBV6UjKdiSZkQUW";
+  const token = "eyJhbGciOiJFUzI1NiIsInR5cCI6IkpXVCJ9.eyJzaWQiOiJjbTEyMzQ1Njc4OTAifQ.c2lnbmF0dXJlLXBhcnQtb2YtdGhlLXRva2Vu";
+  const said = errorDetails(new Error(`verify failed for ${signature} token ${token} user ada@example.org`));
+  assert.ok(!said.includes(signature) && !said.includes("eyJhbGci") && !said.includes("ada@example.org"), said);
+  assert.equal(said, "verify failed for [removed] token [removed] user [address removed]");
+  // a nonce or a key in hex goes too; an error's own code, however long, stays
+  assert.equal(errorDetails(new Error("bad nonce 0123456789abcdef0123456789abcdef")), "bad nonce [removed]");
+  assert.equal(errorDetails(sdk("storage", "session_storage_unavailable")), "code session_storage_unavailable: storage");
+  assert.ok(errorDetails(new Error("x".repeat(30) + " " + "word ".repeat(100))).length <= 220);
+});
+
+test("sign-in: a wallet that refused to sign without asking is told from an owner who declined", () => {
+  // Phantom's documented refusal of a sign-in message it does not accept: no prompt, -32000
+  assert.equal(refusedWithoutAsking({ code: -32000, message: "Invalid input" }, 5000), true);
+  assert.equal(refusedWithoutAsking({ code: -32602, message: "Invalid params" }, 5000), true);
+  // an answer faster than anyone reads a prompt
+  assert.equal(refusedWithoutAsking(new Error("invalid account"), 12), true);
+  assert.equal(refusedWithoutAsking(new Error("something"), 4000), false);
+  // the owner said no: that is an answer, however fast
+  assert.equal(refusedWithoutAsking(Object.assign(new Error("User rejected the request."), { code: 4001 }), 8), false);
+  assert.equal(refusedWithoutAsking(new Error("Request cancelled"), 8), false);
 });
 
 test("sign-in: a signature goes out as base64", () => {

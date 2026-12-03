@@ -12,9 +12,11 @@
 
 export type AnnouncedWallet = {
   name: string;
+  /** (a wallet may hand out a new object every time this is read: read a feature off it when it is needed) */
   features: Record<string, unknown>;
   chains?: readonly string[];
-  accounts: readonly { address: string }[];
+  /** the accounts it has shared with this page: none until it is connected */
+  accounts: readonly { address: string; chains?: readonly string[]; features?: readonly string[] }[];
 };
 type Api = { register(...wallets: AnnouncedWallet[]): () => void };
 

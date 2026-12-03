@@ -128,13 +128,21 @@ and `ABHAYA_FEE_PAYER_SECRET`.
     *The wallet panel* always names Phantom and Solflare. One that is in the browser connects. One that is not is a
     link to its download page with a line saying to reload afterwards (on a computer), or a link that opens this page
     inside the wallet's own app (on a phone: `https://phantom.com/ul/browse/<url>?ref=<origin>` and
-    `https://solflare.com/ul/v1/browse/<url>?ref=<origin>`, as the two wallets document them). Any other Solana wallet
-    found is listed after those two. The wallets are found by the Wallet Standard's own handshake
-    (`src/lib/standardWallets.ts`), so the list is there at once and does not wait for Privy's. While a wallet has
-    been asked and has not answered, the panel says what it is waiting for and offers *Stop waiting*. A request closed
-    in the wallet is said as that: a locked wallet cannot be told apart from a dismissed prompt (Phantom answers 4001
-    for both), so the sentence only suggests unlocking. The rows, the links and the sentences are in
-    `src/lib/signin.ts`, tested.
+    `https://solflare.com/ul/v1/browse/<url>?ref=<origin>`, as the two wallets document them). Any other wallet found
+    that is on Solana, connects and signs messages there is listed after those two; a wallet that announces itself
+    but holds only other chains is not. The wallets are found by the Wallet Standard's own handshake
+    (`src/lib/standardWallets.ts`), so the list is there at once, and everything asked of a wallet is asked of that
+    object, the page's own reference to it: connect (silent when the site is already trusted), then sign the
+    message, with the wallet's first Solana account. Privy is used for two things only: the message, which carries
+    its nonce, and taking the signature. If a wallet refuses the message without asking its owner (Phantom documents
+    doing so to a sign-in message that fails its check, with code -32000) and offers `solana:signIn`, it is asked
+    that way instead, and writes the same message itself from the same fields. While a wallet has been asked and has
+    not answered, the panel says what it is waiting for and offers *Stop waiting*. A failure is a plain sentence
+    with the wallet's own words under it as *Details* (name, code, message; anything long enough to be a signature,
+    a token or a key is cut out), and the same line goes to the console, so a report from a real browser says what
+    happened. A request closed in the wallet is said as that: a locked wallet cannot be told apart from a dismissed
+    prompt (Phantom answers 4001 for both), so the sentence only suggests unlocking. The rows, the links, the choice
+    of account and the sentences are in `src/lib/signin.ts`, tested.
     **Run on 3 Dec 2026
     with the Privy dashboard's test account** (a fixed test email and code, not a person's inbox): sign-in in the
     browser shows the embedded wallet `E86Yeucm…KheGXb` and reads its account. That wallet holds 0 SOL and its first
@@ -144,9 +152,14 @@ and `ABHAYA_FEE_PAYER_SECRET`.
     place_protected + set_auto_roll [`2eF5EXC8…`](https://explorer.solana.com/tx/2eF5EXC8kyTni2rwLGNKCHSCJUDMHigM1ByYtVe26SdxCoG4Vzy58nFgcARwwf4D1Zsorz7eLMj6eyeKSJhNJPn6?cluster=devnet),
     place_order [`2c6SNofG…`](https://explorer.solana.com/tx/2c6SNofGppvDRzdNMRTXZnHasvDZB21hkR7TfcPhzETvaV3fMdSa9UU9BmiS4Gj5tbXb3jynGMfPm9zQx1vo2Wi4?cluster=devnet)
     (sent during the program agent's end-to-end run through this app).
-    The wallet path was run end to end in headless Chromium with a stand-in wallet that speaks the Wallet Standard
-    under Phantom's name (connect, sign, Privy accepts the signature, the header shows the wallet's own address),
-    as were a closed request at each step and a wallet that never answers. **Not yet run:** a real person's email
+    The wallet path was run end to end in headless Chromium with stand-in wallets that speak the Wallet Standard,
+    one built to behave as a real Phantom was measured to (announced by the handshake only, a new features object
+    on every reading, its own account object insisted on, a sign-in message checked against the page's host and
+    origin before it is shown): connect, sign, Privy accepts the signature, the header shows the wallet's own
+    address; and the same through `solana:signIn` when the message is refused unasked. Also run: a closed request
+    at each step, a wallet that never answers, one that shares no account, and an Ethereum-only wallet (not
+    listed). A real Phantom on production, before this path, failed at once with no prompt; why was not determined
+    from here, which is what the Details line is for. **Not yet run:** a real person's email
     inbox; a real Google account (only the hand-over to Google was checked); the real Phantom and Solflare
     extensions; and a real phone, so the two open-in-app links are built as documented but were not followed on a
     device. A **test wallet** (a devnet keypair made in the browser and kept in its localStorage,
