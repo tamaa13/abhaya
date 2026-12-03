@@ -126,7 +126,7 @@ export function useTicket(t: TicketState, set: { notional(v: number): void; leve
     // twice their value (the 1¢ tick: E2E run 3, F9). Never a silent overpay: say so, and offer the most leverage
     // that fairly priced protection allows.
     const most = opts?.leverages ? ([...opts.leverages].reverse().find((l) => l <= q.fairMaxLeverage + 1e-9) ?? plain) : q.fairMaxLeverage;
-    const dear = q.best ? ` The strikes that would do cost ${Math.round(q.best.markup)}× their value${opts?.canPick ? "; pick one by hand to buy it anyway" : ""}.` : "";
+    const dear = q.best ? ` The strikes that would do cost ${q.best.markup < 10 ? q.best.markup.toFixed(1) : Math.round(q.best.markup)}× their value${opts?.canPick ? "; pick one by hand to buy it anyway" : ""}.` : "";
     action = { label: `Lower leverage to ${lev(most)}`, onClick: () => set.leverage(most), hint: `No fair protection for ${lev(leverage)} right now: ${lev(most)} is the most with protection.${dear}` };
   } else if (!q.perpFillable) {
     const max = Math.floor(q.perpAvailable * q.price);
