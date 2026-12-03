@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import localFont from "next/font/local";
 import type { ReactNode } from "react";
 import { BANNER_SCRIPT } from "@/lib/banner";
+import { THEME_SCRIPT } from "@/lib/theme";
 import "./globals.css";
 
 // Type: Apfel Grotezk (text, UI and the heavy headlines; SIL OFL, self-hosted: src/fonts/OFL.txt), Erode (the quiet
@@ -25,14 +26,12 @@ export const metadata: Metadata = {
 
 export const viewport: Viewport = { themeColor: "#f6f5f1", colorScheme: "light" };
 
-/** the visitor's theme for the landing and the docs, set before first paint (the app is always dark, see its layout) */
-const THEME = `try{if(localStorage.getItem("abhaya-theme")==="dark")document.documentElement.dataset.theme="dark"}catch(e){}`;
-
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="en" className={apfel.variable} suppressHydrationWarning>
       <head>
-        <script dangerouslySetInnerHTML={{ __html: THEME }} />
+        {/* (light or dark, settled before first paint: lib/theme.ts) */}
+        <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
         {/* (whether the app's signed-out line shows, also settled before first paint: lib/banner.ts) */}
         <script dangerouslySetInnerHTML={{ __html: BANNER_SCRIPT }} />
         <link rel="preconnect" href="https://api.fontshare.com" />

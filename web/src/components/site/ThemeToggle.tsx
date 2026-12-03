@@ -1,18 +1,43 @@
 "use client";
-// Light or dark, for the landing and the docs (the app is always dark). The choice is kept in this browser; the
-// script in app/layout.tsx applies it before first paint. Both icons are in the markup and CSS shows one, so the
-// server and the browser render the same thing whatever the choice.
+// Light or dark, for the whole site: the landing, the docs and the app. The choice is kept in this browser; the
+// script in app/layout.tsx applies it before first paint (lib/theme.ts has the rule: until the visitor chooses, the
+// app follows the system and the landing and the docs are light). Both icons are in the markup and CSS shows one, so
+// the server and the browser render the same thing whatever the theme.
+//
+// It also keeps the theme right where the head script cannot: on a move between the app and the rest of the site
+// that does not load the document, and when the system itself changes between light and dark while an app page is
+// open and nothing has been chosen.
+import { useLayoutEffect } from "react";
+import { THEME_KEY, resolveTheme } from "@/lib/theme";
 
-const KEY = "abhaya-theme";
+function stored(): string | null {
+  try {
+    return localStorage.getItem(THEME_KEY);
+  } catch {
+    return null;
+  }
+}
+function apply(dark: boolean) {
+  const root = document.documentElement;
+  if (dark) root.dataset.theme = "dark";
+  else delete root.dataset.theme;
+}
 
-export function ThemeToggle({ className }: { className?: string }) {
+/** `app`: this page is one of the app's (it follows the system until the visitor chooses) */
+export function ThemeToggle({ app = false, className }: { app?: boolean; className?: string }) {
+  useLayoutEffect(() => {
+    const system = window.matchMedia("(prefers-color-scheme: dark)");
+    const sync = () => apply(resolveTheme({ stored: stored(), app, systemDark: system.matches }) === "dark");
+    sync();
+    system.addEventListener("change", sync);
+    return () => system.removeEventListener("change", sync);
+  }, [app]);
+
   const flip = () => {
-    const root = document.documentElement;
-    const dark = root.dataset.theme !== "dark";
-    if (dark) root.dataset.theme = "dark";
-    else delete root.dataset.theme;
+    const dark = document.documentElement.dataset.theme !== "dark";
+    apply(dark);
     try {
-      localStorage.setItem(KEY, dark ? "dark" : "light");
+      localStorage.setItem(THEME_KEY, dark ? "dark" : "light");
     } catch {}
   };
   return (
