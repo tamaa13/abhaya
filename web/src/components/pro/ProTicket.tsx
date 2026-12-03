@@ -177,7 +177,7 @@ export function ProTicket({ asset, pickedPrice }: { asset: Asset; /** a price cl
 
   return (
     <div className="grid gap-4">
-      <Segmented label="Side" value={side} onChange={setSide} options={[{ value: "long", label: "Long" }, { value: "short", label: "Short" }]} />
+      <SideToggle value={side} onChange={setSide} />
       <Segmented label="Order type" value={kind} onChange={setKind} options={[{ value: "market", label: "Market" }, { value: "limit", label: "Limit" }]} />
 
       {kind === "limit" && (
@@ -341,6 +341,32 @@ export function ProTicket({ asset, pickedPrice }: { asset: Asset; /** a price cl
           </p>
         )}
       </div>
+    </div>
+  );
+}
+
+/** Long / Short: the chosen side carries its direction colour, a faint tint and a coloured label (Agate's Pro) */
+function SideToggle({ value, onChange }: { value: ProSide; onChange: (v: ProSide) => void }) {
+  return (
+    <div role="radiogroup" aria-label="Side" className="grid h-11 grid-cols-2 border border-rule-strong">
+      {(["long", "short"] as const).map((s) => {
+        const on = s === value;
+        return (
+          <button
+            key={s}
+            type="button"
+            role="radio"
+            aria-checked={on}
+            onClick={() => onChange(s)}
+            className={cx(
+              "text-[15px] font-medium tracking-[-0.01em] transition-colors duration-200 ease-out",
+              on ? (s === "long" ? "bg-up/10 text-up" : "bg-down/10 text-down") : "text-fg-2 hover:text-fg",
+            )}
+          >
+            {s === "long" ? "Long" : "Short"}
+          </button>
+        );
+      })}
     </div>
   );
 }

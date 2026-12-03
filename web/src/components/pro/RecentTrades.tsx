@@ -1,6 +1,6 @@
 "use client";
 // The perp's recent trades, read from the program's Fill events in the market's own transactions (devnet). The side is
-// the taker's, shown as a word and an arrow's direction, never as a colour. Each row links to its transaction.
+// the taker's: an arrow, and the price in the up or down colour. Each row links to its transaction.
 
 import { Label } from "@/components/ui";
 import type { Asset } from "@/lib/engine/params";
@@ -31,7 +31,7 @@ export function RecentTrades({ asset, trades, available, scanned = 0, rows = 14 
           >
             <span className="flex items-center gap-1.5 text-left">
               <span aria-hidden className="inline-block w-2 text-fg-3">{t.side === "long" ? "↑" : "↓"}</span>
-              <span className={t.side === "long" ? "font-medium text-fg" : "text-fg-2"}>{fmtPrice(asset, t.price)}</span>
+              <span className={t.side === "long" ? "text-up" : "text-down"}>{fmtPrice(asset, t.price)}</span>
               <span className="sr-only">{t.side === "long" ? "buy" : "sell"}</span>
             </span>
             <span className="text-fg-2">{fmtSize(asset, t.size)}</span>

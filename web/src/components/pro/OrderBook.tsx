@@ -1,7 +1,7 @@
 "use client";
-// The perp's order book, monochrome: asks above the spread (best at the bottom), bids below (best at the top), each
-// row a price, its size and the running total, with a hairline depth bar in ink at low alpha. Sides are told apart by
-// position and label, never by colour. A click on a level hands its price to the ticket. Expired quotes are already
+// The perp's order book: asks above the spread (best at the bottom), bids below (best at the top), each row a price,
+// its size and the running total, with a depth bar tinted faintly in its side's direction colour (asks down, bids up;
+// the only colour, as on Agate's Pro). A click on a level hands its price to the ticket. Expired quotes are already
 // out of the book the venue gives (program v0.5 "live book").
 
 import { Label } from "@/components/ui";
@@ -32,8 +32,8 @@ export function OrderBook({ asset, book, rows = 10, mine = [], totalIn = "asset"
       aria-label={`${side === "ask" ? "Ask" : "Bid"} ${fmtPrice(asset, r.price)}, ${fmtSize(asset, r.size)} ${asset}. Use this price.`}
       className="rowtint relative grid w-full grid-cols-[1fr_1fr_1fr] items-center gap-2 py-[3px] text-right text-[13px] tabular [--tint-bleed:0px]"
     >
-      <span aria-hidden className="absolute inset-y-[2px] right-0 -z-10 bg-fg/[0.07]" style={{ width: `${Math.max(2, r.share * 100)}%` }} />
-      <span className={cx("text-left", side === "bid" ? "font-medium text-fg" : "text-fg-2")}>
+      <span aria-hidden className={cx("absolute inset-y-[2px] right-0 -z-10", side === "bid" ? "bg-up/10" : "bg-down/10")} style={{ width: `${Math.max(2, r.share * 100)}%` }} />
+      <span className={cx("text-left font-medium", side === "bid" ? "text-up" : "text-down")}>
         {isMine(r.price) && <span className="mr-1 text-fg" title="Your order">•</span>}
         {fmtPrice(asset, r.price)}
       </span>
