@@ -634,3 +634,122 @@ test('F8 in the tick: with the MM short 396 YES on a protection rung, its book b
   assert.ok(depth(flat, floorPx) < 396, `flat MM: no buy-back ${JSON.stringify(flat.bids)}`);
   assert.ok(short.bids.every((x) => x.price <= v + 1e-9), 'never above model');
 });
+
+test('F10 (PM, 3 Dec 07:00-07:05Z sell-off): near-expiry books are sent first and priced with the price at send time, not the tick start', async () => {
+  const { simEngine } = await import('../src/chain/sim.ts');
+  const { mmTick, newMmState } = await import('../src/mm/tick.ts');
+  const quiet = { debug() {}, info() {}, warn() {}, error() {} };
+  const t0 = Date.UTC(2026, 11, 3, 7, 0) / 1000;
+  let wall = t0;
+  const sim = simEngine({ now: () => wall });
+  const order: string[] = [];
+  const engine = new Proxy(sim, {
+    get(t, k, r) {
+      const v = Reflect.get(t, k, r) as (...x: unknown[]) => unknown;
+      if (k === 'replaceQuotes' || k === 'cancelAll') return async (...a: unknown[]) => (order.push(String(a[0])), (wall += 6), v.apply(t, a));
+      return v;
+    },
+  });
+  await sim.createOutcomeMarkets([
+    ...[64.8, 66.6, 68.4].map((k) => ({ asset: 'SOL' as const, side: 'below' as const, strike: k, expiry: t0 + 2 * 86400, series: 'protect-weekly' as const })),
+    ...[67.4, 67.6, 67.8, 68].map((k) => ({ asset: 'SOL' as const, side: (k < 67.7 ? 'below' : 'above') as 'below' | 'above', strike: k, expiry: t0 + 600, series: 'demo-10m' as const })),
+  ]);
+  const ms = (await sim.listMarkets()).filter((m) => m.kind === 'outcome');
+  // SOL falls 0.05% every 6 s (a sell-off)
+  const px = () => 67.71 * (1 - 0.0005 * Math.floor((wall - t0) / 6));
+  const prices = { get: async (a: 'SOL' | 'BTC') => ({ price: a === 'SOL' ? px() : 59750, conf: 0.01, publishTime: wall, source: 'sponsored' as const }) };
+  const st = newMmState();
+  const r = await mmTick({ engine, prices, log: quiet, assets: ['SOL'] as const, clock: () => wall, quoteTtlSec: { perp: 180, outcome: 600, near: 150 }, concurrency: 1 }, st, t0, ms);
+  const ten = new Set(ms.filter((m) => m.expiry === t0 + 600).map((m) => m.id));
+  assert.ok(order.slice(0, 4).every((id) => ten.has(id)), `near-expiry books first: ${order.join(',')}`);
+  assert.ok((r.repricedAtSend ?? 0) >= 4, 'all four priced at send (more if the falling price crossed their quotes again mid-tick)');
+  const spots = [...ten].map((id) => st.placed.get(id)!.spot!);
+  assert.ok(spots[3]! < spots[0]!, 'each priced at its own send time (the price fell between sends)');
+});
+
+test('F10 fast-market rule: a resting near-expiry book is re-priced mid-tick once spot moves > 2 sigma of its remaining time; with no fresh price it is pulled', async () => {
+  const { simEngine } = await import('../src/chain/sim.ts');
+  const { mmTick, newMmState } = await import('../src/mm/tick.ts');
+  const quiet = { debug() {}, info() {}, warn() {}, error() {} };
+  const t0 = Date.UTC(2026, 11, 3, 7, 0) / 1000;
+  let wall = t0;
+  const sim = simEngine({ now: () => wall });
+  const engine = new Proxy(sim, {
+    get(t, k, r) {
+      const v = Reflect.get(t, k, r) as (...x: unknown[]) => unknown;
+      if (k === 'replaceQuotes' || k === 'cancelAll') return async (...a: unknown[]) => ((wall += 6), v.apply(t, a));
+      return v;
+    },
+  });
+  await sim.createOutcomeMarkets([
+    { asset: 'SOL', side: 'below', strike: 67.4, expiry: t0 + 600, series: 'demo-10m' },
+    ...[61.2, 62.2, 63, 64.8, 66.6, 68.4].map((k) => ({ asset: 'SOL' as const, side: 'below' as const, strike: k, expiry: t0 + 2 * 86400, series: 'protect-weekly' as const })),
+  ]);
+  const ms = (await sim.listMarkets()).filter((m) => m.kind === 'outcome');
+  const ten = ms.find((m) => m.expiry === t0 + 600)!;
+  let spot = 67.71;
+  let fail = false;
+  const prices = { get: async (a: 'SOL' | 'BTC') => { if (fail) throw new Error('429'); return { price: a === 'SOL' ? spot : 59750, conf: 0.01, publishTime: wall, source: 'sponsored' as const }; } };
+  const st = newMmState();
+  const deps = { engine, prices, log: quiet, assets: ['SOL'] as const, clock: () => wall, quoteTtlSec: { perp: 180, outcome: 600, near: 150 }, concurrency: 1, maxRequotesPerTick: 2, catchUpPerTick: 0 };
+  await mmTick({ ...deps, maxRequotesPerTick: 100 }, st, wall, ms); // everything placed at 67.71
+  // next tick: the price is unchanged when the tick decides; protection books changed (new sigma) keep it busy;
+  // after the first send SOL drops 1% (2 sigma of 9 min is ~0.6%)
+  wall += 20;
+  for (const m of ms) if (m.expiry !== ten.expiry) st.placed.set(m.id, { orders: [], at: wall - 400 }); // empty: fills to send
+  const t1 = wall;
+  const dropAfterFirst = new Proxy(engine, { get(t, k, r) { const v = Reflect.get(t, k, r) as (...x: unknown[]) => unknown; if (k === 'replaceQuotes') return async (...a: unknown[]) => { const out = await v.apply(t, a); spot = 67.03; return out; }; return v; } });
+  const r = await mmTick({ ...deps, engine: dropAfterFirst }, st, t1, ms);
+  assert.ok((r.fastRepriced ?? 0) >= 1, 'the 10-minute book was re-priced mid-tick');
+  assert.equal(st.placed.get(ten.id)!.spot, 67.03);
+  // no fresh price at send: the book is pulled until it can be re-priced
+  wall += 20;
+  spot = 66.3;
+  fail = true;
+  const st2 = { ...st, lastQuote: new Map([['SOL', { price: 66.3, conf: 0.01, publishTime: wall, source: 'sponsored' as const }]]) } as typeof st;
+  const r2 = await mmTick(deps, st2, wall, [ten]);
+  assert.ok((r2.fastPulled ?? 0) >= 1);
+  assert.equal((await sim.getBook(ten.id)).asks.length, 0);
+});
+
+test('F10 replay of a 07:00-07:05Z-shaped sell-off (SOL -1% in 5 min): 10-minute asks under model by > 1c stay under 60 book-seconds, worst under 8c (was 116 / 13.1c)', async () => {
+  const { simEngine } = await import('../src/chain/sim.ts');
+  const { mmTick, newMmState } = await import('../src/mm/tick.ts');
+  const { yesFairValue } = await import('@abhaya/shared');
+  const quiet = { debug() {}, info() {}, warn() {}, error() {} };
+  const t0 = Date.UTC(2026, 11, 3, 7, 0, 30) / 1000;
+  let wall = t0;
+  const path = (t: number) => { const k = Math.min(1, Math.max(0, (t - t0) / 300)); return 67.71 * (1 - 0.0099 * k + 0.0006 * Math.sin((t - t0) / 7) * k); };
+  const sim = simEngine({ now: () => wall });
+  const engine = new Proxy(sim, { get(t, k, r) { const v = Reflect.get(t, k, r) as (...x: unknown[]) => unknown; if (k === 'replaceQuotes' || k === 'cancelAll') return async (...a: unknown[]) => ((wall += 2.5), v.apply(t, a)); return v; } });
+  const T = Date.UTC(2026, 11, 3, 7, 10) / 1000;
+  await sim.createOutcomeMarkets([
+    ...[67.4, 67.6].map((k) => ({ asset: 'SOL' as const, side: 'below' as const, strike: k, expiry: T, series: 'demo-10m' as const })),
+    ...[67.8, 68].map((k) => ({ asset: 'SOL' as const, side: 'above' as const, strike: k, expiry: T, series: 'demo-10m' as const })),
+    ...[61.2, 62.2, 63, 64.8, 66.6, 68.4, 71.2, 73, 74.4, 76.8].map((k) => ({ asset: 'SOL' as const, side: (k < 67.7 ? 'below' : 'above') as 'below' | 'above', strike: k, expiry: t0 + 2 * 86400, series: 'protect-weekly' as const })),
+  ]);
+  const ms = (await sim.listMarkets()).filter((m) => m.kind === 'outcome');
+  const ten = ms.filter((m) => m.expiry === T);
+  const prices = { get: async () => ({ price: path(wall), conf: 0.01, publishTime: wall - 5, source: 'sponsored' as const }) };
+  const sigma = await sim.getSigma('SOL');
+  const st = newMmState();
+  let under = 0, worst = 0, last = wall;
+  const sample = async (to: number) => {
+    for (let x = last; x < to; x += 1) for (const m of ten) {
+      const b = await sim.getBook(m.id);
+      if (!b.asks.length) continue;
+      const gap = yesFairValue({ spot: path(x), strike: m.strike, sigma, tauSeconds: T - x, side: m.side }) - b.asks[0]!.price;
+      if (gap > 0.01) { under++; worst = Math.max(worst, gap); }
+    }
+    last = to;
+  };
+  while (wall < t0 + 300) {
+    const start = wall;
+    await mmTick({ engine, prices, log: quiet, assets: ['SOL'] as const, clock: () => wall, quoteTtlSec: { perp: 180, outcome: 600, near: 150 }, maxRequotesPerTick: 10, minRequoteSec: { perp: 10, outcome: 10 }, concurrency: 1 }, st, wall, ms);
+    await sample(wall);
+    wall += Math.max(0, 20 - (wall - start)); // MM_TICK_MS 20 s
+    await sample(wall);
+  }
+  assert.ok(under <= 60, `ask under model: ${under} book-seconds`);
+  assert.ok(worst < 0.08, `worst ${worst.toFixed(3)}`);
+});
