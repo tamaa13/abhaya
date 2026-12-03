@@ -135,9 +135,18 @@ and `ABHAYA_FEE_PAYER_SECRET`.
     (`src/lib/standardWallets.ts`), so the list is there at once, and everything asked of a wallet is asked of that
     object, the page's own reference to it: connect (silent when the site is already trusted), then sign the
     message, with the wallet's first Solana account. Privy is used for two things only: the message, which carries
-    its nonce, and taking the signature. If a wallet refuses the message without asking its owner (Phantom documents
-    doing so to a sign-in message that fails its check, with code -32000) and offers `solana:signIn`, it is asked
-    that way instead, and writes the same message itself from the same fields. While a wallet has been asked and has
+    its nonce, and taking the signature. *The message names mainnet, on purpose.* It has a "Chain ID" line, and a
+    Phantom reads the message before showing it and refuses, without asking its owner, one that names another
+    network than the wallet is on (code -32000, "the chain ID does not match the provided chain ID for
+    verification": a real Phantom on production, 3 Dec 2026, when the line said devnet as this app's cluster does).
+    Every ordinary Phantom is on mainnet. Privy will not take a message without the line (400), but writes it for
+    whichever network it is asked for and accepts either, so the wallet is asked with mainnet's message first, and
+    only if it refuses that unasked (its Testnet Mode is on) with devnet's, then testnet's; if it refuses them all
+    and offers `solana:signIn`, it is asked that way last. Nothing on chain depends on that line: the signature only
+    proves who holds the address, and every transaction still goes to devnet through this app's RPC route and relay.
+    Under the rows, a Phantom owner is told that Phantom is on mainnet unless its Testnet Mode is on, and where that
+    is, because what Phantom shows before a signature is worked out on its own network (said for Phantom only: it is
+    the one wallet this was measured and documented for). While a wallet has been asked and has
     not answered, the panel says what it is waiting for and offers *Stop waiting*. A failure is a plain sentence
     with the wallet's own words under it as *Details* (name, code, message; anything long enough to be a signature,
     a token or a key is cut out), and the same line goes to the console, so a report from a real browser says what
@@ -159,8 +168,12 @@ and `ABHAYA_FEE_PAYER_SECRET`.
     origin before it is shown): connect, sign, Privy accepts the signature, the header shows the wallet's own
     address; and the same through `solana:signIn` when the message is refused unasked. Also run: a closed request
     at each step, a wallet that never answers, one that shares no account, and an Ethereum-only wallet (not
-    listed). A real Phantom on production, before this path, failed at once with no prompt; why was not determined
-    from here, which is what the Details line is for. **Not yet run:** a real person's email
+    listed). The stand-in refuses a Chain ID that is not its network exactly as the real Phantom did: with the old
+    devnet message it fails as production did, and with this flow it signs in on mainnet at the first asking and
+    with Testnet Mode on at the second (siws/authenticate 200 each time). **Not yet run:** the real Phantom with
+    this flow; whether a Phantom on mainnet will sign this app's devnet transactions after signing in (its
+    documentation says it warns when it cannot simulate a transaction, and that Testnet Mode is how test networks
+    are used; it does not say it refuses); a real person's email
     inbox; a real Google account (only the hand-over to Google was checked); the real Phantom and Solflare
     extensions; and a real phone, so the two open-in-app links are built as documented but were not followed on a
     device. A **test wallet** (a devnet keypair made in the browser and kept in its localStorage,

@@ -227,6 +227,94 @@ export function siwsText(input: SiwsInput): string {
 }
 
 /**
+ * The networks a sign-in message is written for, in the order a wallet is asked: mainnet first.
+ *
+ * The message has a "Chain ID" line. Phantom reads a message of this shape before showing it, and when that line
+ * names a network other than the one the wallet itself is on it refuses, unasked: code -32000, "The app's signature
+ * request cannot be shown as the chain ID does not match the provided chain ID for verification" (a real Phantom in
+ * Tama's Chrome, 3 Dec 2026). The sign-in service wrote the line from the cluster this app is set to, devnet, and
+ * every ordinary Phantom is on mainnet: nobody could sign in with one.
+ * The line cannot simply be left out: the sign-in service refuses a message without it (siws/authenticate 400,
+ * "Invalid SIWS message and/or nonce", tried the same day). It does write the message for any network it is asked
+ * for (generateSiwsMessage's `chain`), and accepts whichever is signed: devnet's and mainnet's both got 200.
+ * So the wallet is first asked to sign the mainnet message, which is the one an ordinary wallet shows; a wallet
+ * with its test mode on refuses that one without asking and is then asked with devnet's, then testnet's.
+ *
+ * DO NOT "FIX" THIS BACK TO THE APP'S OWN CLUSTER. The network named in the sign-in message changes nothing on
+ * chain: the signature only proves who holds the address. Every read and every transaction of this app still goes
+ * to devnet, through its own RPC route and its relay, whatever the message says.
+ */
+export const SIGN_IN_CHAINS = ["solana:mainnet", "solana:devnet", "solana:testnet"] as const;
+export type SignInChain = (typeof SIGN_IN_CHAINS)[number];
+
+/**
+ * One quiet line for the wallet panel, for a wallet known to work on mainnet unless its owner switches it: this app
+ * runs on devnet, so what such a wallet shows before a signature (balances, what a transaction will do) is worked
+ * out on another network than the one the transaction is for. The wallet does not say which network it is on (the
+ * Wallet Standard lists the chains an account supports, not the active one), so the line is shown to every owner of
+ * that wallet, and says where the switch is.
+ * Only Phantom: its documentation says test networks are reached through Testnet Mode
+ * (https://docs.phantom.com/developer-powertools/testnet-mode: Settings → Developer Settings → Testnet Mode), and a
+ * real Phantom with that mode off was measured to be on mainnet. Nothing is claimed for a wallet this was not shown
+ * for. null: no line.
+ */
+export function testModeHint(wallet: string): string | null {
+  if (wallet.trim().toLowerCase() !== "phantom") return null;
+  return "Abhaya runs on devnet. Phantom is on mainnet unless its Testnet Mode is on: turn it on (Settings → Developer Settings → Testnet Mode) so that what Phantom shows you before you sign matches.";
+}
+
+/** the Chain ID a sign-in message carries ("mainnet", "devnet", …), or null when it has none or is not such a message */
+export const siwsChain = (message: string): string | null => siwsInput(message)?.chainId ?? null;
+
+/** every network's message was refused by the wallet without its owner being asked */
+export class RefusedUnasked extends Error {
+  constructor(
+    /** what the wallet said to the last one */
+    readonly last: unknown,
+    readonly chains: readonly string[],
+    /** the first message it was asked to sign (for asking another way) */
+    readonly firstMessage: string,
+  ) {
+    super("refused without asking");
+    this.name = "RefusedUnasked";
+  }
+}
+
+/**
+ * Ask a wallet to sign the sign-in message, one network's message after another, until it signs one.
+ *   make(chain)     the message for that network (a new one each time: each carries its own nonce)
+ *   sign(message)   the wallet signs it, or throws
+ * A refusal that came without the owner being asked (refusedWithoutAsking) moves on to the next network; anything
+ * else is thrown as it is: an owner who declined is not asked again. null when `gone()` says nobody is waiting any
+ * more. Throws RefusedUnasked when every network's message was refused unasked.
+ */
+export async function signWithFirstAccepted<T>(
+  chains: readonly SignInChain[],
+  make: (chain: SignInChain) => Promise<string>,
+  sign: (message: string) => Promise<T>,
+  at: { now(): number; gone(): boolean; refused?(chain: SignInChain, e: unknown): void },
+): Promise<{ chain: SignInChain; message: string; signed: T } | null> {
+  let first = "";
+  let last: unknown;
+  for (const chain of chains) {
+    const message = await make(chain);
+    if (at.gone()) return null;
+    first ||= message;
+    const asked = at.now();
+    try {
+      const signed = await sign(message);
+      return at.gone() ? null : { chain, message, signed };
+    } catch (e) {
+      if (at.gone()) return null;
+      if (!refusedWithoutAsking(e, at.now() - asked)) throw e;
+      last = e;
+      at.refused?.(chain, e);
+    }
+  }
+  throw new RefusedUnasked(last, chains, first);
+}
+
+/**
  * The fields of a sign-in message, read back from its text (the sign-in service hands over the text, with its nonce
  * in it; a wallet's solana:signIn wants the fields). null unless the text is exactly such a message: one that, laid
  * out again from the fields read, is the same text.

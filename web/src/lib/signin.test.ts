@@ -2,7 +2,29 @@
 // are offered, and when the hidden test-wallet button shows.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { KNOWN_WALLETS, browseLink, cleanCode, errorDetails, explainSignIn, looksLikePhone, pageToOpen, refusedWithoutAsking, siwsInput, siwsText, solanaAccount, testWalletAllowed, toBase64, validEmail, walletChoices, walletRows } from "./signin";
+import {
+  KNOWN_WALLETS,
+  RefusedUnasked,
+  SIGN_IN_CHAINS,
+  browseLink,
+  cleanCode,
+  errorDetails,
+  explainSignIn,
+  looksLikePhone,
+  pageToOpen,
+  refusedWithoutAsking,
+  signWithFirstAccepted,
+  siwsChain,
+  siwsInput,
+  siwsText,
+  solanaAccount,
+  testModeHint,
+  testWalletAllowed,
+  toBase64,
+  validEmail,
+  walletChoices,
+  walletRows,
+} from "./signin";
 
 /** an error shaped like the sign-in SDK's: a message, its own code, sometimes an HTTP status */
 const sdk = (message: string, privyErrorCode?: string, status?: number) => Object.assign(new Error(message), { privyErrorCode, status });
@@ -265,6 +287,97 @@ test("sign-in: the sign-in message's fields are read back from its text, and wri
   assert.equal(siwsInput("x.example wants you to sign in with your Ethereum account:\n0xabc"), null);
   assert.equal(siwsInput(message + "\nSomething: else"), null);
   assert.equal(siwsInput(message.replace("\n\nURI", "\nURI")), null);
+});
+
+test("sign-in: a wallet is asked with mainnet's message first, and with the next network's only when it refuses unasked", async () => {
+  // the sign-in service's message for a network (it writes one for whichever it is asked for)
+  const text = (chain: string) =>
+    siwsText({ domain: "abhaya.example", address: "Addr", statement: "You are proving you own Addr.", uri: "https://abhaya.example", version: "1", chainId: chain.replace("solana:", ""), nonce: `nonce-${chain}`, issuedAt: "2026-12-03T05:00:00.000Z", resources: ["https://privy.io"] });
+  // A Phantom as it was measured in Tama's Chrome: it reads a sign-in message before showing it and refuses, unasked,
+  // a Chain ID that is not the network it is on. Every ordinary Phantom is on mainnet; Testnet Mode puts it on devnet.
+  const CHAIN = "The app's signature request cannot be shown as the chain ID does not match the provided chain ID for verification";
+  const phantom = (network: string, asked: string[]) => async (message: string) => {
+    const id = siwsChain(message);
+    asked.push(id ?? "none");
+    if (id !== null && id !== network) throw Object.assign(new Error(CHAIN), { code: -32000 });
+    return `signed ${id}`;
+  };
+  // (every answer takes five seconds here: only the wallet's code can say a refusal came unasked)
+  const slow = () => {
+    let t = 0;
+    return { now: () => (t += 5000), gone: () => false };
+  };
+  const make = async (chain: string) => text(chain);
+
+  assert.deepEqual(SIGN_IN_CHAINS, ["solana:mainnet", "solana:devnet", "solana:testnet"]);
+  assert.equal(siwsChain(text("solana:devnet")), "devnet");
+  assert.equal(siwsChain("Sign this to prove it is you"), null);
+
+  // what failed on production: the message written for this app's own cluster, to a Phantom on mainnet
+  let asked: string[] = [];
+  await assert.rejects(phantom("mainnet", asked)(text("solana:devnet")), (e: Error & { code?: number }) => e.code === -32000 && e.message === CHAIN);
+
+  // an ordinary Phantom: mainnet's message is the first asked, it is signed, and nothing else is asked
+  asked = [];
+  const ordinary = await signWithFirstAccepted(SIGN_IN_CHAINS, make, phantom("mainnet", asked), slow());
+  assert.deepEqual(asked, ["mainnet"]);
+  assert.equal(ordinary?.chain, "solana:mainnet");
+  assert.equal(ordinary?.signed, "signed mainnet");
+  assert.equal(ordinary?.message, text("solana:mainnet"), "what goes to the sign-in service is the message that was signed");
+
+  // Testnet Mode on: mainnet's is refused unasked, devnet's is signed
+  asked = [];
+  const refused: string[] = [];
+  const testing = await signWithFirstAccepted(SIGN_IN_CHAINS, make, phantom("devnet", asked), { ...slow(), refused: (chain) => refused.push(chain) });
+  assert.deepEqual(asked, ["mainnet", "devnet"]);
+  assert.deepEqual(refused, ["solana:mainnet"]);
+  assert.equal(testing?.message, text("solana:devnet"));
+  asked = [];
+  assert.equal((await signWithFirstAccepted(SIGN_IN_CHAINS, make, phantom("testnet", asked), slow()))?.chain, "solana:testnet");
+  assert.deepEqual(asked, ["mainnet", "devnet", "testnet"]);
+
+  // a wallet that does not read the message signs the first
+  const plain = await signWithFirstAccepted(SIGN_IN_CHAINS, make, async () => "signed", slow());
+  assert.equal(plain?.chain, "solana:mainnet");
+
+  // the owner declined: that is an answer, and the wallet is not asked again
+  asked = [];
+  const declining = async (message: string) => {
+    asked.push(siwsChain(message) ?? "none");
+    throw Object.assign(new Error("User rejected the request."), { code: 4001 });
+  };
+  await assert.rejects(signWithFirstAccepted(SIGN_IN_CHAINS, make, declining, slow()), (e: Error & { code?: number }) => e.code === 4001);
+  assert.deepEqual(asked, ["mainnet"]);
+
+  // every network's message refused unasked: said as that, with the wallet's last words and the first message
+  asked = [];
+  await assert.rejects(signWithFirstAccepted(SIGN_IN_CHAINS, make, phantom("localnet", asked), slow()), (e: unknown) => {
+    assert.ok(e instanceof RefusedUnasked);
+    assert.deepEqual(e.chains, SIGN_IN_CHAINS);
+    assert.equal((e.last as { code: number }).code, -32000);
+    assert.equal(e.firstMessage, text("solana:mainnet"));
+    return true;
+  });
+  assert.deepEqual(asked, ["mainnet", "devnet", "testnet"]);
+
+  // nobody is waiting any more (the dialog was closed, or the visitor stopped waiting): nothing further is asked
+  asked = [];
+  let left = false;
+  const leaving = async (message: string) => {
+    asked.push(siwsChain(message) ?? "none");
+    left = true;
+    throw Object.assign(new Error(CHAIN), { code: -32000 });
+  };
+  assert.equal(await signWithFirstAccepted(SIGN_IN_CHAINS, make, leaving, { now: () => 0, gone: () => left }), null);
+  assert.deepEqual(asked, ["mainnet"]);
+});
+
+test("sign-in: the line about a wallet's own network is said for Phantom and for no other wallet", () => {
+  const hint = testModeHint("Phantom");
+  assert.ok(hint && hint.includes("Abhaya runs on devnet") && hint.includes("Settings → Developer Settings → Testnet Mode"), String(hint));
+  assert.equal(testModeHint("phantom "), hint);
+  // nothing is claimed for wallets it was not shown for
+  for (const other of ["Solflare", "MetaMask", "Backpack", "Phantom Labs", ""]) assert.equal(testModeHint(other), null, other);
 });
 
 test("sign-in: an error's own words for the Details line, with nothing that could be a secret or a person", () => {
