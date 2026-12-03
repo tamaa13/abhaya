@@ -227,6 +227,11 @@ and `ABHAYA_FEE_PAYER_SECRET`.
     minutes) and shares requests in flight, so visitors at the same time cost about what one does: three idle tabs
     together sent 33 calls upstream in 180 s, the same as one alone, with 66 answered from memory. A read made just
     after a transaction asks past that memory. The landing's live price is read only while it is on screen.
+  - The first price on Trade waits only for the config (the oracle's address) and one read of the oracle, never for the
+    scan of every market or the relay's key (E2E run 3, F4: a cold page once waited 40 s behind them). The config's
+    figures are kept in this browser and read again in the background, so a page opened again asks for the price at
+    once. Measured on a production build: 2.1 s on a server's very first request, 0.5 to 0.8 s for a new browser,
+    0.3 s for a browser that has been here before (it was 2.2 to 3.1 s on production, every time).
   - Upkeep banners come from accounts only (`health` in `src/lib/client/view.ts`): "Liquidity paused" when a perp book
     has had no live quote on a side for twenty seconds (a quote refresh is not a pause), "Keeper delayed since HH:MM"
     for what the keeper has actually missed: funding three minutes overdue, or a market still open 120 s after the
