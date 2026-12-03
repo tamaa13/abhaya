@@ -4,7 +4,7 @@
 import { AnchorProvider, Program, type IdlAccounts } from "@anchor-lang/core";
 import { Keypair, type Connection, type PublicKey } from "@solana/web3.js";
 import type { ExpirySeries, MarginParams } from "@abhaya/shared";
-import type { Leg, PerpPosition } from "@/lib/client/types";
+import type { Leg, PerpPosition, PerpStats } from "@/lib/client/types";
 import type { Asset } from "@/lib/engine/params";
 import type { Book, OutcomeMarket } from "@/lib/venue/sim";
 import { ASSET_OF, IDL, SERIES, SIDE, STATUS, USDC, type Abhaya } from "./program";
@@ -46,6 +46,8 @@ export type AssetRisk = {
   tick: number;
   lotsPerUnit: number;
   maxOracleAge: number;
+  /** the most the hourly funding rate may be in either direction, as a share (Config: funding_cap_ppm) */
+  fundingCap: number;
 };
 export function assetRisk(cfg: ConfigData, id: number): AssetRisk {
   const a = cfg.assets[id];
@@ -61,6 +63,7 @@ export function assetRisk(cfg: ConfigData, id: number): AssetRisk {
     tick: num(a.tickE6) / USDC,
     lotsPerUnit: num(a.lotsPerUnit),
     maxOracleAge: num(a.maxOracleAgeSec),
+    fundingCap: num(a.fundingCapPpm) / 1e6,
   };
 }
 export const fees = (cfg: ConfigData) => ({ taker: num(cfg.takerFeeBps) / 1e4, liquidation: num(cfg.liqFeeBps) / 1e4 });
@@ -90,6 +93,10 @@ export type ChainMarket = {
   cumFunding: number;
   /** perp: when funding was last cranked (unix seconds); it is due an hour later */
   lastFundingTs: number;
+  /** perp: the rate that crank charged, as a share per hour (positive: longs paid shorts). Market.last_funding_rate_ppm */
+  lastFundingRate: number;
+  /** perp: open interest in the asset, one side (the longs' total, which the shorts' equals). Market.open_interest_lots */
+  openInterest: number;
   /** a settled outcome market: the oracle price it settled on, when that price was published, and the program's late flag (published more than 120 s after the expiry) */
   settle?: { price: number; publishTime: number; late: boolean };
   /** perp, program v0.3: cumulative socialized loss per lot on each side (1e-12 USDC) */
@@ -115,6 +122,8 @@ export function chainMarket(address: PublicKey, m: MarketData): ChainMarket {
     asks: m.asks.slice(0, num(m.askCount)).map(order),
     cumFunding: num(m.cumFunding),
     lastFundingTs: num(m.lastFundingTs),
+    lastFundingRate: num(m.lastFundingRatePpm) / 1e6,
+    openInterest: num(m.openInterestLots) / lotsPerUnit,
     cumLossLong: num(m.cumLossLong),
     cumLossShort: num(m.cumLossShort),
   };
@@ -124,6 +133,14 @@ export function chainMarket(address: PublicKey, m: MarketData): ChainMarket {
     if (status === "settled") out.settle = { price: num(m.settlePriceE6) / USDC, publishTime: num(m.settlePublishTime), late: num(m.settledLate) !== 0 };
   }
   return out;
+}
+
+/** the program's funding interval: `crank_funding` may run once this long after the last one (instructions/perp.rs) */
+export const FUNDING_INTERVAL_SEC = 3600;
+
+/** what a perp market's account says besides its book: the last funding, when the next is due, and the open interest */
+export function perpStats(m: Pick<ChainMarket, "lastFundingRate" | "lastFundingTs" | "openInterest">, fundingCap: number | null): PerpStats {
+  return { fundingRate: m.lastFundingRate, lastFunding: m.lastFundingTs, nextFunding: m.lastFundingTs + FUNDING_INTERVAL_SEC, fundingCap, openInterest: m.openInterest };
 }
 
 /** a market's book as the pages read it: levels with orders at one price merged */

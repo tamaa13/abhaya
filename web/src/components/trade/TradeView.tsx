@@ -7,20 +7,18 @@ import { client, summarize, useAccount, useVenue } from "@/lib/client";
 import { cx } from "@/lib/cx";
 import { ASSETS, ASSET_INFO, plainCap, protectedCap, type Asset } from "@/lib/engine/params";
 import { payoff, quote, type Side } from "@/lib/engine/quote";
-import { cents, left, lev, pct, pctSigned, price as fmtPrice, size as fmtSize, usd, when } from "@/lib/format";
-import { CANDLE_MINUTES, usePrices } from "@/lib/prices/store";
+import { cents, left, lev, pct, price as fmtPrice, size as fmtSize, usd, when } from "@/lib/format";
 import { SIGN_IN_HINT, requestSignIn, useSession } from "@/lib/session";
 import { CandleChart, type Level } from "./CandleChart";
+import { MarketStats } from "./MarketStats";
 import { PayoffChart } from "./PayoffChart";
 
 export function TradeView({ asset }: { asset: Asset }) {
-  const prices = usePrices();
   const venue = useVenue();
   const plain = plainCap(venue.params[asset]);
   const cap = protectedCap(venue.params[asset]);
   const session = useSession();
   const account = useAccount();
-  const tick = prices[asset];
   const px = venue.price[asset] ?? 0;
 
   const [side, setSide] = useState<Side>("long");
@@ -102,9 +100,6 @@ export function TradeView({ asset }: { asset: Asset }) {
     }
   };
 
-  // the 24-hour figures come from the same candles the chart draws, so the two always agree
-  const day = prices.day[asset];
-  const change = day && px ? (px - day.open) / day.open : null;
   const hurt = side === "long" ? "below" : "above";
 
   // the one primary action, and what stands in its way (said plainly)
@@ -150,39 +145,33 @@ export function TradeView({ asset }: { asset: Asset }) {
       {/* ── the market ─────────────────────────────────────────────────────────────────────────── */}
       <section className="min-w-0 max-lg:contents">
         <div className="max-lg:order-1">
-          <div className="flex items-baseline gap-6">
-            {ASSETS.map((a) => (
-              <Link key={a} href={`/trade/${a.toLowerCase()}`} aria-current={a === asset ? "page" : undefined} className={cx("nlink label", a === asset ? "text-fg" : "text-fg-2 hover:text-fg")}>
-                {a}-PERP
-              </Link>
-            ))}
+          <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2">
+            <div className="flex items-baseline gap-6">
+              {ASSETS.map((a) => (
+                <Link key={a} href={`/trade/${a.toLowerCase()}`} aria-current={a === asset ? "page" : undefined} className={cx("nlink label", a === asset ? "text-fg" : "text-fg-2 hover:text-fg")}>
+                  {a}-PERP
+                </Link>
+              ))}
+            </div>
+            {/* what the large figure is: the price positions are marked and liquidated at */}
+            <span className="label text-fg-2" title={venue.source === "devnet" ? "The Pyth price the program reads on devnet. Margin and liquidation use it." : "The live price this build runs on: Coinbase's last price, or the devnet oracle when Coinbase cannot be reached."}>
+              Mark price{venue.source === "devnet" ? " · Pyth oracle" : ""}
+            </span>
           </div>
-          <div className="mt-5 flex flex-wrap items-end justify-between gap-x-10 gap-y-4">
-            <h1 className="text-[clamp(3.5rem,1.6rem+7.4vw,8rem)] font-bold leading-[0.86] tracking-[-0.055em] text-fg">
-              {px ? <Odometer value={fmtPrice(asset, px)} /> : <span className="text-fg-3">—</span>}
-            </h1>
-            <dl className="grid grid-cols-3 gap-x-8 pb-1.5">
-              <Meta k="24h">{change !== null ? pctSigned(change) : "—"}</Meta>
-              <Meta k="24h high">{day ? fmtPrice(asset, day.high) : "—"}</Meta>
-              <Meta k="24h low">{day ? fmtPrice(asset, day.low) : "—"}</Meta>
-            </dl>
+          <h1 className="mt-5 text-[clamp(3.5rem,1.6rem+7.4vw,8rem)] font-bold leading-[0.86] tracking-[-0.055em] text-fg">{px ? <Odometer value={fmtPrice(asset, px)} /> : <span className="text-fg-3">—</span>}</h1>
+          <Rule strong className="mt-6" />
+          <div className="py-4">
+            <MarketStats asset={asset} />
           </div>
         </div>
         {/* (on a narrow screen: price, chart, order form, then what the order pays) */}
-        <div className="max-lg:order-2">
-          <Rule strong className="lg:mt-6" />
-          <div className="mt-6">
-            <CandleChart
-              asset={asset}
-              candles={prices.candles[asset]}
-              minutes={CANDLE_MINUTES}
-              levels={levels}
-              band={band}
-              note={prices.history[asset] === "none" ? "Price history is unavailable right now. The chart starts from when you opened this page; the price is live." : undefined}
-            />
+        <div className="max-lg:order-2 max-lg:-mt-6">
+          <Rule />
+          <div className="mt-4">
+            <CandleChart asset={asset} levels={levels} band={band} />
           </div>
-          <p className="mt-4 max-w-[58ch] text-[14px] leading-snug text-fg-2">
-            The two lines are where this order would be liquidated: without protection, and with it. The hatched band between them is the room protection buys. An arrow marks a line that lies beyond the chart.
+          <p className="mt-4 max-w-[62ch] text-[14px] leading-snug text-fg-2">
+            The two dashed lines are where this order would be liquidated: without protection, and with it. The hatched band between them is the room protection buys. A level that lies beyond the chart is named at the edge it lies beyond; “Show liquidation levels” brings both into view.
           </p>
         </div>
         <div className="max-lg:order-4">
@@ -352,15 +341,6 @@ export function TradeView({ asset }: { asset: Asset }) {
           {ASSET_INFO[asset].name} volatility in the model: {pct(venue.sigma[asset], 1)} a year (30-day realized). {venue.source === "mock" ? "Preview from the margin engine; books simulated from the market maker's rules." : "Read from the program on devnet."}
         </p>
       </section>
-    </div>
-  );
-}
-
-function Meta({ k, children }: { k: string; children: React.ReactNode }) {
-  return (
-    <div className="flex flex-col gap-1">
-      <dt className="label text-fg-2">{k}</dt>
-      <dd className="tabular text-[15px] text-fg">{children}</dd>
     </div>
   );
 }

@@ -1,52 +1,88 @@
-// The chart's candles: live prices folded into five-minute candles, history laid under them, and the 24-hour
-// figures read off the same candles.
+// One asset's candles in one size, as the store keeps them: history pages and live prices, step by step.
+// (The arithmetic underneath is tested in timeframes.test.ts.)
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { dayOf, fold, merge, type Candle } from "./store";
+import { KEEP, withNewest, withOlder, withPrice, type Candle, type HistoryBody, type Series } from "./store";
 
-const M5 = 300_000;
-const T = Date.UTC(2026, 11, 2, 18, 0); // a five-minute boundary
+const M = 60_000;
+const T0 = Date.UTC(2026, 11, 3, 3);
+const empty = (minutes: number): Series => ({ candles: [], minutes, status: "loading", source: null, kind: null, loadingMore: false, exhausted: false });
+const run = (n: number, first: number, minutes: number, p = 70): Candle[] => Array.from({ length: n }, (_, k) => [first + k * minutes * M, p, p + 1, p - 1, p] as Candle);
+const body = (candles: Candle[], more = true, source = "Coinbase"): HistoryBody => ({ source, kind: "candles", candles, more });
 
-test("a price is folded into its five minutes; the next five minutes open where the last closed", () => {
-  let c: Candle[] = [];
-  c = fold(c, T + 10_000, 72.1);
-  assert.deepEqual(c, [[T, 72.1, 72.1, 72.1, 72.1]]);
-  c = fold(c, T + 120_000, 72.4);
-  c = fold(c, T + 200_000, 71.9);
-  assert.deepEqual(c, [[T, 72.1, 72.4, 71.9, 71.9]]);
-  c = fold(c, T + M5 + 1000, 72.0);
-  assert.deepEqual(c[1], [T + M5, 71.9, 72.0, 71.9, 72.0]);
-  // a price older than the newest candle changes nothing
-  assert.equal(fold(c, T - M5, 80).length, 2);
-});
-
-test("history is laid under the live candles, and the candle they share opens where the history's did", () => {
-  const history: Candle[] = [
-    [T - 2 * M5, 71.0, 71.5, 70.8, 71.2],
-    [T - M5, 71.2, 71.9, 71.1, 71.8],
-    [T, 71.8, 72.3, 71.7, 72.2],
+test("live prices arrive before the history: the series starts from them, and the history is laid under it when it comes", () => {
+  let s = empty(15);
+  s = withPrice(s, T0 + 31 * M, 71.3).series;
+  s = withPrice(s, T0 + 33 * M, 71.6).series;
+  assert.deepEqual(s.candles, [[T0 + 30 * M, 71.3, 71.6, 71.3, 71.6]]);
+  assert.equal(s.status, "loading");
+  // the newest page: three candles, the last one the quarter of an hour that is still forming
+  const page: Candle[] = [
+    [T0, 70, 71, 69, 70.5],
+    [T0 + 15 * M, 70.5, 72, 70.2, 71.8],
+    [T0 + 30 * M, 71.8, 71.9, 71, 71.2],
   ];
-  // the page opened three minutes into the 18:00 candle and has seen 72.1, 72.4
-  const live = fold(fold([], T + 180_000, 72.1), T + 240_000, 72.4);
-  const out = merge(history, live);
-  assert.equal(out.length, 3);
-  assert.deepEqual(out[2], [T, 71.8, 72.4, 71.7, 72.4]);
-  assert.deepEqual(out[0], history[0]);
-  // no live candle yet: the history as it is
-  assert.deepEqual(merge(history, []), history);
-  // the history ends before the live candles begin: the first live candle opens at the history's last close
-  assert.deepEqual(merge(history.slice(0, 2), live)[2], [T, 71.8, 72.4, 71.8, 72.4]);
+  s = withNewest(s, body(page));
+  assert.equal(s.status, "ok");
+  assert.equal(s.source, "Coinbase");
+  assert.equal(s.candles.length, 3);
+  // it opens where the exchange's candle did, and closes on the live price
+  assert.deepEqual(s.candles[2], [T0 + 30 * M, 71.8, 71.9, 71, 71.6]);
 });
 
-test("the 24-hour figures come from the candles, and are absent until the candles reach back a day", () => {
-  const now = T + 60_000;
-  assert.equal(dayOf([[T, 72, 72, 72, 72]], now), null, "a chart that began when the page opened has no 24-hour figures");
-  const day: Candle[] = [];
-  for (let k = 300; k >= 0; k -= 1) day.push([T - k * M5, 70 + (k % 7), 70 + (k % 7) + 1, 70 + (k % 7) - 1, 70 + ((k + 1) % 7)]);
-  const d = dayOf(day, now)!;
-  const within = day.filter((c) => c[0] + M5 > now - 24 * 3600_000);
-  assert.equal(within.length, 288 + 1, "24 hours of five-minute candles and the one in progress");
-  assert.equal(d.open, within[0][1]);
-  assert.equal(d.high, 77);
-  assert.equal(d.low, 69);
+test("no source has the history: the series says so and keeps drawing from the live price; a later answer mends it", () => {
+  let s = withNewest(empty(5), null);
+  assert.equal(s.status, "none");
+  s = withPrice(s, T0 + M, 70).series;
+  assert.equal(s.candles.length, 1);
+  s = withNewest(s, body([], false, "none"));
+  assert.equal(s.status, "none");
+  s = withNewest(s, body(run(3, T0 - 10 * M, 5)));
+  assert.equal(s.status, "ok");
+  assert.equal(s.candles.length, 3);
+  // (and once it has been read, a read that fails later does not take it away)
+  assert.equal(withNewest(s, null).status, "ok");
+});
+
+test("a candle goes by with no price (the tab slept): the series reports the hole so the history is read again, and nothing is made up", () => {
+  let s: Series = { ...empty(1), status: "ok", candles: run(3, T0, 1) };
+  const next = withPrice(s, T0 + 3 * M + 5000, 70.4);
+  assert.equal(next.gap, false);
+  s = next.series;
+  const late = withPrice(s, T0 + 9 * M, 72);
+  assert.equal(late.gap, true);
+  // the price is still shown, in its own minute; the five minutes without a price have no candles
+  assert.equal(late.series.candles.length, 5);
+  assert.equal(late.series.candles[4][0], T0 + 9 * M);
+  // the newest page read again fills them with the exchange's own
+  const mended = withNewest(late.series, body(run(10, T0, 1, 71)));
+  assert.equal(mended.candles.length, 10);
+  assert.deepEqual(mended.candles.map((c) => c[0]), run(10, T0, 1).map((c) => c[0]));
+  assert.equal(mended.candles[9][4], 72);
+});
+
+test("going back: an older page goes in front; an empty one, or one that adds nothing, ends the history", () => {
+  let s: Series = { ...empty(60), status: "ok", candles: run(4, T0, 60), loadingMore: true };
+  s = withOlder(s, body(run(3, T0 - 3 * 60 * M, 60, 60)));
+  assert.equal(s.candles.length, 7);
+  assert.equal(s.candles[0][0], T0 - 3 * 60 * M);
+  assert.equal(s.loadingMore, false);
+  assert.equal(s.exhausted, false);
+  // a read that failed is not the end of the history
+  const failed = withOlder({ ...s, loadingMore: true }, null);
+  assert.equal(failed.exhausted, false);
+  assert.equal(failed.loadingMore, false);
+  assert.equal(withOlder(s, body([], false)).exhausted, true);
+  assert.equal(withOlder(s, body(run(2, T0, 60))).exhausted, true);
+  // and the series stops growing at what it keeps
+  const full: Series = { ...s, candles: run(KEEP - 1, T0, 60) };
+  assert.equal(withOlder(full, body(run(5, T0 - 5 * 60 * M, 60))).exhausted, true);
+});
+
+test("after a hole too long for one page to bridge, what was older goes, and can be read again", () => {
+  const old: Series = { ...empty(1), status: "ok", candles: [...run(5, T0 - 1000 * M, 1), [T0 + 4 * M, 70, 70, 70, 70]], exhausted: true };
+  const s = withNewest(old, body(run(5, T0, 1)));
+  assert.equal(s.candles[0][0], T0);
+  assert.equal(s.candles.length, 5);
+  assert.equal(s.exhausted, false);
 });

@@ -9,8 +9,9 @@
 import { Connection, PublicKey, type TransactionInstruction } from "@solana/web3.js";
 import type { Program } from "@anchor-lang/core";
 import { MARKET_SIZE, PROGRAM_ID, USDC, configPda, usdcAccountOf, userPda, type Abhaya } from "@/lib/chain/program";
-import { assetRisk, bookOf, chainAccount, chainMarket, fees as readFees, programFor, readOracle, type AssetRisk, type ChainAccount, type ChainMarket, type OracleRead, liveMarket } from "@/lib/chain/read";
+import { assetRisk, bookOf, chainAccount, chainMarket, fees as readFees, programFor, readOracle, type AssetRisk, type ChainAccount, type ChainMarket, type OracleRead, liveMarket, perpStats } from "@/lib/chain/read";
 import { rollEvents, type Skipped } from "@/lib/chain/events";
+import { recoverTerms, settleEvents, settledLine, type SettleEvent, type Terms } from "@/lib/chain/settlements";
 import { ExpiredError, RefusedError, relayDeps, sendThroughRelay } from "@/lib/chain/send";
 import { assemble, deposit, faucet, initUser, marginAccounts, outcomeOrder, perpOrder, placeOrder, placeProtected, setAutoRoll, withdraw, type Ctx } from "@/lib/chain/tx";
 import { DEFAULT_MARGIN_PARAMS } from "@/lib/engine/margin";
@@ -72,13 +73,49 @@ function loadEvents(owner: string): AccountEvent[] {
     return [];
   }
 }
-function note(kind: EventKind, text: string, sig?: string) {
+/** one line of history. `at`: when it happened, if that is not now (read back from the chain); a line for a
+ *  transaction and kind that is already there is not added twice. */
+function note(kind: EventKind, text: string, sig?: string, at: number = Date.now()) {
   if (!state.owner) return;
-  const events = [{ id: rid(), at: Date.now(), kind, text, sig }, ...state.events].slice(0, 200);
+  if (sig && state.events.some((e) => e.sig === sig && e.kind === kind && e.text === text)) return;
+  const events = [{ id: rid(), at, kind, text, sig }, ...state.events].sort((a, b) => b.at - a.at).slice(0, 200);
   try {
     localStorage.setItem(eventsKey(state.owner), JSON.stringify(events));
   } catch {}
   set({ events });
+}
+
+// ── what this browser remembers besides the history ─────────────────────────────────────────────────────────────────
+// The contracts it has seen the account hold (so a settlement read back later can say what was held), and which of the
+// account's transactions it has already read for settlements. Both are conveniences: without them the history is still
+// rebuilt from the chain, with the market's terms found again from its address.
+type KnownLeg = Terms & { qty: number };
+const legsKey = (owner: string) => `abhaya-devnet-legs-${owner}`;
+const readKey = (owner: string) => `abhaya-devnet-read-${owner}`;
+const load = <T,>(key: string, empty: T): T => {
+  try {
+    return (JSON.parse(localStorage.getItem(key) ?? "null") as T | null) ?? empty;
+  } catch {
+    return empty;
+  }
+};
+const save = (key: string, value: unknown) => {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {}
+};
+let legsMemo = "";
+function rememberLegs(owner: string, legs: ChainAccount["legs"]) {
+  const sig = legs.map((l) => `${l.market.id}:${l.qty}`).join("|");
+  if (sig === legsMemo) return;
+  legsMemo = sig;
+  const known = load<Record<string, KnownLeg>>(legsKey(owner), {});
+  for (const l of legs) known[l.market.id] = { asset: l.market.asset, side: l.market.side, strike: l.market.strike, expiry: l.market.expiry, qty: l.qty };
+  // (the 80 that end last are kept)
+  const kept = Object.entries(known)
+    .sort((a, b) => b[1].expiry - a[1].expiry)
+    .slice(0, 80);
+  save(legsKey(owner), Object.fromEntries(kept));
 }
 
 // ── reads ───────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -99,6 +136,66 @@ async function slow() {
     set({ stale: true });
   }
   void watchRenewals();
+  void watchSettlements();
+}
+
+// ── settlements: what became of the contracts the account held, read from the chain's history ───────────────────────
+// A market settles and the keeper pays the account out and closes the market, whether or not this browser is open.
+// The program says it in events (lib/chain/settlements.ts): Claimed is in a transaction that touches the account, so
+// the account's own history has it; Settled is in the market's. One line of history per claim, with its transaction.
+let readingSettlements = false;
+async function settledOf(market: string): Promise<Extract<SettleEvent, { kind: "settled" }> | null> {
+  // (the market's last transactions: its settlement is a few before its claims and its closing)
+  const sigs = await conn().getSignaturesForAddress(new PublicKey(market), { limit: 25 });
+  for (const s of sigs) {
+    if (s.err) continue;
+    const tx = await conn().getTransaction(s.signature, { maxSupportedTransactionVersion: 0, commitment: "confirmed" });
+    for (const e of settleEvents(tx?.meta?.logMessages)) if (e.kind === "settled" && e.market === market) return e;
+  }
+  return null;
+}
+async function watchSettlements() {
+  const owner = state.owner;
+  if (!owner || readingSettlements) return;
+  readingSettlements = true;
+  try {
+    const account = userPda(new PublicKey(owner)).toBase58();
+    const sigs = await conn().getSignaturesForAddress(new PublicKey(account), { limit: 30 });
+    const read = new Set(load<string[]>(readKey(owner), []));
+    // oldest first, a few each round (a browser that has never read this account's history catches up over a minute)
+    const fresh = sigs.filter((s) => !s.err && !read.has(s.signature)).reverse().slice(0, 8);
+    for (const s of fresh) {
+      const tx = await conn().getTransaction(s.signature, { maxSupportedTransactionVersion: 0, commitment: "confirmed" });
+      if (!tx) continue; // (not served yet: it is read next round)
+      if (state.owner !== owner) return;
+      const events = settleEvents(tx.meta?.logMessages);
+      for (const e of events) {
+        if (e.kind !== "claimed" || e.user !== account) continue;
+        const known = load<Record<string, KnownLeg>>(legsKey(owner), {})[e.market];
+        const live = state.markets.get(e.market);
+        // the settlement: in the same transaction, on the market account while it exists, else in the market's history
+        let st = events.find((x): x is Extract<SettleEvent, { kind: "settled" }> => x.kind === "settled" && x.market === e.market) ?? null;
+        if (!st && live?.outcome && live.settle) st = { kind: "settled", market: e.market, price: live.settle.price, publishTime: live.settle.publishTime, expiry: live.outcome.expiry, yes: false, late: live.settle.late };
+        if (!st) st = await settledOf(e.market);
+        const terms: Terms | null = known
+          ? { asset: known.asset, side: known.side, strike: known.strike, expiry: known.expiry }
+          : live?.outcome
+            ? { asset: live.outcome.asset, side: live.outcome.side, strike: live.outcome.strike, expiry: live.outcome.expiry }
+            : st
+              ? await recoverTerms(e.market, st.expiry, st.price)
+              : null;
+        if (state.owner !== owner) return;
+        const line = settledLine({ terms, settle: st ? { price: st.price, lag: st.publishTime - st.expiry, late: st.late } : null, held: known?.qty ?? null, payout: e.payout }, { price: fmtPrice, usd: (v) => usd(v, true), when: (ms) => when(ms) });
+        note(e.payout > 0 ? "paid" : "expired", line, s.signature, (s.blockTime ?? Math.floor(Date.now() / 1000)) * 1000);
+      }
+      read.add(s.signature);
+      save(readKey(owner), [...read].slice(-300));
+    }
+  } catch {
+    /* the RPC did not answer: next round */
+  } finally {
+    readingSettlements = false;
+  }
 }
 
 // ── renewals: what the keeper did with the legs that asked to be renewed ────────────────────────────────────────────
@@ -180,6 +277,7 @@ async function fast() {
     // (the chart follows the oracle the program reads, whether or not the outside price source answers)
     for (const a of ASSETS) if (oracle[a] && oracle[a]!.publishTime !== state.oracle[a]?.publishTime) feed(a, oracle[a]!.price);
     set({ oracle, markets, user, wallet, stale: false });
+    if (state.owner && user) rememberLegs(state.owner, user.legs);
     if (before && user) diff(before, user);
     helpSettle();
   } catch {
@@ -242,18 +340,12 @@ function helpSettle() {
   for (const m of state.markets.values()) if (m.outcome && m.status === "active" && nowSec >= m.outcome.expiry + 45 && ask(m.address.toBase58(), null)) break;
 }
 
-/** what changed in the account without this browser doing it: the keeper settled a market or liquidated a perp */
+/** what changed in the account without this browser doing it: the keeper liquidated a perp. (A settled contract's
+ *  payout is read back from the chain with its transaction, by watchSettlements; a leg that went from the account
+ *  past its time asks for that reading at once.) */
 function diff(before: ChainAccount, after: ChainAccount) {
   const now = Math.floor(Date.now() / 1000);
-  for (const l of before.legs) {
-    if (after.legs.some((x) => x.market.id === l.market.id)) continue;
-    // (gone before it ended: closed with its position, or renewed by the keeper. A renewal is recorded from the
-    //  keeper's own event, with its cost and signature: watchRenewals.)
-    if (l.market.expiry > now) continue;
-    const gained = after.collateral - before.collateral;
-    const what = `${l.market.asset} ${l.market.side} ${fmtPrice(l.market.asset, l.market.strike)} at ${when(l.market.expiry * 1000)}`;
-    note(gained > 0.5 ? "paid" : "expired", gained > 0.5 ? `Settled: ${what}. Paid ${usd(gained, true)}.` : `Settled: ${what}. Nothing paid.`);
-  }
+  if (before.legs.some((l) => l.market.expiry <= now && !after.legs.some((x) => x.market.id === l.market.id))) void watchSettlements();
   for (const a of ASSETS) if (before.perps[a] && !after.perps[a] && !closing.has(a)) note("liquidated", `${a} ${before.perps[a]!.size > 0 ? "long" : "short"} was liquidated.`);
 }
 const closing = new Set<Asset>();
@@ -286,6 +378,10 @@ export function chainVenue(now: number): Venue {
     perpBook: (asset) => {
       const cm = risk ? state.markets.get(risk[asset].perpMarket.toBase58()) : undefined;
       return cm ? bookOf(liveMarket(cm, now)) : EMPTY_BOOK;
+    },
+    perpStats: (asset) => {
+      const cm = risk ? state.markets.get(risk[asset].perpMarket.toBase58()) : undefined;
+      return cm && risk ? perpStats(cm, risk[asset].fundingCap) : null;
     },
   };
   venueMemo = { key, v };
