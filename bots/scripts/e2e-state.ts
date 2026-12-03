@@ -28,7 +28,7 @@ const mint = usdcMintPda();
 const tok = await conn.getParsedTokenAccountsByOwner(owner, { mint });
 const walletUsdc = tok.value.reduce((s, t) => s + Number(t.account.data.parsed.info.tokenAmount.uiAmount ?? 0), 0);
 const out: Record<string, unknown> = { owner: owner.toBase58(), walletUsdc, subAccounts: [] as unknown[] };
-for (const s of subs.sort((a, b) => a.pubkey.toBase58().localeCompare(b.pubkey.toBase58()))) {
+for (const s of [...(subs as unknown as readonly { pubkey: PublicKey; account: { data: Buffer } }[])].sort((a, b) => a.pubkey.toBase58().localeCompare(b.pubkey.toBase58()))) {
   const u = decodeUserAccount(s.account.data);
   const legs = [];
   for (const l of u.legs) {
