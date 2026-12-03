@@ -2,7 +2,7 @@
 // are offered, and when the hidden test-wallet button shows.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { cleanCode, explainSignIn, testWalletAllowed, toBase64, validEmail, walletChoices } from "./signin";
+import { KNOWN_WALLETS, browseLink, cleanCode, explainSignIn, looksLikePhone, pageToOpen, testWalletAllowed, toBase64, validEmail, walletChoices, walletRows } from "./signin";
 
 /** an error shaped like the sign-in SDK's: a message, its own code, sometimes an HTTP status */
 const sdk = (message: string, privyErrorCode?: string, status?: number) => Object.assign(new Error(message), { privyErrorCode, status });
@@ -38,12 +38,37 @@ test("sign-in: Google cancelled, blocked or not switched on", () => {
 });
 
 test("sign-in: a wallet that declines, is locked, or cannot sign", () => {
-  assert.match(explainSignIn(Object.assign(new Error("User rejected the request."), { code: 4001 }), "wallet"), /declined/);
+  assert.match(explainSignIn(Object.assign(new Error("User rejected the request."), { code: 4001 }), "wallet"), /closed in the wallet/);
   assert.match(explainSignIn(sdk("Wallet is locked"), "wallet"), /locked/);
   assert.match(explainSignIn(sdk("x", "unable_to_sign"), "wallet"), /could not sign/);
   assert.match(explainSignIn({}, "wallet"), /did not connect/);
   // the service refusing wallet sign-in is said as that, not as the wallet failing
   assert.match(explainSignIn(sdk("Login with solana wallet not allowed", "disallowed_login_method", 403), "wallet"), /not switched on/);
+});
+
+test("sign-in: a wallet's failure names the wallet and says what is known, no more", () => {
+  // Phantom's documented answers (docs.phantom.com/solana/errors), as its provider gives them: a code and a message
+  const phantom = (code: number, message: string) => ({ code, message });
+  const rejected = phantom(4001, "User rejected the request.");
+  // closing the connect window and closing the unlock window give the same answer: it is said as a closed request,
+  // with unlocking as something to try, never as "locked"
+  const atConnect = explainSignIn(rejected, "wallet", { wallet: "Phantom", during: "connect" });
+  assert.equal(atConnect, "The request was closed in Phantom, so nothing changed. If Phantom is locked, unlock it first, then try again.");
+  assert.ok(!/^Phantom is locked/.test(atConnect));
+  // the same answer while it was asked to sign: the message was not signed
+  assert.equal(explainSignIn(rejected, "wallet", { wallet: "Phantom", during: "sign" }), "The sign-in message was not signed in Phantom, so nothing changed. It is not a transaction and costs nothing. Try again when you are ready.");
+  // "locked" only when the wallet's own words say so
+  assert.equal(explainSignIn(new Error("Wallet is locked"), "wallet", { wallet: "Solflare", during: "connect" }), "Solflare is locked. Unlock it, then try again.");
+  // its approval window is already open for an earlier request
+  assert.match(explainSignIn(phantom(-32002, "Requested resource not available"), "wallet", { wallet: "Phantom", during: "connect" }), /^Phantom already has a request open\./);
+  assert.match(explainSignIn(phantom(4100, "The requested method and/or account has not been authorized by the user."), "wallet", { wallet: "Phantom", during: "sign" }), /^Phantom has not allowed this site yet\./);
+  assert.match(explainSignIn(phantom(-32000, "Invalid input"), "wallet", { wallet: "Phantom", during: "sign" }), /^Phantom could not sign the sign-in message\./);
+  assert.match(explainSignIn(new Error("the wallet shared no account"), "wallet", { wallet: "Backpack", during: "connect" }), /^Backpack shared no account\./);
+  // the wallet did its part and the sign-in service did not take the signature
+  assert.match(explainSignIn(sdk("Invalid signature", "invalid_data", 400), "wallet", { wallet: "Phantom", during: "service" }), /not accepted by the sign-in service/);
+  assert.match(explainSignIn(new TypeError("Failed to fetch"), "wallet", { wallet: "Phantom", during: "service" }), /cannot be reached/);
+  // anything else: what to try, with the wallet's name
+  assert.equal(explainSignIn(phantom(-32603, "Internal error"), "wallet", { wallet: "Phantom", during: "connect" }), "Phantom did not connect. Open Phantom, unlock it if it asks, then try again.");
 });
 
 test("sign-in: no failure repeats what the error said or what was typed", () => {
@@ -94,6 +119,69 @@ test("sign-in: wallets offered are browser wallets that can connect and sign on 
   assert.deepEqual(walletChoices([]), []);
   // nothing installed: the service still lists its own wallet and WalletConnect, and neither is offered
   assert.deepEqual(walletChoices([list[1], list[7]]), []);
+});
+
+test("sign-in: Phantom and Solflare are always in the wallet panel, each doing what it can here", () => {
+  const can = { "standard:connect": {}, "solana:signMessage": {} };
+  const phantom = { name: "Phantom", features: can, chains: ["solana:mainnet"] };
+  const solflare = { name: "Solflare", features: can, chains: ["solana:mainnet"] };
+  const backpack = { name: "Backpack", features: can, chains: ["solana:mainnet"] };
+  const desk = { phone: false, page: "https://abhaya.example/trade/sol", origin: "https://abhaya.example" };
+  const phone = { ...desk, phone: true };
+
+  // a computer with no wallet: both named, each with where to get it
+  assert.deepEqual(walletRows([], desk), [
+    { kind: "get", name: "Phantom", href: "https://phantom.com/download" },
+    { kind: "get", name: "Solflare", href: "https://www.solflare.com/download/" },
+  ]);
+  // one installed: it connects, the other is still offered; any other wallet found comes after the two
+  assert.deepEqual(walletRows([backpack, solflare], desk), [
+    { kind: "get", name: "Phantom", href: "https://phantom.com/download" },
+    { kind: "connect", name: "Solflare", wallet: solflare },
+    { kind: "connect", name: "Backpack", wallet: backpack },
+  ]);
+  assert.deepEqual(
+    walletRows([solflare, phantom], desk).map((r) => r.kind + " " + r.name),
+    ["connect Phantom", "connect Solflare"],
+  );
+  // a phone's own browser: links that open this page inside each wallet's app
+  assert.deepEqual(walletRows([], phone), [
+    { kind: "open", name: "Phantom", href: "https://phantom.com/ul/browse/https%3A%2F%2Fabhaya.example%2Ftrade%2Fsol?ref=https%3A%2F%2Fabhaya.example" },
+    { kind: "open", name: "Solflare", href: "https://solflare.com/ul/v1/browse/https%3A%2F%2Fabhaya.example%2Ftrade%2Fsol?ref=https%3A%2F%2Fabhaya.example" },
+  ]);
+  // inside Phantom's own browser on a phone: Phantom is there and connects
+  assert.deepEqual(
+    walletRows([phantom], phone).map((r) => r.kind + " " + r.name),
+    ["connect Phantom", "open Solflare"],
+  );
+  // what the service lists by itself (its own wallet, WalletConnect) is not an installed wallet
+  assert.deepEqual(
+    walletRows([{ name: "Privy", features: can, isPrivyWallet: true }, { name: "WalletConnect", features: can }], desk).map((r) => r.kind),
+    ["get", "get"],
+  );
+});
+
+test("sign-in: the links that open a page inside a wallet's browser, as the wallets document them", () => {
+  // https://docs.phantom.com/phantom-deeplinks/other-methods/browse: its own example
+  assert.equal(
+    browseLink("Phantom", "https://magiceden.io/item-details/8yjN8iRuoiYiKW487cnW9vn6mLBR5E8aCNKsBRmTP9vN", "https://magiceden.io"),
+    "https://phantom.com/ul/browse/https%3A%2F%2Fmagiceden.io%2Fitem-details%2F8yjN8iRuoiYiKW487cnW9vn6mLBR5E8aCNKsBRmTP9vN?ref=https%3A%2F%2Fmagiceden.io",
+  );
+  // https://docs.solflare.com/solflare/technical/deeplinks/other-methods/browse: https://solflare.com/ul/v1/browse/<url>?ref=<ref>
+  assert.equal(browseLink("Solflare", "https://abhaya.example/markets", "https://abhaya.example"), "https://solflare.com/ul/v1/browse/https%3A%2F%2Fabhaya.example%2Fmarkets?ref=https%3A%2F%2Fabhaya.example");
+  // the page handed over is this page without what its address carries for this tab only
+  assert.equal(pageToOpen({ origin: "https://abhaya.example", pathname: "/trade/btc" }), "https://abhaya.example/trade/btc");
+  for (const k of KNOWN_WALLETS) assert.ok(k.get.startsWith("https://") && k.browse.startsWith("https://") && k.browse.endsWith("/browse/"), k.name);
+});
+
+test("sign-in: a phone or a tablet is told from a computer", () => {
+  assert.equal(looksLikePhone("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1", 5), true);
+  assert.equal(looksLikePhone("Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36", 5), true);
+  // an iPad says it is a Mac, and has a touch screen
+  assert.equal(looksLikePhone("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15", 5), true);
+  assert.equal(looksLikePhone("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36", 0), false);
+  // a Windows laptop with a touch screen is still a computer: extensions live there
+  assert.equal(looksLikePhone("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36", 10), false);
 });
 
 test("sign-in: a signature goes out as base64", () => {

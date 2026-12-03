@@ -2,11 +2,11 @@
 // (The arithmetic underneath is tested in timeframes.test.ts.)
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { KEEP, withNewest, withOlder, withPrice, type Candle, type HistoryBody, type Series } from "./store";
+import { KEEP, answers, retryDelay, withNewest, withOlder, withPrice, type Candle, type HistoryBody, type Series } from "./store";
 
 const M = 60_000;
 const T0 = Date.UTC(2026, 11, 3, 3);
-const empty = (minutes: number): Series => ({ candles: [], minutes, status: "loading", source: null, kind: null, loadingMore: false, exhausted: false });
+const empty = (minutes: number): Series => ({ candles: [], minutes, status: "loading", source: null, kind: null, loadingMore: false, exhausted: false, failures: 0 });
 const run = (n: number, first: number, minutes: number, p = 70): Candle[] => Array.from({ length: n }, (_, k) => [first + k * minutes * M, p, p + 1, p - 1, p] as Candle);
 const body = (candles: Candle[], more = true, source = "Coinbase"): HistoryBody => ({ source, kind: "candles", candles, more });
 
@@ -85,4 +85,53 @@ test("after a hole too long for one page to bridge, what was older goes, and can
   assert.equal(s.candles[0][0], T0);
   assert.equal(s.candles.length, 5);
   assert.equal(s.exhausted, false);
+});
+
+test("an answer is taken only if it is the answer to what was asked: the asset, the candle size and the page must agree", () => {
+  const ask = { asset: "SOL" as const, tf: "1h" as const, before: null };
+  const good = { asset: "SOL", tf: "1h", before: null, minutes: 60, source: "Coinbase", kind: "candles", candles: run(3, T0, 60), more: true };
+  assert.equal(answers(good, ask), true);
+  // the reader went from 1h to 4h and the 1h answer came late: it is not the 4h series' answer
+  assert.equal(answers(good, { ...ask, tf: "4h" }), false);
+  // nor BTC's, nor another page's
+  assert.equal(answers(good, { ...ask, asset: "BTC" }), false);
+  assert.equal(answers(good, { ...ask, before: T0 }), false);
+  assert.equal(answers({ ...good, before: T0 }, { ...ask, before: T0 }), true);
+  assert.equal(answers({ ...good, minutes: 15 }, ask), false);
+  // something that is not an answer at all (an error page, a proxy's HTML read as JSON)
+  assert.equal(answers(null, ask), false);
+  assert.equal(answers({ error: "bad gateway" }, ask), false);
+  assert.equal(answers("<html>", ask), false);
+  // (an answer that does not say what it answers is taken on trust: every field it does give must agree)
+  assert.equal(answers({ source: "Coinbase", kind: "candles", candles: [], more: false }, ask), true);
+});
+
+test("a history that cannot be read is read again by itself: after 2 s, 5 s, 15 s, then every 30 s, and the count starts over once one is read", () => {
+  assert.deepEqual([1, 2, 3, 4, 5, 20].map(retryDelay), [2000, 5000, 15_000, 30_000, 30_000, 30_000]);
+  assert.equal(retryDelay(0), 2000);
+  let s = empty(60);
+  s = withNewest(s, null);
+  assert.deepEqual([s.status, s.failures], ["none", 1]);
+  s = withNewest(s, body([], false, "none"));
+  assert.deepEqual([s.status, s.failures], ["none", 2]);
+  s = withNewest(s, body(run(5, T0, 60)));
+  assert.deepEqual([s.status, s.failures, s.candles.length], ["ok", 0, 5]);
+  // a later read that fails (after a hole, say) does not take the history away
+  s = withNewest(s, null);
+  assert.deepEqual([s.status, s.candles.length], ["ok", 5]);
+});
+
+test("an older page is put in front only if the series still begins where it did when the page was asked for", () => {
+  const s: Series = { ...empty(60), status: "ok", candles: run(4, T0, 60), loadingMore: true };
+  const older = body(run(3, T0 - 3 * 60 * M, 60));
+  // asked with the series' first candle, and it still is the first: taken
+  assert.equal(withOlder(s, older, T0).candles.length, 7);
+  // meanwhile the series was read again and begins elsewhere: the page would leave a hole, so it is dropped
+  const reread: Series = { ...s, candles: run(4, T0 + 10 * 60 * M, 60) };
+  const kept = withOlder(reread, older, T0);
+  assert.equal(kept.candles, reread.candles);
+  assert.equal(kept.loadingMore, false);
+  assert.equal(kept.exhausted, false);
+  // and a series emptied meanwhile takes nothing
+  assert.equal(withOlder({ ...s, candles: [] }, older, T0).candles.length, 0);
 });

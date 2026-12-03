@@ -4,6 +4,7 @@ import { usePathname } from "next/navigation";
 import { ThemeToggle } from "@/components/site/ThemeToggle";
 import { cx } from "@/lib/cx";
 import { AccountCluster } from "./AccountCluster";
+import { ModeSwitch } from "./ModeSwitch";
 import { Wordmark } from "./Wordmark";
 
 const NAV = [
@@ -15,9 +16,10 @@ const NAV = [
 ];
 
 /**
- * The top of every app page: the name, the places, light or dark, and your account.
- * On a wide screen it is one row, and it stays. On a narrower one (under 1024) the places take a row of their own
- * under it, and that row is the one that stays while the page scrolls: the bar could not hold them all.
+ * The top of every app page: the name, the places, Simple or Pro, light or dark, and your account.
+ * On a wide screen it is one row, and it stays. On a narrower one (under 1024) the places and the Simple|Pro switch
+ * take a row of their own under it, and that row is the one that stays while the page scrolls: the bar could not
+ * hold them all.
  */
 export function AppHeader() {
   const path = usePathname();
@@ -47,13 +49,17 @@ export function AppHeader() {
             {places}
           </nav>
           <div className="flex min-w-0 items-center gap-2 max-lg:ml-auto sm:gap-4">
+            <ModeSwitch className="max-lg:hidden" />
             <ThemeToggle app className="-mx-1.5" />
             <AccountCluster />
           </div>
         </div>
       </header>
       <nav aria-label="Main" className="sticky top-0 z-40 border-b border-rule bg-bg lg:hidden">
-        <div className="wrap flex h-11 items-center overflow-x-auto [scrollbar-width:none]">{places}</div>
+        <div className="wrap flex h-11 items-center justify-between gap-4">
+          <div className="min-w-0 overflow-x-auto [scrollbar-width:none]">{places}</div>
+          <ModeSwitch className="shrink-0" />
+        </div>
       </nav>
     </>
   );

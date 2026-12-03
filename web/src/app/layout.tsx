@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import localFont from "next/font/local";
 import type { ReactNode } from "react";
 import { BANNER_SCRIPT } from "@/lib/banner";
+import { MODE_SCRIPT } from "@/lib/mode";
 import { THEME_SCRIPT } from "@/lib/theme";
 import "./globals.css";
 
@@ -34,6 +35,8 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
         {/* (whether the app's signed-out line shows, also settled before first paint: lib/banner.ts) */}
         <script dangerouslySetInnerHTML={{ __html: BANNER_SCRIPT }} />
+        {/* (Simple or Pro, for the switch in the app's header and the Trade page: lib/mode.ts) */}
+        <script dangerouslySetInnerHTML={{ __html: MODE_SCRIPT }} />
         <link rel="preconnect" href="https://api.fontshare.com" />
         <link rel="preconnect" href="https://cdn.fontshare.com" crossOrigin="" />
         {/* eslint-disable-next-line @next/next/no-page-custom-font -- Erode's licence requires Fontshare to serve it */}

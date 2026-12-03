@@ -171,3 +171,20 @@ test("tags on the axis do not cover each other: each stays as near its price as 
   // ...unless that pushes a tag out of the plot: then it moves too
   assert.deepEqual(stackTags([40, 36], 21, 30, 354, 0), [51, 30]);
 });
+
+test("whatever window is asked for, one that holds no candle is never kept: it is brought back onto the series", () => {
+  // (a window left over from another series or another screen, garbage from storage, a drag far past either end)
+  for (const n of [1, 2, 19, 40, 300, 3000]) {
+    for (const count of [-5, 0, 3, 20, 77.7, 115, 600, 5000, NaN]) {
+      for (const right of [-1e9, -50, 0, 0.4, n / 2, n, n + 2.5, n + 400, 1e9, NaN]) {
+        const v = clampView({ right, count }, n, LIM);
+        assert.ok(Number.isFinite(v.right) && Number.isFinite(v.count), `finite for n ${n}, count ${count}, right ${right}`);
+        assert.ok(v.count >= LIM.minCount && v.count <= LIM.maxCount);
+        const seen = inView(v, n);
+        assert.ok(seen && seen[1] >= seen[0], `n ${n}, count ${count}, right ${right}: ${JSON.stringify(v)} shows no candle`);
+      }
+    }
+  }
+  // and with nothing loaded there is simply nothing in view, not an error
+  assert.equal(inView(clampView({ right: 500, count: 100 }, 0, LIM), 0), null);
+});

@@ -9,6 +9,10 @@
 //   the 24 hours     computed from the five-minute series, which is always loaded; absent until it covers a day
 // A series that would get a hole (a candle went by with no price: the tab slept, or the network did) has its newest
 // page read again, so no candle is made up.
+// A history that cannot be read (no source answered, or the request failed or took over twelve seconds) is said to be
+// so (`status: "none"`) and read again by itself: after 2 s, 5 s, 15 s, then every 30 s; the chart says it and has a
+// button that reads it at once. An answer is taken only if it is the answer to what was asked (the route repeats the
+// asset, the size and the page), and an older page only if the series still begins where it did when it was asked for.
 
 import { useEffect, useSyncExternalStore } from "react";
 import type { Asset } from "@/lib/engine/params";
@@ -49,14 +53,33 @@ export type Series = {
   loadingMore: boolean;
   /** there is nothing older to read (or the series holds as much as it keeps) */
   exhausted: boolean;
+  /** reads of the newest page in a row that brought nothing (it is read again by itself, later each time) */
+  failures: number;
 };
-/** what the history route answers */
-export type HistoryBody = { source: string; kind: "candles" | "prices" | null; candles: Candle[]; more: boolean };
+/** what the history route answers: the candles, who sent them, and what was asked (so the answer can be matched to its question) */
+export type HistoryBody = { asset?: string; tf?: string; before?: number | null; minutes?: number; source: string; kind: "candles" | "prices" | null; candles: Candle[]; more: boolean };
+export type Ask = { asset: Asset; tf: Tf; before: number | null };
 
 /** candles kept per series: ten pages. Going back further than that stops there. */
 export const KEEP = 3000;
 
-const blank = (tf: Tf): Series => ({ candles: [], minutes: minutesOf(tf), status: "loading", source: null, kind: null, loadingMore: false, exhausted: false });
+const blank = (tf: Tf): Series => ({ candles: [], minutes: minutesOf(tf), status: "loading", source: null, kind: null, loadingMore: false, exhausted: false, failures: 0 });
+
+/** is this the answer to what was asked? Anything the answer says about its question must agree with the question. */
+export function answers(body: unknown, ask: Ask): body is HistoryBody {
+  const b = body as HistoryBody | null;
+  if (!b || typeof b !== "object" || !Array.isArray(b.candles)) return false;
+  if (b.asset !== undefined && b.asset !== ask.asset) return false;
+  if (b.tf !== undefined && b.tf !== ask.tf) return false;
+  if (b.minutes !== undefined && b.minutes !== minutesOf(ask.tf)) return false;
+  if (b.before !== undefined && (b.before ?? null) !== ask.before) return false;
+  return true;
+}
+
+/** how long to wait before reading a history again, after `failures` reads in a row brought nothing: 2 s, 5 s, 15 s, then every 30 s */
+export function retryDelay(failures: number): number {
+  return [2000, 5000, 15_000][Math.max(1, failures) - 1] ?? 30_000;
+}
 
 // ── a series, step by step (pure: tested in store.test.ts) ──────────────────────────────────────────────────────────
 /** a live price rolled into the series; `gap` says a candle went by with no price, so the history should be read again */
@@ -66,18 +89,23 @@ export function withPrice(s: Series, at: number, p: number): { series: Series; g
   return { series: candles === s.candles ? s : { ...s, candles }, gap };
 }
 
-/** the newest page of history, read for the first time or again after a hole */
+/** the newest page of history, read for the first time or again after a hole. A read that brought nothing (null, or
+ *  no candles) leaves what is there and is counted; a series that has no history yet then says so. */
 export function withNewest(s: Series, body: HistoryBody | null): Series {
-  if (!body?.candles.length) return { ...s, status: s.status === "ok" ? "ok" : "none" };
+  if (!body?.candles.length) return { ...s, status: s.status === "ok" ? "ok" : "none", failures: s.failures + 1 };
   const candles = splice(s.candles, body.candles, s.minutes);
   // (if what the series held from further back no longer joins the page, it is gone, and can be read again)
   const kept = s.candles.length > 0 && candles.length > 0 && s.candles[0][0] === candles[0][0];
-  return { ...s, candles, status: "ok", source: body.source, kind: body.kind, exhausted: kept ? s.exhausted : false };
+  return { ...s, candles, status: "ok", source: body.source, kind: body.kind, exhausted: kept ? s.exhausted : false, failures: 0 };
 }
 
-/** an older page put in front. An empty one means the history starts here; a failed read (null) changes nothing. */
-export function withOlder(s: Series, body: HistoryBody | null): Series {
-  if (!body) return { ...s, loadingMore: false };
+/**
+ * An older page put in front. `before`: the time it was asked to end before, which was the series' first candle then.
+ * If the series no longer begins there (it was read again meanwhile), the page is not its page any more and is
+ * dropped. An empty page means the history starts here; a failed read (null) changes nothing.
+ */
+export function withOlder(s: Series, body: HistoryBody | null, before?: number): Series {
+  if (!body || (before !== undefined && s.candles[0]?.[0] !== before)) return { ...s, loadingMore: false };
   const candles = prepend(s.candles, body.candles);
   const added = candles.length - s.candles.length;
   return { ...s, candles, loadingMore: false, exhausted: !body.more || added === 0 || candles.length >= KEEP };
@@ -102,28 +130,45 @@ function put(asset: Asset, tf: Tf, s: Series) {
   if (tf === DAY_TF) state = { ...state, day: { ...state.day, [asset]: dayOf(s.candles, s.minutes, Date.now()) }, daySource: { ...state.daySource, [asset]: s.status === "ok" ? s.source : null } };
 }
 
+/** one page from the history route, or null: the request failed, took over twelve seconds, was not the answer to what was asked, or no source had it */
 async function page(asset: Asset, tf: Tf, before: number | null): Promise<HistoryBody | null> {
   try {
-    const r = await fetch(`/api/prices/history?asset=${asset}&tf=${tf}${before === null ? "" : `&before=${before}`}`);
+    const signal = typeof AbortSignal !== "undefined" && "timeout" in AbortSignal ? AbortSignal.timeout(12_000) : undefined;
+    const r = await fetch(`/api/prices/history?asset=${asset}&tf=${tf}${before === null ? "" : `&before=${before}`}`, { signal });
     if (!r.ok) return null;
-    const j = (await r.json()) as HistoryBody;
+    const j: unknown = await r.json();
     // ("none": no source answered. For an older page that is a failed read, not the end of the history.)
-    return Array.isArray(j.candles) && j.source !== "none" ? j : null;
+    return answers(j, { asset, tf, before }) && j.source !== "none" ? j : null;
   } catch {
     return null;
   }
 }
 
 const reading = new Set<string>();
+const again = new Map<string, ReturnType<typeof setTimeout>>();
 /** read the newest page of a series: when it is first wanted, when it could not be read before, or after a hole */
 async function seed(asset: Asset, tf: Tf) {
   const key = keyOf(asset, tf);
   if (reading.has(key)) return;
   reading.add(key);
+  clearTimeout(again.get(key));
   const body = await page(asset, tf, null);
   reading.delete(key);
-  put(asset, tf, withNewest(series.get(key) ?? blank(tf), body));
+  const next = withNewest(series.get(key) ?? blank(tf), body);
+  put(asset, tf, next);
+  // (no history: it is read again by itself, a little later each time)
+  if (next.status === "none") again.set(key, setTimeout(() => void seed(asset, tf), retryDelay(next.failures)));
   emit();
+}
+
+/** read a series' history now (the chart's Retry): it shows as loading until the answer comes */
+export function retrySeries(asset: Asset, tf: Tf) {
+  const key = keyOf(asset, tf);
+  const s = series.get(key);
+  if (!s || s.status === "ok") return;
+  put(asset, tf, { ...s, status: "loading" });
+  emit();
+  void seed(asset, tf);
 }
 
 /** start keeping a series (once): a page asks for the size it shows */
@@ -142,11 +187,12 @@ export async function loadOlder(asset: Asset, tf: Tf) {
   if (!s || s.loadingMore || s.exhausted || !s.candles.length || s.status !== "ok" || Date.now() < (olderAfter.get(key) ?? 0)) return;
   put(asset, tf, { ...s, loadingMore: true });
   emit();
-  const body = await page(asset, tf, s.candles[0][0]);
+  const before = s.candles[0][0];
+  const body = await page(asset, tf, before);
   // (a read that failed is tried again, but not at once)
   if (!body) olderAfter.set(key, Date.now() + 10_000);
   const now = series.get(key);
-  if (now) put(asset, tf, withOlder(now, body));
+  if (now) put(asset, tf, withOlder(now, body, before));
   emit();
 }
 
@@ -181,11 +227,7 @@ export function feed(asset: Asset, price: number, at: number = Date.now()) {
   emit();
 }
 
-let polls = 0;
 async function poll() {
-  polls += 1;
-  // (a history that could not be read is asked for again every minute: its sources come and go)
-  if (polls % 30 === 0) for (const a of ASSETS) for (const tf of TFS) if (series.get(keyOf(a, tf))?.status === "none") void seed(a, tf);
   try {
     const r = await fetch("/api/prices", { cache: "no-store" });
     if (!r.ok) throw new Error(String(r.status));
@@ -228,7 +270,11 @@ const WAITING: Record<Tf, Series> = { "1m": blank("1m"), "5m": blank("5m"), "15m
 /** one asset's candles in one size, read when first asked for and kept live from then on. `tf` null: not yet known. */
 export function useSeries(asset: Asset, tf: Tf | null): Series {
   useEffect(() => {
-    if (tf) ensureSeries(asset, tf);
+    if (!tf || series.has(keyOf(asset, tf))) return;
+    // (a moment's wait before a size is read for the first time: a reader stepping quickly through the sizes asks
+    //  for the one they stop on, not for every one they passed)
+    const t = setTimeout(() => ensureSeries(asset, tf), 150);
+    return () => clearTimeout(t);
   }, [asset, tf]);
   const snap = () => (tf ? (series.get(keyOf(asset, tf)) ?? WAITING[tf]) : WAITING["15m"]);
   return useSyncExternalStore(subscribe, snap, () => (tf ? WAITING[tf] : WAITING["15m"]));

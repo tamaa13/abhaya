@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { TradeView } from "@/components/trade/TradeView";
+import { TradeShell } from "@/components/trade/TradeShell";
 import type { Asset } from "@/lib/engine/params";
 
 const ASSETS: Record<string, Asset> = { sol: "SOL", btc: "BTC" };
@@ -15,5 +15,5 @@ export async function generateMetadata({ params }: { params: Promise<{ asset: st
 export default async function TradePage({ params }: { params: Promise<{ asset: string }> }) {
   const a = ASSETS[(await params).asset];
   if (!a) notFound();
-  return <TradeView key={a} asset={a} />;
+  return <TradeShell key={a} asset={a} />;
 }

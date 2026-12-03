@@ -1,0 +1,293 @@
+"use client";
+// Trade, the Simple way (lib/mode.ts; a first visit lands here): the price and how it has moved today, a plain
+// chart with both liquidation prices on it, a short ticket, and the open positions as cards.
+//
+// The ticket asks three things: long or short, how much to put in, and how many times over. Protect is on to begin
+// with and chooses its own contract (the ticket's default strike and the nearest term; the Pro view lets the reader
+// pick). Above the leverage the position may have alone, protection is not a choice and the switch says so. What
+// comes back is three figures: what is paid now, where the position would be liquidated (with protection, and
+// without), and what the protection costs a day. Everything is priced by the same engine and sent by the same order
+// as the Pro view (./useTicket.ts).
+
+import Link from "next/link";
+import { useState, type ReactNode } from "react";
+import { Arrow, Button, Label, Rule, Status, Switch, dirTone } from "@/components/ui";
+import { Odometer } from "@/components/ui/Odometer";
+import { client, protectionOf, type Summary } from "@/lib/client";
+import type { AccountState, Venue } from "@/lib/client/types";
+import { cx } from "@/lib/cx";
+import { ASSETS, type Asset } from "@/lib/engine/params";
+import type { Side } from "@/lib/engine/quote";
+import { left, lev, pct, pctSigned, price as fmtPrice, size as fmtSize, usd, usdSigned, when } from "@/lib/format";
+import { dayNote } from "@/lib/prices/legend";
+import { usePrices } from "@/lib/prices/store";
+import { CandleChart } from "./CandleChart";
+import { SideSwitch } from "./SideSwitch";
+import { AssetTabs } from "./TradeShell";
+import { useTicket } from "./useTicket";
+
+/** the leverages offered, of which those the market allows are shown */
+const PRESETS = [2, 5, 10, 20];
+
+export function SimpleTradeView({ asset }: { asset: Asset }) {
+  const [side, setSide] = useState<Side>("long");
+  const [amount, setAmount] = useState("100");
+  const [leverage, setLeverage] = useState(5);
+  const [protect, setProtect] = useState(true);
+
+  const put = Math.max(0, Number(amount) || 0);
+  const presetAtMost = (v: number) => [...PRESETS].reverse().find((p) => p <= v + 1e-9) ?? PRESETS[0];
+  const t = useTicket(
+    { asset, side, notional: put * leverage, leverage, protect, strike: null, expiry: null },
+    { notional: (v) => setAmount(String(Math.max(1, Math.floor(v / leverage)))), leverage: (v) => setLeverage(presetAtMost(v)) },
+  );
+  const { venue, px, plain, cap, q, w, buying, tooDear, dry, col, need, action, note } = t;
+  const prices = usePrices();
+  const day = prices.day[asset];
+  const change = day && px ? (px - day.open) / day.open : null;
+  const dayTitle = dayNote(prices.daySource[asset], prices.live ?? (venue.source === "devnet" ? "chain" : null));
+  // past the leverage a position may have alone, protection is part of the order
+  const required = leverage > plain + 1e-9;
+  const presets = PRESETS.filter((p) => p <= cap + 1e-9);
+
+  // what the Protect line says: the contract in force in one sentence, or why there is none
+  const protection: ReactNode = !protect ? (
+    "Off. It lowers your margin and moves liquidation away."
+  ) : buying && w ? (
+    <>
+      Pays out if {asset} is {t.hurt} {fmtPrice(asset, w.market.strike)} on {when(w.market.expiry * 1000)}. Costs {usd(w.cost, true)}.
+    </>
+  ) : dry ? (
+    required ? (
+      `Above ${lev(plain)} needs protection, and none is on offer right now.`
+    ) : (
+      "None is on offer right now. The position opens without it."
+    )
+  ) : tooDear && q?.best ? (
+    `Not added: right now it would cost ${pct(q.best.costPerDay, 2)} of the position a day.`
+  ) : q && w ? (
+    "Nothing to protect at this leverage: the position is not liquidated within range."
+  ) : q ? (
+    "No protection is listed for this side right now."
+  ) : (
+    "\u00a0"
+  );
+
+  const liq = col ? (col.allowed ? (col.liquidation !== null ? fmtPrice(asset, col.liquidation) : "none in range") : "—") : "—";
+  const other = !q ? null : buying ? q.without : w && w.contracts > 0 ? w : null;
+  const liqOther = other && other.allowed && other.liquidation !== null ? `${fmtPrice(asset, other.liquidation)} ${buying ? "without protection" : "with protection"}` : buying && q && !q.without.allowed ? `not possible without protection (max ${lev(plain)})` : "";
+  const perDay = buying && w ? w.costPerDay * (q?.notional ?? 0) : null;
+
+  return (
+    <div className="wrap grid gap-x-[clamp(32px,4.5vw,72px)] gap-y-10 pb-24 pt-8 lg:grid-cols-[minmax(0,1fr)_minmax(360px,420px)] lg:pt-10">
+      {/* ── the market ─────────────────────────────────────────────────────────────────────────── */}
+      <section className="min-w-0 max-lg:contents">
+        <div className="max-lg:order-1">
+          <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2">
+            <AssetTabs asset={asset} />
+            <span className="label text-fg-2" title={venue.source === "devnet" ? "The Pyth price the program reads on devnet. Margin and liquidation use it." : "The live price this build runs on: Coinbase's last price, or the devnet oracle when Coinbase cannot be reached."}>
+              Mark price{venue.source === "devnet" ? " · Pyth oracle" : ""}
+            </span>
+          </div>
+          <div className="mt-5 flex flex-wrap items-end gap-x-6 gap-y-3">
+            {/* (until the price is read, a dash set exactly as the number will be: the line is as tall with either) */}
+            <h1 className="text-[clamp(3.5rem,1.6rem+7.4vw,8rem)] font-bold leading-[0.86] tracking-[-0.055em] text-fg">{px ? <Odometer value={fmtPrice(asset, px)} /> : <Odometer value="—" className="text-fg-3" />}</h1>
+            <p title={dayTitle} className="tabular pb-1 text-[15px] leading-tight text-fg-2 lg:pb-2.5">
+              <span className={cx("font-medium", dirTone(change ?? 0))}>{change !== null ? pctSigned(change) : "—"}</span> in 24 hours
+            </p>
+          </div>
+        </div>
+        {/* (on a narrow screen: price, chart, ticket, then the positions) */}
+        <div className="max-lg:order-2 max-lg:-mt-4 lg:mt-7">
+          <Rule strong />
+          <div className="mt-4">
+            <CandleChart asset={asset} levels={t.levels} band={t.band} fixed="15m" crosshair={false} levelsMode="always" explore={false} />
+          </div>
+          <p className="mt-4 max-w-[62ch] text-[14px] leading-snug text-fg-2">The two dashed lines are where this order would be liquidated: without protection, and with it. The band between them is the room protection buys.</p>
+        </div>
+        <div className="max-lg:order-4">
+          <Positions account={t.account} venue={venue} summary={t.summary} signedIn={t.session.status === "in"} />
+        </div>
+      </section>
+
+      {/* ── the ticket ─────────────────────────────────────────────────────────────────────────── */}
+      <section aria-label="Order" className="min-w-0 max-lg:order-3 lg:sticky lg:top-[calc(var(--header-h)+24px)] lg:self-start">
+        <SideSwitch value={side} onChange={setSide} />
+
+        <div className="mt-6 flex items-end justify-between gap-4">
+          <label htmlFor="amount" className="label text-fg-2">
+            Amount
+          </label>
+          <span className="tabular text-[13px] text-fg-2">{q ? `a position of ${fmtSize(asset, q.size)} ${asset} (about ${usd(Math.round(q.notional))})` : "\u00a0"}</span>
+        </div>
+        <div className="mt-2 flex h-14 items-center border border-rule-strong focus-within:border-fg">
+          <input
+            id="amount"
+            inputMode="decimal"
+            value={amount}
+            onChange={(e) => setAmount(e.target.value.replace(/[^0-9.]/g, ""))}
+            className="tabular h-full min-w-0 flex-1 bg-transparent px-4 text-[26px] font-medium tracking-[-0.03em] text-fg focus:outline-none"
+          />
+          <span className="label pr-4 text-fg-2">USDC</span>
+        </div>
+
+        <div className="mt-6 flex items-end justify-between gap-4">
+          <Label>Leverage</Label>
+          <span className="font-mono text-[11px] text-fg-3">above {lev(plain)}: with protection</span>
+        </div>
+        <div role="radiogroup" aria-label="Leverage" className="mt-2 grid border border-rule-strong" style={{ gridTemplateColumns: `repeat(${presets.length}, minmax(0, 1fr))` }}>
+          {presets.map((p, i) => (
+            <button
+              key={p}
+              type="button"
+              role="radio"
+              aria-checked={leverage === p}
+              onClick={() => {
+                setLeverage(p);
+                if (p > plain) setProtect(true);
+              }}
+              className={cx("tabular h-11 text-[15px] font-medium tracking-[-0.01em] transition-colors duration-200 ease-out", i > 0 && "border-l border-rule-strong", leverage === p ? "bg-fg text-bg" : "text-fg-2 hover:bg-hover hover:text-fg")}
+            >
+              {p}x
+            </button>
+          ))}
+        </div>
+
+        <Rule strong className="mt-6" />
+        <div className="flex items-start justify-between gap-4 py-4">
+          <label htmlFor="protect-simple" className="flex min-w-0 flex-col gap-1.5">
+            <span className="text-[19px] font-medium leading-none tracking-[-0.02em] text-fg">Protect{required ? <span className="ml-2 font-mono text-[11px] font-normal tracking-normal text-fg-2">required above {lev(plain)}</span> : null}</span>
+            {/* (two lines kept: the figures under it do not move when the sentence changes) */}
+            <span className="min-h-[2lh] text-[13px] leading-snug text-fg-2">{protection}</span>
+          </label>
+          <Switch
+            id="protect-simple"
+            label="Protect"
+            checked={protect}
+            onChange={(v) => {
+              setProtect(v);
+              // (without it the position may only have the plain limit)
+              if (!v && leverage > plain) setLeverage(presetAtMost(plain));
+            }}
+          />
+        </div>
+
+        <dl className="border-t border-rule-strong">
+          <Figure k="You pay now" sub={q ? `${usd(q.posted, true)} margin${buying && w ? ` + ${usd(w.cost, true)} protection` : ""} + ${usd(q.fee + q.spread + q.buffer, true)} fees and a buffer that stays yours` : "\u00a0"}>
+            {q ? usd(need, true) : "—"}
+          </Figure>
+          <Figure k="Liquidation price" sub={liqOther || "\u00a0"}>
+            {liq}
+          </Figure>
+          <Figure k="Protection cost" sub={buying && w ? `${pct(w.costPerDay, 2)} of the position a day, for ${left(w.left * 1000)}` : "\u00a0"}>
+            {perDay !== null ? `${usd(perDay, true)} a day` : "—"}
+          </Figure>
+        </dl>
+
+        <Button full arrow className="mt-5" onClick={action.onClick} disabled={action.disabled || !action.onClick}>
+          {action.label}
+        </Button>
+        {/* (two lines kept for what stands in the way of the action: the lines under it do not move when it comes or goes) */}
+        <p className="mt-2.5 min-h-[2lh] text-[13px] leading-snug text-fg-2">{action.hint}</p>
+        {note && (
+          <div className="enter mt-4 flex items-center justify-between gap-4 border-t border-rule pt-3">
+            <Status tone={note.tone}>{note.tone === "ok" ? "Done" : "Not sent"}</Status>
+            <span className="min-w-0 flex-1 text-[14px] leading-snug text-fg">{note.text}</span>
+            {note.link && (
+              <Link href="/portfolio" className="group ulink inline-flex shrink-0 items-center gap-1.5 text-[14px] text-fg">
+                Portfolio <Arrow className="nudge inline-block size-[10px]" />
+              </Link>
+            )}
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
+
+/** one of the ticket's three figures: its name, the figure, and a line under it (kept even when empty, so nothing moves) */
+function Figure({ k, sub, children }: { k: string; sub: string; children: ReactNode }) {
+  return (
+    <div className="border-b border-rule py-3">
+      <div className="flex items-baseline justify-between gap-4">
+        <dt className="text-[14px] leading-snug text-fg-2">{k}</dt>
+        <dd className="tabular text-[19px] font-medium leading-none tracking-[-0.02em] text-fg">{children}</dd>
+      </div>
+      <dd className="tabular mt-1.5 text-right text-[12px] leading-snug text-fg-2">{sub}</dd>
+    </div>
+  );
+}
+
+/** the open positions, one card each: the result so far, where it would be liquidated, its protection, and Close */
+function Positions({ account, venue, summary: s, signedIn }: { account: AccountState; venue: Venue; summary: Summary; signedIn: boolean }) {
+  const [busy, setBusy] = useState<Asset | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const open = ASSETS.filter((a) => account.perps[a]);
+  if (!signedIn || open.length === 0) return null;
+  const close = async (a: Asset) => {
+    setBusy(a);
+    setError(null);
+    try {
+      await client.close(a);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "The position was not closed.");
+    } finally {
+      setBusy(null);
+    }
+  };
+  return (
+    <div className="lg:mt-12">
+      <div className="flex items-baseline justify-between gap-6">
+        <h2 className="text-title font-medium text-fg">Your positions</h2>
+        <Link href="/portfolio" className="group ulink inline-flex items-center gap-1.5 text-[14px] text-fg">
+          Portfolio <Arrow className="nudge inline-block size-[10px]" />
+        </Link>
+      </div>
+      <ul className="mt-4 grid gap-4 sm:grid-cols-2">
+        {open.map((a) => {
+          const p = account.perps[a]!;
+          const pnl = s.pnl[a] ?? 0;
+          const liq = s.liquidation[a];
+          const legs = protectionOf(account, a);
+          const leg = legs[0];
+          return (
+            <li key={a} className="border border-rule-strong p-4">
+              <div className="flex items-baseline justify-between gap-4">
+                <span className="text-[17px] font-medium tracking-[-0.02em] text-fg">
+                  {a} <span className={dirTone(p.size)}>{p.size > 0 ? "long" : "short"}</span>
+                </span>
+                <span className="tabular text-[13px] text-fg-2">
+                  {fmtSize(a, Math.abs(p.size))} {a} from {fmtPrice(a, p.entry)}
+                </span>
+              </div>
+              <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3">
+                <div>
+                  <dt className="label text-fg-2">Result</dt>
+                  <dd className={cx("tabular mt-1 text-[19px] font-medium leading-none tracking-[-0.02em]", dirTone(pnl, 0.005))}>{usdSigned(pnl)}</dd>
+                </div>
+                <div>
+                  <dt className="label text-fg-2">Liquidation</dt>
+                  <dd className="tabular mt-1 text-[19px] font-medium leading-none tracking-[-0.02em] text-fg">{liq != null ? fmtPrice(a, liq) : "none in range"}</dd>
+                </div>
+              </dl>
+              <p className="mt-4 text-[13px] leading-snug text-fg-2">
+                {leg ? (
+                  <>
+                    <span className="text-fg">Protected</span> until {when(leg.market.expiry * 1000)}
+                    {venue.now && leg.market.expiry > venue.now ? ` (${left((leg.market.expiry - venue.now) * 1000)} left)` : ""}. {leg.roll ? "It renews by itself." : "It does not renew."}
+                  </>
+                ) : (
+                  "No protection."
+                )}
+              </p>
+              <Button variant="line" small className="mt-4" onClick={() => close(a)} disabled={busy === a}>
+                {busy === a ? "Closing…" : "Close"}
+              </Button>
+            </li>
+          );
+        })}
+      </ul>
+      {error && <p className="mt-3 text-[14px] text-fg">{error}</p>}
+    </div>
+  );
+}

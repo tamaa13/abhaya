@@ -14,11 +14,37 @@ pnpm typecheck
 
 | route | what |
 |---|---|
-| `/trade/sol`, `/trade/btc` | the ticket: long/short, size, leverage, the Protect switch, and the same order priced without and with protection (margin, liquidation price, room, cost per day, payoff) |
+| `/trade/sol`, `/trade/btc` | trading, as one of two screens chosen with the Simple\|Pro switch in the header (see below). Simple: the price and its 24-hour change, a plain chart with both liquidation prices on it, a short ticket (long/short, an amount, a leverage, Protect), and three figures: what you pay, the liquidation price with and without protection, what protection costs a day. Pro: the order book, recent trades, market and resting limit orders, strikes and terms, and the account's tables |
 | `/markets` | the contracts behind Protect: the daily and weekly protection ladders the ticket buys from (both sides of the price) and the hourly questions, one order form for all of them. It was `/predict` until 3 Dec 2026; that path redirects here |
 | `/portfolio` | equity, margin, positions, protection countdown and auto-renew, contracts held on their own, history |
 | `/` | landing, light: the claim over the evening of 10 Oct 2025 as a chart of machined candles (every load opens on it in stages, from a grid and one candle to the chart, and it then plays on by itself), a dive into that chart to the scroll film of the same evening, then the night in one number, three cards, the settlement price live, auto-renew and one-signature panels, questions, footer |
 | `/docs`, `/docs/<slug>` | the documentation: Markdown pages from three folders of the repository, with a sidebar, "On this page", copy and previous/next |
+
+**Simple and Pro** (Tama, 3 Dec 2026: as the reference's app has). One choice, made with the switch in the app's
+header and kept in the browser (`src/lib/mode.ts`, `useMode.ts`); a first visit is Simple. `TradeShell.tsx` shows one
+screen or the other:
+
+- *Simple* (`src/components/trade/SimpleTradeView.tsx`). The ticket asks three things: long or short, how much to
+  put in, and how many times over (2x, 5x, 10x, 20x, of which a market offers those it allows). The position is the
+  amount times the leverage. Protect is on to begin with and picks its own contract, the ticket's default strike at
+  the nearest term, and says it in one sentence ("Pays out if SOL is below 60.40 on Fri 15:00. Costs $0.80."), or
+  says why there is none. Above the leverage a position may have alone, protection is part of the order and the
+  switch says so. The chart is the Pro chart with less on it: 15-minute candles, no crosshair, and a scale that
+  always holds both liquidation prices, so the candles can be a thin strip at the top when liquidation is far away
+  (that is the true picture). Open positions are cards under the chart: result, liquidation price, protection and
+  when it ends, Close.
+- *Pro* (`src/components/pro/`, by ab-program, merged from branch `webpro`): its own compact header, the full chart,
+  the book with depth, recent trades from the program's fill events, market and limit orders (post-only,
+  reduce-only, an expiry), the protection ladder's strikes and terms, and tables for positions, open orders, history
+  and funding. Its code is fetched only when Pro is shown.
+
+Both tickets are priced by the same engine and send the same order: `src/components/trade/useTicket.ts` holds the
+quote, the protection in force, the two liquidation levels for the chart, what the order takes from the wallet, and
+the one action the button offers with what stands in its way. The page is built on the server for Simple; a browser
+that chose Pro says so on `<html>` before the first paint, and the Simple screen is held back until the Pro one has
+taken its place (checked frame by frame: it is never shown). The earlier single Trade screen (the order compared
+without and with protection in two columns, and a chart of what it pays at each closing price) is no longer mounted
+and was removed; it is in the history at aa857f2.
 
 ## One engine for every number
 
@@ -94,8 +120,22 @@ and `ABHAYA_FEE_PAYER_SECRET`.
   withdraw [`5BiX35dE…`](https://explorer.solana.com/tx/5BiX35dEhWXgnCzDYG3RGyBReQpRh3NaoB9i7uAYicQTdgmYRo7dA3GLUegc2oaa4gdWGy8eYVZqgudGH77PT8QX?cluster=devnet).
 - **Still a stand-in in devnet mode:**
   - Sign-in. With `NEXT_PUBLIC_PRIVY_APP_ID` set, the devnet build signs in through **Privy**
-    (`src/components/shell/PrivySession.tsx`, `@privy-io/react-auth` 3.52.2): email login creates an embedded Solana
-    wallet that signs without a popup; Phantom and Solflare connect as external wallets on devnet. **Run on 3 Dec 2026
+    (`@privy-io/react-auth` 3.52.2), in **our own dialog** on Privy's headless hooks: Privy's own screens are never
+    opened (`src/components/shell/SignInModal.tsx`, `SignInPrivy.tsx`; the provider is `PrivySession.tsx`). Three
+    ways in: *Continue with Google* (the page leaves for Google and comes back signed in), *an email and a six-digit
+    code*, and *Connect a wallet*. Google and email make an embedded Solana wallet that signs without a popup. A
+    wallet connects, then signs a sign-in message (not a transaction, no fee), and that signature is the sign-in.
+    *The wallet panel* always names Phantom and Solflare. One that is in the browser connects. One that is not is a
+    link to its download page with a line saying to reload afterwards (on a computer), or a link that opens this page
+    inside the wallet's own app (on a phone: `https://phantom.com/ul/browse/<url>?ref=<origin>` and
+    `https://solflare.com/ul/v1/browse/<url>?ref=<origin>`, as the two wallets document them). Any other Solana wallet
+    found is listed after those two. The wallets are found by the Wallet Standard's own handshake
+    (`src/lib/standardWallets.ts`), so the list is there at once and does not wait for Privy's. While a wallet has
+    been asked and has not answered, the panel says what it is waiting for and offers *Stop waiting*. A request closed
+    in the wallet is said as that: a locked wallet cannot be told apart from a dismissed prompt (Phantom answers 4001
+    for both), so the sentence only suggests unlocking. The rows, the links and the sentences are in
+    `src/lib/signin.ts`, tested.
+    **Run on 3 Dec 2026
     with the Privy dashboard's test account** (a fixed test email and code, not a person's inbox): sign-in in the
     browser shows the embedded wallet `E86Yeucm…KheGXb` and reads its account. That wallet holds 0 SOL and its first
     four transactions all carry the relay as fee payer and the wallet's own signature: init_user + faucet
@@ -103,9 +143,15 @@ and `ABHAYA_FEE_PAYER_SECRET`.
     deposit [`5zLkhaFp…`](https://explorer.solana.com/tx/5zLkhaFpta5ov1Eome1cCDvNP5bRHr23xektkbB5kpsFAQpiWui3xygEJRuPjHwSz8HNwu8fqoqpJBe5rM3avrJn?cluster=devnet),
     place_protected + set_auto_roll [`2eF5EXC8…`](https://explorer.solana.com/tx/2eF5EXC8kyTni2rwLGNKCHSCJUDMHigM1ByYtVe26SdxCoG4Vzy58nFgcARwwf4D1Zsorz7eLMj6eyeKSJhNJPn6?cluster=devnet),
     place_order [`2c6SNofG…`](https://explorer.solana.com/tx/2c6SNofGppvDRzdNMRTXZnHasvDZB21hkR7TfcPhzETvaV3fMdSa9UU9BmiS4Gj5tbXb3jynGMfPm9zQx1vo2Wi4?cluster=devnet)
-    (sent during the program agent's end-to-end run through this app). **Not yet run:** a real person's email inbox,
-    and Phantom or Solflare. A **test wallet** (a devnet keypair made in the browser and kept in its localStorage,
-    `src/lib/session.ts`) is offered beside Privy. The relay does not verify a Privy token.
+    (sent during the program agent's end-to-end run through this app).
+    The wallet path was run end to end in headless Chromium with a stand-in wallet that speaks the Wallet Standard
+    under Phantom's name (connect, sign, Privy accepts the signature, the header shows the wallet's own address),
+    as were a closed request at each step and a wallet that never answers. **Not yet run:** a real person's email
+    inbox; a real Google account (only the hand-over to Google was checked); the real Phantom and Solflare
+    extensions; and a real phone, so the two open-in-app links are built as documented but were not followed on a
+    device. A **test wallet** (a devnet keypair made in the browser and kept in its localStorage,
+    `src/lib/session.ts`) is offered only when the page's address carries `?testwallet=1`: it is for scripted
+    end-to-end runs and is not something a visitor sees. The relay does not verify a Privy token.
   - The chart: 25 hours of five-minute candles from the first keyless source that answers (`/api/prices/history`:
     Coinbase Exchange, Binance, Binance's public market-data mirror, then CoinGecko and DefiLlama price lines turned
     into candles), with live candles from the on-chain oracle on top. The 24-hour figures are computed from those

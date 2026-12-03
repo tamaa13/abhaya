@@ -664,3 +664,19 @@ html[data-loader="in"] .ld-words {
     display: block;
   }
 }
+
+/* ── Simple or Pro (lib/mode.ts) ────────────────────────────────────────────────────────────────────────────────────
+   The Trade page is built on the server for Simple. In a browser that chose Pro (data-mode on <html>, set before
+   paint), the Simple screen is held back for the moment it takes the page's script to swap in the Pro one: an
+   animation that keeps it hidden for at most two seconds, so that a page whose script never runs still shows. */
+html[data-mode="pro"] [data-trade="simple"] {
+  animation: ab-held 10ms 2s backwards;
+}
+@keyframes ab-held {
+  from {
+    visibility: hidden;
+  }
+  to {
+    visibility: visible;
+  }
+}
