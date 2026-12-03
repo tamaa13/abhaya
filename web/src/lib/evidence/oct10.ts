@@ -29,6 +29,13 @@ export type Fate = {
   liquidated: { i: number; price: number } | null;
   /** the least maintenance equity above maintenance margin seen over the night (negative: liquidated) */
   minHealth: number;
+  /** the bar where that was seen */
+  worst: number;
+  /** maintenance equity above maintenance margin right after the order, at the price it opened at */
+  atOpen: number;
+  /** the same at each bar's low, by bar index (null up to and including the bar the order opens on). After a
+   *  liquidation the figures go on as if the account had not been closed: read them only up to `liquidated`. */
+  path: (number | null)[];
 };
 
 export type Night = {
@@ -70,14 +77,21 @@ export function night(asset: Asset = "SOL"): Night {
   const bareAccount: AccountState = { ...EMPTY_ACCOUNT, collateral: q.posted + q.buffer + q.spread, perps: { [asset]: perp } };
   const withLegs = (p: Protection): AccountState => ({ ...bareAccount, legs: [{ market: p.market, qty: p.contracts, cost: p.cost, openedAt: bars[open].t }] });
 
+  const healthAt = (account: AccountState, px: number, ms: number) => {
+    const s = summarize(account, venueAt(px, ms));
+    return s.maintenanceEquity - s.maintenance;
+  };
   const run = (account: AccountState, levelAtOpen: number | null): Fate => {
-    const fate: Fate = { liquidated: null, minHealth: Infinity };
+    const fate: Fate = { liquidated: null, minHealth: Infinity, worst: open, atOpen: healthAt(account, price, bars[open].t), path: bars.map(() => null) };
     for (let i = open + 1; i < bars.length; i += 1) {
       const b = bars[i];
       // the worst moment of the minute for a long is its low
-      const s = summarize(account, venueAt(b.low, b.t));
-      const health = s.maintenanceEquity - s.maintenance;
-      if (health < fate.minHealth) fate.minHealth = health;
+      const health = healthAt(account, b.low, b.t);
+      fate.path[i] = health;
+      if (health < fate.minHealth) {
+        fate.minHealth = health;
+        fate.worst = i;
+      }
       if (health < 0 && !fate.liquidated) {
         // the keeper closes it where maintenance margin was crossed, or at the open of the minute if that is already past it
         const at = levelAtOpen === null ? b.low : Math.min(b.open, levelAtOpen);
@@ -105,4 +119,14 @@ export function night(asset: Asset = "SOL"): Night {
     alternatives: q.options.map((p) => ({ protection: p, fate: run(withLegs(p), p.liquidation) })),
     low,
   };
+}
+
+/** the first bar after the night's low, and after the long alone was liquidated, that closes back above that long's
+ *  liquidation price (null: it was not liquidated, or the price did not come back within the record) */
+export function backAbove(n: Night): number | null {
+  const liq = n.bare.liquidated;
+  const level = n.quote.without.liquidation;
+  if (!liq || level === null) return null;
+  for (let i = Math.max(liq.i + 1, n.low.i + 1); i < n.bars.length; i += 1) if (n.bars[i].close > level) return i;
+  return null;
 }

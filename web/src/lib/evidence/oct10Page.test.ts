@@ -1,0 +1,35 @@
+// The docs page about 10 October 2025 says what the engine says.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import { parseDoc } from "@/lib/docs/parse";
+import { night } from "./oct10";
+import { oct10Page, PAGE_FILE } from "./oct10Page";
+
+test("the committed page is what the engine writes today (run scripts/oct10-page.ts after changing either)", () => {
+  assert.equal(readFileSync(PAGE_FILE, "utf8"), oct10Page(), "content/docs/10-october-2025.md is out of date: pnpm exec tsx scripts/oct10-page.ts");
+});
+
+test("it is a docs page in Background, first, with the slug the landing links to", () => {
+  const d = parseDoc(PAGE_FILE, oct10Page());
+  assert.ok(!("skip" in d));
+  if ("skip" in d) return;
+  assert.equal(d.slug, "10-october-2025");
+  assert.equal(d.group, "Background");
+  assert.equal(d.order, 0);
+  assert.equal(d.title, "10 October 2025, priced");
+});
+
+test("its words follow the engine, and avoid the words the product never uses", () => {
+  const page = oct10Page();
+  for (const a of ["SOL", "BTC"] as const) {
+    const n = night(a);
+    const head = page.indexOf(`## ${a}: one order, priced twice`);
+    assert.ok(head > 0);
+    const table = page.slice(head, page.indexOf("### Minute by minute", head));
+    const row = table.split("\n").find((l) => l.startsWith("| After that night"));
+    assert.ok(row, `${a}: the outcome row`);
+    assert.equal(row.includes("Liquidated at") && row.split("Liquidated at").length - 1, [n.bare, n.covered].filter((f) => f.liquidated).length || false);
+  }
+  assert.doesNotMatch(page, /\bbets?\b|binary option|\bdemo\b/i);
+});

@@ -278,13 +278,17 @@ as static evidence. `src/content/oct10-2025.json` holds real one-minute SOL and 
 `scripts/cut-oct10.mjs`. `src/lib/evidence/oct10.ts` asks the app's own ticket what it would have offered at 20:00 UTC
 (same `quote()` as the Trade page, same listing and quote rules, the shared engine), then runs the night's prices past
 the two accounts. The landing's copy is generated from the result, whatever it is. It is an engine preview, not
-on-chain transactions. With the rules in this tree: a 10x long of 2.433 SOL at 205.44 is liquidated at 20:59 UTC at
-194.63 without protection; with 80 contracts of "SOL below 190 at 08:00 UTC" ($3.00, 0.60% of the position) its
-liquidation price is 163.48 and it stays open through the 176.85 low. Those protection figures follow the keeper's
-listing constants and the market maker's quote constants, so they move when ab-bots changes either.
+on-chain transactions. The protection figures follow the keeper's listing constants and the market maker's quote
+constants, so they move when ab-bots changes either.
 
-The "$19 billion liquidated" figure is attributed to CoinGlass in the text but is not yet linked to a source page.
-To do before submission.
+The full figures are the docs page "10 October 2025, priced" (`/docs/10-october-2025`, the file
+`content/docs/10-october-2025.md`): for SOL and for BTC, the order priced twice, each account minute by minute, what
+the protection was and what it cost, and every strike listed that evening. The page is written by
+`scripts/oct10-page.ts` from `src/lib/evidence/oct10Page.ts`, never by hand, and `pnpm test` fails while the page and
+the engine disagree; so this README quotes no numbers from it. The landing links to it from the night section.
+
+The "$19 billion liquidated" figure is CoinGlass's, linked on the landing and on that page to Decrypt's report of
+11 Oct 2025.
 
 ## The docs
 
