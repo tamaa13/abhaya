@@ -13,7 +13,7 @@ import { BUFFER, plainCap, protectedCap, rollCeiling, type Asset } from "@/lib/e
 import { quote } from "@/lib/engine/quote";
 import { cents, lev, pct, price as fmtPrice, size as fmtSize, usd, when } from "@/lib/format";
 import { requestSignIn, SIGN_IN_HINT, useSession } from "@/lib/session";
-import { expiresAt, leverageAllowed, limitTicket, onTick, reduceOnlySize, restingRate, sizeOf, walkTo, band, type ExpiryChoice, type ProSide, type Unit } from "./lib/math";
+import { expiresAt, leverageAllowed, limitTicket, onTick, reduceOnlySize, restingRate, sizeOf, band, type ExpiryChoice, type ProSide, type Unit } from "./lib/math";
 import { pro, usePro } from "./lib/usePro";
 
 type Kind = "market" | "limit";
@@ -89,10 +89,11 @@ export function ProTicket({ asset, pickedPrice }: { asset: Asset; /** a price cl
     if (!ro || !ro.size || !px) return 0;
     const book = venue.perpBook(asset);
     const levels = side === "long" ? book.asks : book.bids;
-    const hit = walkTo(levels, ro.size, side === "long" ? Infinity : 0, side);
     const [lo, hi] = band(px, P);
-    // an immediate close takes the book down to its last level, never past the program's band
-    return side === "long" ? Math.min(hit.worst ?? px, hi) : Math.max(hit.worst ?? px, lo);
+    // An immediate close may take the whole resting side, never past the program's band: the book can move between
+    // this screen and the block (the market maker re-quotes every minute), and a close must not miss it.
+    const far = levels.at(-1)?.price ?? (side === "long" ? hi : lo);
+    return side === "long" ? Math.min(Math.max(far, px), hi) : Math.max(Math.min(far, px), lo);
   }, [ro, px, venue, asset, side, P]);
 
   // ── limit ────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -105,6 +106,25 @@ export function ProTicket({ asset, pickedPrice }: { asset: Asset; /** a price cl
   const deposit = kind === "limit" ? (lt?.deposit ?? 0) : ro ? 0 : marketDeposit;
 
   const done = (sig: string, text: string) => setNote({ tone: "ok", text, sig: sig.startsWith("mock") ? undefined : sig });
+  const lotsPer = ps.units[asset]?.lotsPerUnit ?? (asset === "SOL" ? 1000 : 10000);
+  /** what an order did, in words, from its own transaction's events */
+  const said = (o: { sig: string; filledLots: number; restedLots: number; value: number }, verb: string) => {
+    const filled = o.filledLots / lotsPer;
+    const rested = o.restedLots / lotsPer;
+    if (!filled && !rested) {
+      setNote({ tone: "bad", text: "Nothing filled: the book moved before the block. Nothing changed.", sig: o.sig });
+      return;
+    }
+    const parts = [];
+    if (filled) parts.push(`${verb} ${fmtSize(asset, filled)} ${asset} at ${fmtPrice(asset, o.value / filled)} on average`);
+    if (rested) parts.push(`${fmtSize(asset, rested)} ${asset} resting`);
+    done(o.sig, parts.join("; ") + ".");
+  };
+  /** an immediate order's limit: the book's level it was priced at, with 0.3% of room, never past the band */
+  const slip = (limit: number) => {
+    const [lo, hi] = band(px, P);
+    return side === "long" ? Math.min(limit * 1.003, hi) : Math.max(limit * 0.997, lo);
+  };
   const run = async (f: () => Promise<void>) => {
     if (sending.current) return;
     sending.current = true;
@@ -124,12 +144,13 @@ export function ProTicket({ asset, pickedPrice }: { asset: Asset; /** a price cl
       const exp = expiresAt(expiry, Math.floor(Date.now() / 1000));
       if (kind === "limit" && lt) {
         if (!pro) throw new Error("Resting orders need the devnet build.");
-        const sig = await pro.placeLimit({ asset, side, size, price: lp, postOnly, expiresAt: exp, deposit: lt.deposit });
-        done(sig, `${postOnly ? "Post-only" : "Limit"} ${side === "long" ? "bid" : "ask"} for ${fmtSize(asset, size)} ${asset} at ${fmtPrice(asset, lp)} placed${exp ? `, expiring ${when(exp * 1000)}` : ""}.`);
+        const o = await pro.placeLimit({ asset, side, size, price: lp, postOnly, expiresAt: exp, deposit: lt.deposit });
+        if (o.restedLots && !o.filledLots) done(o.sig, `${postOnly ? "Post-only" : "Limit"} ${side === "long" ? "bid" : "ask"} for ${fmtSize(asset, o.restedLots / lotsPer)} ${asset} at ${fmtPrice(asset, lp)} resting${exp ? `, expiring ${when(exp * 1000)}` : ""}.`);
+        else said(o, side === "long" ? "Bought" : "Sold");
       } else if (ro) {
         if (pro) {
-          const sig = await pro.placeMarket({ asset, side, size: ro.size, limit: roLimit, reduceOnly: true, deposit: 0, protect: null, autoRoll: 0, expiresAt: exp });
-          done(sig, `Reduced the ${held!.size > 0 ? "long" : "short"} by ${fmtSize(asset, ro.size)} ${asset}.`);
+          const o = await pro.placeMarket({ asset, side, size: ro.size, limit: roLimit, reduceOnly: true, deposit: 0, protect: null, autoRoll: 0, expiresAt: exp });
+          said(o, `Reduced the ${held!.size > 0 ? "long" : "short"} by`);
         } else {
           const r = await client.close(asset);
           done(r.sig, r.text);
@@ -137,8 +158,8 @@ export function ProTicket({ asset, pickedPrice }: { asset: Asset; /** a price cl
       } else if (q) {
         const protectArg = buying && w ? { market: w.market, contracts: w.contracts, limit: w.limit ?? 0.99 } : null;
         if (pro) {
-          const sig = await pro.placeMarket({ asset, side, size: q.size, limit: q.perpLimit ?? q.price, reduceOnly: false, deposit: marketDeposit, protect: protectArg, autoRoll: buying && auto ? capValue : 0, expiresAt: exp });
-          done(sig, protectArg ? "Position and protection opened, in one signature." : "Position opened.");
+          const o = await pro.placeMarket({ asset, side, size: q.size, limit: slip(q.perpLimit ?? q.price), reduceOnly: false, deposit: marketDeposit, protect: protectArg, autoRoll: buying && auto ? capValue : 0, expiresAt: exp });
+          said(o, protectArg ? `${side === "long" ? "Bought" : "Sold"} (with protection, one signature)` : side === "long" ? "Bought" : "Sold");
         } else {
           const r = await client.open({ asset, side, size: q.size, limit: q.perpLimit ?? q.price, deposit: marketDeposit, protect: protectArg });
           done(r.sig, r.text);

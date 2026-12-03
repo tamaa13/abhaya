@@ -269,6 +269,26 @@ const EXPLAIN: Record<string, string> = {
   LegSlotsFull: "An account holds at most 8 outcome positions.",
 };
 
+/** what an order did, read from its own transaction's events: lots it filled and lots it left resting, for this account */
+export type Outcome = { sig: string; filledLots: number; restedLots: number; value: number };
+async function outcomeOf(sig: string, market: PublicKey, user: PublicKey, tickUsd: number): Promise<Outcome> {
+  const out: Outcome = { sig, filledLots: 0, restedLots: 0, value: 0 };
+  const tx = await conn().getTransaction(sig, { commitment: "confirmed", maxSupportedTransactionVersion: 0 });
+  for (const line of tx?.meta?.logMessages ?? []) {
+    if (!line.startsWith("Program data: ")) continue;
+    const ev = decodeEvent(prog(), line.slice(14));
+    if (!ev) continue;
+    const d = ev.data as Record<string, { toBase58(): string } & unknown>;
+    if ((d.market as { toBase58(): string })?.toBase58?.() !== market.toBase58()) continue;
+    if (ev.name === "fill" && (d.taker as { toBase58(): string }).toBase58() === user.toBase58()) {
+      out.filledLots += num(d.qtyLots);
+      out.value += num(d.qtyLots) * num(d.priceTicks) * tickUsd;
+    }
+    if (ev.name === "orderPlaced" && (d.user as { toBase58(): string }).toBase58() === user.toBase58()) out.restedLots += num(d.qtyLots);
+  }
+  return out;
+}
+
 async function send(label: string, build: (c: Ctx) => Promise<TransactionInstruction[]>): Promise<string> {
   await boot();
   const signer = getSigner();
@@ -336,7 +356,7 @@ const withExpiry = (c: Ctx, market: PublicKey, orders: OrderArgs[], expiresAt: n
 export type LimitOrder = { asset: Asset; side: ProSide; size: number; price: number; postOnly: boolean; expiresAt?: number; deposit: number };
 
 /** a resting limit (or post-only) perp order; with expiresAt it is sent as place_orders_with_expiry */
-export async function placeLimit(o: LimitOrder): Promise<string> {
+export async function placeLimit(o: LimitOrder): Promise<Outcome> {
   await boot();
   // the account as it is now, for the signer sending (does it exist yet; which markets its margin check reads)
   await pollOrders();
@@ -344,7 +364,7 @@ export async function placeLimit(o: LimitOrder): Promise<string> {
   if (!m) throw new Error("The perp market could not be read. Try again.");
   const { args, makers } = perpArgs(m, o.side, o.size, o.price, o.postOnly ? ORDER_TYPE.postOnly : ORDER_TYPE.limit, false);
   if (args.qtyLots.isZero()) throw new Error("The size is below one lot.");
-  return send("The order", async (c) => {
+  const sig = await send("The order", async (c) => {
     const ixs: TransactionInstruction[] = [];
     if (!mine.exists) ixs.push(await initUser(c));
     if (o.deposit > 0) ixs.push(await depositIx(c, o.deposit));
@@ -352,6 +372,7 @@ export async function placeLimit(o: LimitOrder): Promise<string> {
     ixs.push(o.expiresAt ? await withExpiry(c, m.address, [args], o.expiresAt, margin) : await placeOrder(c, m.address, args, margin));
     return ixs;
   });
+  return outcomeOf(sig, m.address, userPda(new PublicKey(getSigner()!.address)), m.tick);
 }
 
 export type MarketOrder = {
@@ -373,7 +394,7 @@ export type MarketOrder = {
  * Simple ticket sends. With an expiry: the protection, then the perp, each as place_orders_with_expiry in the same
  * transaction: one signature, all or nothing, and the perp's margin check counts the protection just bought.
  */
-export async function placeMarket(o: MarketOrder): Promise<string> {
+export async function placeMarket(o: MarketOrder): Promise<Outcome> {
   await boot();
   await pollOrders();
   const perp = await marketFresh(risk![o.asset].perpMarket.toBase58());
@@ -385,7 +406,7 @@ export async function placeMarket(o: MarketOrder): Promise<string> {
   if (protect && (!om || om.status !== "active")) throw new Error("That protection market is not open any more. Pick another strike.");
   const oo = protect && om ? outcomeArgs(om, protect.contracts, protect.limit) : null;
   const newLeg = !!om && !mine.legMarkets.some((k) => k.equals(om.address));
-  return send("The order", async (c) => {
+  const sig = await send("The order", async (c) => {
     const ixs: TransactionInstruction[] = [];
     if (!mine.exists) ixs.push(await initUser(c));
     if (o.deposit > 0) ixs.push(await depositIx(c, o.deposit));
@@ -399,6 +420,7 @@ export async function placeMarket(o: MarketOrder): Promise<string> {
     } else ixs.push(o.expiresAt ? await withExpiry(c, perp.address, [po.args], o.expiresAt, margin) : await placeOrder(c, perp.address, po.args, margin));
     return ixs;
   });
+  return outcomeOf(sig, perp.address, userPda(new PublicKey(getSigner()!.address)), perp.tick);
 }
 
 export async function cancelOrder(o: MyOrder): Promise<string> {
