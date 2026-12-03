@@ -31,7 +31,7 @@ All addresses are on **Solana devnet**.
 | SOL-PERP market | `4ViMxYgAJFiwMZMa4U7oeRkU4TafxCZ6NoZHxT9PcMrx` | PDA `["market", 0, 0, 0u64, 0i64]` |
 | BTC-PERP market | `2CW1kY8SvDwaXc3bMz4JH6tQc7e6LLLxt3Mb98vsQ6Sb` | PDA `["market", 1, 0, 0u64, 0i64]` |
 
-- **Outcome markets** are PDAs `["market", asset u8, side u8, strike_e6 u64 LE, expiry_ts i64 LE]`. Asset: 0 SOL, 1 BTC. Side: 1 above, 2 below. The keeper lists them hourly, daily (08:00 UTC) and weekly (the Friday daily), and closes them once they are empty.
+- **Outcome markets** are PDAs `["market", asset u8, side u8, strike_e6 u64 LE, expiry_ts i64 LE]`. Asset: 0 SOL, 1 BTC. Side: 1 above, 2 below. The keeper lists them hourly, daily (08:00 UTC) and weekly (the Friday daily), plus a 10-minute series on devnet (series code 4), and closes them once they are empty.
 - **Margin accounts** are PDAs `["user", owner, sub_id u16 LE]`. Sub-account 0 is the default one.
 
 ## Roles

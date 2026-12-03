@@ -1,6 +1,6 @@
 # Abhaya: hackathon submission (draft for the PM and Tama to edit)
 
-> Draft by ab-program. Every number below comes from `docs/PROOFS.md`, from the program's tests and devnet transactions, from the shared engine (`@abhaya/shared`, via the web app's 10 Oct evidence), or from a linked source. Items to confirm before submitting are listed at the end.
+> Draft by ab-program, brought up to date on 3 Dec. Every number below comes from `docs/PROOFS.md`, from the program's tests and devnet transactions, from the shared engine (`@abhaya/shared`, via the web app's 10 Oct evidence), or from a linked source. A number that can still move is marked _refresh at freeze, Fri 5 Dec_ with where to read it again; the list is at the end.
 
 ## One-liner
 
@@ -38,17 +38,24 @@ Worked example (test `protection_opens_and_saves_the_position`, against the real
 - With 100 contracts of "SOL below $70" it opens: margin **$54**.
 - At $69 the protected account is safe (equity **$123.41** vs maintenance **$51.22**). The same position without protection would be liquidated (**$34.46** vs **$51.75**).
 
-On the October night, the shared engine run over the real Coinbase candles (a preview, not on-chain):
-- A 10x long of 2.433 SOL at 205.44 is liquidated at 20:59 UTC at **194.63** without protection.
-- With 80 contracts of "SOL below 190" costing **$3.00** (0.60% of the position), its liquidation price is **163.48**. It stays open through the 176.85 low.
+On the October night, the app's own ticket asked at 20:00 UTC and the shared engine run over that night's real Coinbase candles (a preview, not on-chain), as the live landing shows it _(refresh at freeze, Fri 5 Dec: the landing at https://abhayafi.vercel.app, computed by `night()` in `web/src/lib/evidence/oct10.ts`)_:
+- A 10x long of **2.433 SOL** at **205.44** is liquidated at **193.55** without protection: at 20:59 UTC a wick dips to 193.06.
+- With **80 contracts of "SOL below 190"** for **$0.80** in all (0.16% of the $500 position), its liquidation price is **162.40**.
+- The low was **176.85** at 21:25 UTC, **14.45** above it: the protected long stays open through the night.
 
 ## How it works
 
 - **One margin account per wallet:** cash, a SOL and a BTC perp, up to 8 protection positions.
-- **On-chain order books** for every market; the team's market maker quotes them.
+- **On-chain order books** for every market. The team's market maker quotes them around the model value and never through it: its bids sit strictly below fair value and its asks strictly above (bots `a708ebc`).
 - **Pyth pull oracle,** read and verified inside every instruction. Protection settles from Pyth at T, and anyone can settle it.
 - **Auto-renew:** protection rolls into the next expiry before it lapses, only within a window and only up to a cost the user sets.
 - **Email sign-in:** an embedded wallet, plus a relay that pays fees and rent, so users never hold SOL.
+- **Two ways to trade, one signature each:**
+  - **Simple:** size, leverage and a Protect switch; the ticket picks the protection and shows both liquidation prices.
+  - **Pro:** the order book with depth and running totals (a click on a level prices the order), recent trades read from the program's own fill events, market and limit orders sized in the asset or in USDC, reduce-only, post-only, an order expiry, the protection's strike and expiry with its auto-renew cap, and tables for positions (liquidation with and without protection), open orders, history and funding.
+  - The app follows the site's light or dark theme; colour only ever says direction or profit and loss.
+- **Markets:** every protection contract is listed with its own order book and can be bought on its own: the daily and weekly ladders the ticket picks from, and hourly contracts around the price.
+- **The keeper:** settles every market from Pyth at expiry, charges funding hourly, renews protection for users who opted in, and runs a liquidation watcher every 15 seconds, separate from its main loop, that sends with priority (bots `e932d6d`).
 
 ## Safeguards
 
@@ -61,8 +68,8 @@ On the October night, the shared engine run over the real Coinbase candles (a pr
 - **Order expiry:** the market maker's quotes stop filling by themselves if it goes down.
 - **Liquidation values protection by model only,** so pulling bids can't trigger it.
 - **Bad-debt waterfall:** the account's cash → the insurance fund (50,000 mock USDC on devnet, team-funded) → a loss socialized to the opposite side of the asset that lost → recorded bad debt; later payouts repay it.
-- **Verify, not trust:** `npm run verify` checks, with no keys, that the deployed code is this source and that the vault holds at least everything owed (last run: 408,938 USDC held against 408,937.999998 owed).
-- **Tests:** 76 program tests, including two fuzzers that check solvency after every random step.
+- **Verify, not trust:** `npm run verify` checks, with no keys, that the deployed code is this source and that the vault holds at least everything owed (run at 04:33 UTC on 3 Dec: 604,088.459467 USDC held against 604,088.459454 owed) _(refresh at freeze, Fri 5 Dec: `cd program && npm run verify`)_.
+- **Tests:** 76 program tests, including two fuzzers that check solvency after every random step _(refresh at freeze, Fri 5 Dec: `cargo test` in `program/`, at the deployed commit)_; 157 web tests, the Pro ticket's order math among them _(refresh at freeze, Fri 5 Dec: `pnpm test` in `web/`)_.
 
 ## Why Solana
 
@@ -87,14 +94,20 @@ Program `VfmiYzf4agsZeQeSLtCNpjyubV7Qbe6fxaiiMkdLxRK`, built from commit `b4575d
 | Settlement from Pyth, 2 s after expiry, 5 markets in one transaction | [4zHTYLfZ…](https://explorer.solana.com/tx/4zHTYLfZ1LoUi68trKtzYW4x4X8rypSnFVQXHxv1xeV1NkXMzgjVKHB8HxcHqhQ8aCc4J3z4Mcywv7hgGaixRvTf?cluster=devnet) |
 | Hourly funding against the Pyth index | [3yQxSNX9…](https://explorer.solana.com/tx/3yQxSNX94FSfcbzsPaeAqBAWmMUq1LNThFeamB3fsSLKetUCmrcX3eSbeef8HfsuJm51UsuVwdtTGa9vhVmSAcMX?cluster=devnet) |
 | The review's critical path refused | [5yvab56b…](https://explorer.solana.com/tx/5yvab56bM1RfgGqYoaiAMe1WYg6eXY2hnhVwXB6wM4saGwwGybCxgJtw7QqsqEX3gyAUvRB4yUHjXg26o9mT2stp?cluster=devnet) |
+| Auto-renew by the keeper on its own, 4 h 07 m before expiry (the v0.5 window): 20 contracts closed and 20 reopened at the next expiry for 1.60 USDC, under the user's 8 USDC cap | [4d3qSbeB…](https://explorer.solana.com/tx/4d3qSbeBSwHsymsBdGZvaWbqfeMMaC4w8Sit4sU87sKZc19jdqmHE53MxY3mqLVZiqafCyXDUTqXqWcRAVZ8BxDL?cluster=devnet) |
 | An expired order is never filled | [4axoerER…](https://explorer.solana.com/tx/4axoerERw8jg6y278KAP8KwKrWFCie3CZWxxQdAXYDpSN9HiLEqvTugpY5rYRFqf4rkUvbqkVev1XytdaN6QR2DP?cluster=devnet) |
 
-The whole user flow was run through the web app on devnet, and every on-chain effect checked: sign-in by email, faucet, protected long and short, close, auto-renew, BTC. All passed. Two web bugs were found, then fixed and re-verified the same night (`docs/E2E-RUN-1.md`).
+The whole user flow has been run end to end through the web app, every on-chain effect checked by decoding the transactions:
+- **Run 1** (development build): sign-in by email, faucet, protected long and short, close, auto-renew, BTC. All passed; two web bugs were found, then fixed and re-verified the same night (`docs/E2E-RUN-1.md`).
+- **Run 2** (production, https://abhayafi.vercel.app): every flow passed on-chain. Its three findings were fixed and re-verified on production (`docs/E2E-RUN-2.md`).
+- **Run 3** (production): in progress _(refresh at freeze, Fri 5 Dec: ab-bots' run 3 report, to be linked here)_.
+- **Pro view on devnet,** with the email test account: a limit order that rests and is cancelled, an order with an expiry, a protected order with an expiry and auto-renew, and a reduce-only close.
 
 ## What's next
 
+- **A professional audit** before any mainnet launch. Three independent reviews found and fixed real bugs, but they are not an audit.
+- **A second oracle as a sanity check** (for example Chainlink next to Pyth): refuse a liquidation while the two disagree by more than a band, so one bad print can't close positions.
 - **Before mainnet:**
-  - a professional audit;
   - a real insurance fund;
   - multisig and timelock control of upgrades, admin and keeper;
   - outside market makers.
@@ -106,17 +119,22 @@ The whole user flow was run through the web app on devnet, and every on-chain ef
 
 ## Links
 
-- **Demo:** _(placeholder)_
+- **App (devnet):** https://abhayafi.vercel.app
 - **Video:** _(placeholder)_
-- **Repository:** _(placeholder)_
-- **Docs:** `/docs` in the app (source `program/docs/site/`)
+- **Repository:** https://github.com/tamaa13/abhaya
+- **Docs:** https://abhayafi.vercel.app/docs
 - **Proofs:** `docs/PROOFS.md`
 - **Security:** `program/SECURITY.md`
-- **End-to-end run:** `docs/E2E-RUN-1.md`
+- **End-to-end runs:** `docs/E2E-RUN-1.md`, `docs/E2E-RUN-2.md` (run 3 to be added)
 
-## To confirm before submitting
+## Refresh at freeze (Fri 5 Dec)
 
-1. **The October-night figures** (2.433 SOL, 194.63, 80 contracts, $3.00, 163.48) come from the web app's engine preview (`web/src/lib/evidence/oct10.ts`) as of web `3c11a6d`. They move when the keeper's listing or the market maker's quote constants change. Ask ab-web for the current output.
-2. **The $19.13B figure** is CoinGlass's 24-hour count as quoted by Decrypt. Other outlets report $19.15–19.5B depending on the cutoff. Keep the one source we link.
-3. **The verify numbers** (vault, owed) change with every deposit: re-run `npm run verify` the day of submission.
-4. **The 76 tests and `b4575d9`**: re-check if the program changes again.
+| What | Today's value | Where to read it again |
+|---|---|---|
+| The October-night figures | 2.433 SOL at 205.44; 193.55 without; 80 × "SOL below 190" for $0.80; 162.40 with; low 176.85, 14.45 clear | The live landing, computed by `night("SOL")` in `web/src/lib/evidence/oct10.ts` (web `aa857f2`). They move when the market maker's quote constants or the keeper's listing rules change. |
+| Vault and owed | 604,088.459467 held, 604,088.459454 owed (04:33 UTC, 3 Dec) | `cd program && npm run verify` on the day |
+| Program tests and deployed commit | 76 tests; `b4575d9` | `cargo test` in `program/`; the build check in `npm run verify` |
+| Web tests | 157 | `pnpm test` in `web/`, after the Pro view is merged |
+| E2E run 3 | in progress | ab-bots' run 3 report |
+
+Fixed, not to refresh: the **$19.13B** figure is CoinGlass's 24-hour count as quoted by Decrypt; other outlets report $19.15–19.5B depending on the cutoff, so keep the one source we link.

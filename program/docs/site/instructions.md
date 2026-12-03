@@ -45,7 +45,7 @@ code:
 
 | Instruction | Signs | What it does and checks |
 |---|---|---|
-| `init_market(args)` | keeper, payer | Lists an outcome market (above/below K at T, with a series: hourly, daily, weekly, demo) |
+| `init_market(args)` | keeper, payer | Lists an outcome market (above/below K at T, with a series: hourly, daily, weekly or 10-minute) |
 | `close_market()` | keeper | Closes an outcome market only when nothing is owed: no holders, no escrow, no pairs, no orders; an unsettled one only until 5 minutes before expiry. The rent goes back to the keeper |
 | `set_sigma(asset, sigma)` | keeper | Posts the volatility used by the outcome model; it goes stale after 6 hours |
 | `roll_protection(args)` | keeper | Renews a protection position whose owner opted in, within every [auto-renew rule](/docs/auto-renew) |

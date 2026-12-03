@@ -27,7 +27,7 @@ description: "The words used in these docs and in the app, in one line each."
 | **Protection** | An outcome contract bought with a perp that pays when the perp loses: "below K" for a long, "above K" for a short |
 | **Relay** | The web app's fee payer: it pays fees and rent so your wallet needs no SOL |
 | **Scenario grid** | The 13 prices across ±7.5% (SOL) / ±3.75% (BTC) at which the engine reprices everything to find the worst case |
-| **Series** | An outcome market's cadence: hourly, daily (08:00 UTC), weekly (the Friday daily), demo (10 min) |
+| **Series** | An outcome market's cadence: hourly, daily (08:00 UTC), weekly (the Friday daily), and on devnet a 10-minute series of protection contracts, so a settlement and its payout can be seen within minutes |
 | **σ (sigma)** | Annualized volatility the outcome model uses; posted by the keeper |
 | **Sub-account** | Another margin account under the same wallet (`sub_id`), to keep risks apart |
 | **Time in force** | An order's expiry (`expires_at`): it can't fill after it |

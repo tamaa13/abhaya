@@ -22,7 +22,7 @@ code:
  │                                                                 │
  │  Markets, each with its own order book (64 bids + 64 asks)      │
  │    SOL-PERP, BTC-PERP                                           │
- │    "SOL/BTC above|below K at T" (hourly, daily, weekly)         │
+ │    "SOL/BTC above|below K at T" (10-minute to weekly)           │
  │                                                                 │
  │  Margin engine: reprices everything you hold at 13+ prices      │
  │    around the Pyth price, using a volatility σ for outcomes     │
@@ -35,13 +35,14 @@ code:
 - **One vault.** Every user's USDC sits in one program-owned token account. Your margin account records what is yours. `npm run verify` checks that the vault always holds at least everything the program owes ([Verify it yourself](/docs/verify)).
 - **One margin account per wallet.** It holds your cash, one perp position per asset, and up to 8 outcome positions. A wallet can open more sub-accounts if it needs to keep risks apart.
 - **Order books on-chain.** Each market has a book: limit, immediate-or-cancel and post-only orders, price-time priority, partial fills. Perp orders must be priced within ±5% (SOL) / ±2.5% (BTC) of the oracle.
+- **Order expiry.** Any order can carry an expiry time. The program refuses it if it lands later, and a resting order can't fill after it. The market maker's quotes all carry one, so they stop filling by themselves if it stops.
 - **Pyth is the only price source.** The program reads Pyth's sponsored devnet price accounts inside each instruction and checks the feed, the verification level, the age (90 s SOL / 120 s BTC) and the confidence (at most 2% of the price). Nobody can type a price in, the team included.
 
 ## A trade, start to finish
 
 1. **Sign in** with an email. The web app creates an embedded Solana wallet for you.
 2. **Get test USDC** from the faucet; it lands in your wallet.
-3. **Open a position.** The app moves what the order needs from your wallet into your margin account in the same transaction.
+3. **Open a position,** from Trade's Simple screen or its [Pro](/docs/pro-mode) screen. The app moves what the order needs from your wallet into your margin account in the same transaction.
    - With **Protect** on, one instruction (`place_protected`) buys the protection and opens the perp, and runs a single margin check over both.
    - The transaction also records your auto-renew choice.
 4. **While it is open:**
