@@ -16,3 +16,6 @@ AGENTS.md
 *keypair*.json
 *.keypair
 id.json
+
+# the pitch film's source clips (owned by their outlets; see film/CREDITS.md)
+film/clips/
