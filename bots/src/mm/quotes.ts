@@ -167,8 +167,10 @@ export function outcomeQuotes(q: OutcomeQuoteInput, cfg: OutcomeQuoteConfig): { 
   const mid = Math.min(1, Math.max(0, fair - u * cfg.skew));
   const cap = maxHalfSpreadAt(q.tauSeconds, cfg);
   // The relative edge protects the cheap side; it never widens past the cap.
-  const ask0 = Math.min(Math.max(mid + edge, mid * (1 + cfg.relEdge)), mid + cap);
-  const bid0 = Math.max(Math.min(mid - edge, mid - cfg.relEdge * (1 - mid)), mid - cap);
+  // Never through the model value, even when inventory skew moves the mid: a bid is strictly below
+  // fair, an ask strictly above (PM, 3 Dec: the market maker must not pay 1¢ for a worthless contract).
+  const ask0 = Math.max(Math.min(Math.max(mid + edge, mid * (1 + cfg.relEdge)), mid + cap), fair + 1e-9);
+  const bid0 = Math.min(Math.max(Math.min(mid - edge, mid - cfg.relEdge * (1 - mid)), mid - cap), fair - 1e-9);
   const orders: QuoteOrder[] = [];
   for (let i = 0; i < cfg.sizes.length; i++) {
     const bidSize = Math.floor(cfg.sizes[i]! * (u > 0 ? 1 - u : 1));
@@ -179,16 +181,17 @@ export function outcomeQuotes(q: OutcomeQuoteInput, cfg: OutcomeQuoteConfig): { 
     if (askSize > 0 && ask <= cfg.maxPrice) orders.push({ side: 'ask', price: ask, size: askSize, clientId: 200 + i });
   }
   // Far from the strike the expensive side falls outside 1..99¢. Quote it at the limit (one level)
-  // rather than leaving it blank (PM): YES bid 1¢ (= NO ask 99¢) / YES ask 99¢. Never crossing our bids/asks.
+  // rather than leaving it blank (PM), but only if that limit is still on the right side of fair:
+  // no YES bid when fair < 1¢ (it would pay 1¢ for less), no YES ask when fair > 99¢.
   // If our other side already sits at that limit (near-certain / near-worthless contract), it
   // moves one tick inward to make room: bid 98¢ / ask 99¢, or ask 2¢ / bid 1¢ (ask sum ≈ $1.01).
   const size0 = cfg.sizes[0]!;
   const r = (x: number) => Number(x.toFixed(6));
-  if (!orders.some((o) => o.side === 'ask') && u > -1) {
+  if (!orders.some((o) => o.side === 'ask') && u > -1 && cfg.maxPrice > fair) {
     for (const o of orders) if (o.side === 'bid' && o.price >= cfg.maxPrice) o.price = r(cfg.maxPrice - cfg.tick);
     orders.push({ side: 'ask', price: cfg.maxPrice, size: Math.floor(size0 * (u < 0 ? 1 + u : 1)), clientId: 200 });
   }
-  if (!orders.some((o) => o.side === 'bid') && u < 1) {
+  if (!orders.some((o) => o.side === 'bid') && u < 1 && cfg.minPrice < fair) {
     for (const o of orders) if (o.side === 'ask' && o.price <= cfg.minPrice) o.price = r(cfg.minPrice + cfg.tick);
     orders.push({ side: 'bid', price: cfg.minPrice, size: Math.floor(size0 * (u > 0 ? 1 - u : 1)), clientId: 100 });
   }
