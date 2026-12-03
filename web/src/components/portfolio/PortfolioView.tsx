@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useState, useRef } from "react";
-import { Arrow, Button, Label, Rule, Status, Switch } from "@/components/ui";
+import { Arrow, Button, Label, Rule, Status, Switch, dirTone } from "@/components/ui";
 import { Odometer } from "@/components/ui/Odometer";
 import { client, protectionOf, settleState, skippedLine, summarize, useAccount, useVenue, type AccountEvent, type Leg } from "@/lib/client";
 import { cx } from "@/lib/cx";
@@ -140,7 +140,7 @@ export function PortfolioView() {
                   <tr key={p.asset} className="border-b border-rule align-baseline">
                     <td className="py-4 pr-6">
                       <span className="text-[17px] font-medium tracking-[-0.02em] text-fg">
-                        {p.asset} {p.size > 0 ? "long" : "short"}
+                        {p.asset} <span className={dirTone(p.size)}>{p.size > 0 ? "long" : "short"}</span>
                       </span>
                       <span className="mt-1 block text-[13px] text-fg-2">{covered ? "Protected" : "No protection"}</span>
                     </td>
@@ -149,7 +149,7 @@ export function PortfolioView() {
                     </td>
                     <td className="tabular py-4 pr-6 text-[15px] text-fg">{fmtPrice(p.asset, p.entry)}</td>
                     <td className="tabular py-4 pr-6 text-[15px] text-fg">{cur ? fmtPrice(p.asset, cur) : "—"}</td>
-                    <td className="tabular py-4 pr-6 text-[15px] text-fg">{usdSigned(s.pnl[p.asset] ?? 0)}</td>
+                    <td className={cx("tabular py-4 pr-6 text-[15px]", dirTone(s.pnl[p.asset] ?? 0, 0.005))}>{usdSigned(s.pnl[p.asset] ?? 0)}</td>
                     <td className="tabular py-4 pr-6 text-[15px] text-fg">
                       {liq != null ? fmtPrice(p.asset, liq) : "none in range"}
                       {p.bareLiquidation !== null && covered && <span className="mt-1 block text-[13px] text-fg-2">{fmtPrice(p.asset, p.bareLiquidation)} without protection</span>}
