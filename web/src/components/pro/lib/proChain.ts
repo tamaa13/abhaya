@@ -269,9 +269,9 @@ const EXPLAIN: Record<string, string> = {
   LegSlotsFull: "An account holds at most 8 outcome positions.",
 };
 
-/** what an order did, read from its own transaction's events: lots it filled and lots it left resting, for this account */
+/** what an order did, read from its own transaction's events: lots it filled and lots it left resting, for this account, and the USD value of what filled */
 export type Outcome = { sig: string; filledLots: number; restedLots: number; value: number };
-async function outcomeOf(sig: string, market: PublicKey, user: PublicKey, tickUsd: number): Promise<Outcome> {
+async function outcomeOf(sig: string, market: PublicKey, user: PublicKey, tickUsd: number, lotsPerUnit: number): Promise<Outcome> {
   const out: Outcome = { sig, filledLots: 0, restedLots: 0, value: 0 };
   const tx = await conn().getTransaction(sig, { commitment: "confirmed", maxSupportedTransactionVersion: 0 });
   for (const line of tx?.meta?.logMessages ?? []) {
@@ -282,7 +282,7 @@ async function outcomeOf(sig: string, market: PublicKey, user: PublicKey, tickUs
     if ((d.market as { toBase58(): string })?.toBase58?.() !== market.toBase58()) continue;
     if (ev.name === "fill" && (d.taker as { toBase58(): string }).toBase58() === user.toBase58()) {
       out.filledLots += num(d.qtyLots);
-      out.value += num(d.qtyLots) * num(d.priceTicks) * tickUsd;
+      out.value += (num(d.qtyLots) / lotsPerUnit) * num(d.priceTicks) * tickUsd;
     }
     if (ev.name === "orderPlaced" && (d.user as { toBase58(): string }).toBase58() === user.toBase58()) out.restedLots += num(d.qtyLots);
   }
@@ -372,7 +372,7 @@ export async function placeLimit(o: LimitOrder): Promise<Outcome> {
     ixs.push(o.expiresAt ? await withExpiry(c, m.address, [args], o.expiresAt, margin) : await placeOrder(c, m.address, args, margin));
     return ixs;
   });
-  return outcomeOf(sig, m.address, userPda(new PublicKey(getSigner()!.address)), m.tick);
+  return outcomeOf(sig, m.address, userPda(new PublicKey(getSigner()!.address)), m.tick, m.lotsPerUnit);
 }
 
 export type MarketOrder = {
@@ -420,7 +420,7 @@ export async function placeMarket(o: MarketOrder): Promise<Outcome> {
     } else ixs.push(o.expiresAt ? await withExpiry(c, perp.address, [po.args], o.expiresAt, margin) : await placeOrder(c, perp.address, po.args, margin));
     return ixs;
   });
-  return outcomeOf(sig, perp.address, userPda(new PublicKey(getSigner()!.address)), perp.tick);
+  return outcomeOf(sig, perp.address, userPda(new PublicKey(getSigner()!.address)), perp.tick, perp.lotsPerUnit);
 }
 
 export async function cancelOrder(o: MyOrder): Promise<string> {
