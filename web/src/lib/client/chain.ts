@@ -11,6 +11,7 @@ import type { Program } from "@anchor-lang/core";
 import { MARKET_SIZE, PROGRAM_ID, USDC, configPda, usdcAccountOf, userPda, type Abhaya } from "@/lib/chain/program";
 import { assetRisk, bookOf, chainAccount, chainMarket, fees as readFees, programFor, readOracle, type AssetRisk, type ChainAccount, type ChainMarket, type OracleRead, liveMarket, perpStats } from "@/lib/chain/read";
 import { rollEvents, type Skipped } from "@/lib/chain/events";
+import { rollPlan } from "./rollPlan";
 import { mayAsk, nextAsk, readAnswer, type SettleAnswer, type SettleHelp } from "./settleHelp";
 import { recoverTerms, settleEvents, settledLine, type SettleEvent, type Terms } from "@/lib/chain/settlements";
 import { ExpiredError, RefusedError, relayDeps, sendThroughRelay } from "@/lib/chain/send";
@@ -278,6 +279,7 @@ async function fast() {
     // (the chart follows the oracle the program reads, whether or not the outside price source answers)
     for (const a of ASSETS) if (oracle[a] && oracle[a]!.publishTime !== state.oracle[a]?.publishTime) feed(a, oracle[a]!.price);
     set({ oracle, markets, user, wallet, stale: false });
+    noteSettleable(markets, oracle);
     if (state.owner && user) rememberLegs(state.owner, user.legs);
     if (before && user) diff(before, user);
     helpSettle();
@@ -300,9 +302,24 @@ export function chainHealth(nowSec: number): Health {
     // (quotes whose time has run out do not count: a book of expired quotes is a paused book)
     const m = liveMarket(raw, nowSec);
     if (m.kind === "perp") perps.push({ asset: m.asset, bids: m.bids.length, asks: m.asks.length, lastFundingTs: m.lastFundingTs });
-    else if (m.outcome) outcomes.push({ expiry: m.outcome.expiry, active: m.status === "active" });
+    else if (m.outcome) outcomes.push({ expiry: m.outcome.expiry, active: m.status === "active", settleableSince: settleable.get(m.address.toBase58()) ?? null });
   }
   return health(perps, outcomes, nowSec);
+}
+/** per outcome market: the oracle publish time (unix s) at which this browser first saw a price at or past the
+ *  market's time, which is the earliest it knows the market could have been settled (view.ts health) */
+const settleable = new Map<string, number>();
+function noteSettleable(markets: Map<string, ChainMarket>, oracle: Partial<Record<Asset, OracleRead | null>>) {
+  for (const [id, m] of markets) {
+    if (!m.outcome) continue;
+    if (m.status !== "active") {
+      settleable.delete(id);
+      continue;
+    }
+    const p = oracle[m.outcome.asset]?.publishTime;
+    if (p != null && p >= m.outcome.expiry && !settleable.has(id)) settleable.set(id, p);
+  }
+  if (settleable.size > 400) for (const id of settleable.keys()) if (!markets.has(id)) settleable.delete(id);
 }
 
 // ── settling without the keeper ─────────────────────────────────────────────────────────────────────────────────────
@@ -496,8 +513,11 @@ async function open(o: OpenOrder): Promise<Receipt> {
   const om = protect ? marketNow(protect.market.id) : undefined;
   if (protect && !om) throw new Error("That protection market is not listed any more. Pick another.");
   const oo = protect && om ? outcomeOrder(om, "yes", protect.contracts, protect.limit) : null;
-  // a protection leg that is new to the account is opted into auto-renew; one already held keeps whatever it is set to
-  const newLeg = !!protect && !state.user?.legs.some((l) => l.market.id === protect.market.id);
+  // Whether this order sets the leg's auto-renew (rollPlan below): a new leg is opted in; so is one left over from a
+  // position that was closed, which a new position now takes up again; one that already renews has its ceiling
+  // raised to cover the larger leg; one its owner switched off while the position was open stays off.
+  const heldLeg = protect ? state.user?.legs.find((l) => l.market.id === protect.market.id) : undefined;
+  const roll = protect ? rollPlan({ held: heldLeg ? { cost: heldLeg.cost, roll: heldLeg.roll ?? 0 } : null, hadPosition: !!state.user?.perps[o.asset], adding: protect.contracts * protect.limit }) : null;
   const sig = await send("The order", async (c) => {
     const ixs: TransactionInstruction[] = [];
     if (!state.user) ixs.push(await initUser(c));
@@ -505,7 +525,7 @@ async function open(o: OpenOrder): Promise<Receipt> {
     const margin = marginFor(risk, om ? [perp.address, om.address] : [perp.address], [o.asset], [...po.makers, ...(oo?.makers ?? [])]);
     ixs.push(oo && om ? await placeProtected(c, perp.address, om.address, po.args, oo.args, margin) : await placeOrder(c, perp.address, po.args, margin));
     // protection renews by itself from the start, within a ceiling on what one renewal may cost
-    if (newLeg && protect && om) ixs.push(await setAutoRoll(c, om.address, rollCeiling(protect.contracts * protect.limit)));
+    if (roll !== null && om) ixs.push(await setAutoRoll(c, om.address, roll));
     return ixs;
   });
   const what = `${o.side === "long" ? "Long" : "Short"} ${fmtSize(o.asset, o.size)} ${o.asset}`;

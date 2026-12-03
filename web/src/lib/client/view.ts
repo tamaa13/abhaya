@@ -99,15 +99,21 @@ export type Health = {
 /**
  * Upkeep signals, read from accounts only:
  *   liquidity paused   a perp book with no bid or no ask (an order may not fill)
- *   keeper delayed     funding is cranked every hour and a market is settled at its time; either is counted late after
- *                      a grace of three minutes (funding) or one minute (settlement), since when it was due
+ *   keeper delayed     what the keeper has actually missed. Funding is cranked every hour: late three minutes after
+ *                      it was due. A market is settled with the first oracle price published at or after its time,
+ *                      and the feeds this runs on post about once a minute, so 30 to 70 s after the time is the
+ *                      ordinary case and none of the keeper's doing. A settlement is late only once such a price
+ *                      has been there for 45 s (`settleableSince`: when this browser first saw the oracle's price
+ *                      at or past the market's time) and the market is still not settled. Until a price exists the
+ *                      keeper has missed nothing. (It was "one minute after the time", which cried wolf: 3 Dec.)
  * Nothing here blocks anything: deposits, closes and withdrawals do not depend on the keeper or the market maker.
  */
-export function health(perps: readonly { asset: Asset; bids: number; asks: number; lastFundingTs: number }[], outcomes: readonly { expiry: number; active: boolean }[], nowSec: number): Health {
+export const SETTLE_GRACE_SEC = 45;
+export function health(perps: readonly { asset: Asset; bids: number; asks: number; lastFundingTs: number }[], outcomes: readonly { expiry: number; active: boolean; settleableSince?: number | null }[], nowSec: number): Health {
   const liquidityPaused = perps.filter((p) => p.bids === 0 || p.asks === 0).map((p) => p.asset);
   const late: number[] = [];
   for (const p of perps) if (p.lastFundingTs > 0 && nowSec > p.lastFundingTs + 3600 + 180) late.push(p.lastFundingTs + 3600);
-  for (const o of outcomes) if (o.active && nowSec > o.expiry + 60) late.push(o.expiry);
+  for (const o of outcomes) if (o.active && o.settleableSince != null && nowSec > o.settleableSince + SETTLE_GRACE_SEC) late.push(o.expiry);
   return { liquidityPaused, keeperDelayedSince: late.length ? Math.min(...late) : null };
 }
 

@@ -13,10 +13,16 @@ test("upkeep, from accounts only: liquidity paused when a perp book has no quote
   assert.equal(health([{ ...ok, lastFundingTs: now - 3600 - 120 }], [], now).keeperDelayedSince, null);
   assert.equal(health([{ ...ok, lastFundingTs: now - 3600 - 600 }], [], now).keeperDelayedSince, now - 600);
   // a market a minute past its time and still not settled: since its time. Settled ones do not count.
+  // a market past its time is not the keeper's to settle until the oracle has a price at or after that time
   assert.equal(health([ok], [{ expiry: now - 30, active: true }], now).keeperDelayedSince, null);
-  assert.equal(health([ok], [{ expiry: now - 90, active: true }, { expiry: now - 5000, active: false }], now).keeperDelayedSince, now - 90);
-  // the earliest of several
-  assert.equal(health([{ ...ok, lastFundingTs: now - 3600 - 600 }], [{ expiry: now - 900, active: true }], now).keeperDelayedSince, now - 900);
+  assert.equal(health([ok], [{ expiry: now - 90, active: true, settleableSince: null }], now).keeperDelayedSince, null);
+  assert.equal(health([ok], [{ expiry: now - 600, active: true, settleableSince: null }], now).keeperDelayedSince, null, "no price past its time: nothing was missed");
+  // the ordinary case: the price came 65 s after the time, and the keeper has had it for 13 s
+  assert.equal(health([ok], [{ expiry: now - 78, active: true, settleableSince: now - 13 }], now).keeperDelayedSince, null);
+  assert.equal(health([ok], [{ expiry: now - 110, active: true, settleableSince: now - 45 }], now).keeperDelayedSince, null);
+  // the price has been there for 46 s and the market is still open: late, since the market's time
+  assert.equal(health([ok], [{ expiry: now - 111, active: true, settleableSince: now - 46 }, { expiry: now - 5000, active: false, settleableSince: now - 4990 }], now).keeperDelayedSince, now - 111);
+  assert.equal(health([{ ...ok, lastFundingTs: now - 3600 - 600 }], [{ expiry: now - 900, active: true, settleableSince: now - 800 }], now).keeperDelayedSince, now - 900);
 });
 
 const leg = (side: "above" | "below", strike: number, qty: number, settled?: Leg["settled"]): Leg => ({
