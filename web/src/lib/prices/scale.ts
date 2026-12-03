@@ -132,6 +132,31 @@ export function niceTicks(lo: number, hi: number): { ticks: number[]; step: numb
   return { ticks, step, decimals };
 }
 
+/**
+ * Where tags on the axis go so that none covers another: each as near as it can be to the place it wants, at least
+ * `gap` from its neighbours, all inside `lo`..`hi`, in their order from top to bottom. The tag at index `keep` (the
+ * newest price's) stays where it wants to be and the others make room round it, unless the pile then runs past an
+ * edge of the plot: then all of them give way. Returns the places in the order the wants were given.
+ */
+export function stackTags(wants: readonly number[], gap: number, lo: number, hi: number, keep = -1): number[] {
+  const order = wants.map((y, k) => ({ y: Math.min(hi, Math.max(lo, y)), k })).sort((a, b) => a.y - b.y || a.k - b.k);
+  const n = order.length;
+  const f = order.findIndex((o) => o.k === keep);
+  if (f >= 0) {
+    for (let i = f + 1; i < n; i += 1) order[i].y = Math.max(order[i].y, order[i - 1].y + gap);
+    for (let i = f - 1; i >= 0; i -= 1) order[i].y = Math.min(order[i].y, order[i + 1].y - gap);
+  }
+  if (f < 0 || (n && (order[0].y < lo || order[n - 1].y > hi))) {
+    // downwards from the top edge: nothing closer than `gap` to the one above
+    for (let i = 0; i < n; i += 1) order[i].y = Math.max(order[i].y, i === 0 ? lo : order[i - 1].y + gap);
+    // then up from the bottom edge, if the pile ran past it
+    for (let i = n - 1; i >= 0; i -= 1) order[i].y = Math.min(order[i].y, i === n - 1 ? hi : order[i + 1].y - gap);
+  }
+  const out: number[] = [];
+  for (const o of order) out[o.k] = o.y;
+  return out;
+}
+
 // ── the time labels ─────────────────────────────────────────────────────────────────────────────────────────────────
 export type TimeTick = { i: number; label: string; /** a new day (or month, or year) starts here */ major: boolean };
 

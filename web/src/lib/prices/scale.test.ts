@@ -1,7 +1,7 @@
 // The chart's window, scale and labels, as numbers.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { GAP, clampView, decimalsOf, followsLatest, inView, niceTicks, panView, prepended, priceScale, restView, stamp, timeTicks, zoomView } from "./scale";
+import { GAP, clampView, decimalsOf, followsLatest, inView, niceTicks, panView, prepended, priceScale, restView, stackTags, stamp, timeTicks, zoomView } from "./scale";
 import type { Candle } from "./timeframes";
 
 const LIM = { minCount: 20, maxCount: 600 };
@@ -151,4 +151,23 @@ test("a candle's time written out: date and clock under a day, the date and year
   assert.equal(stamp(Date.UTC(2026, 11, 3, 14, 30), 15, WIB), "3 Dec 21:30");
   assert.equal(stamp(Date.UTC(2026, 11, 3, 20, 0), 240, WIB), "4 Dec 03:00");
   assert.equal(stamp(Date.UTC(2026, 11, 3), 1440, WIB), "3 Dec 2026");
+});
+
+test("tags on the axis do not cover each other: each stays as near its price as it can, in order, inside the plot", () => {
+  // far apart: nothing moves
+  assert.deepEqual(stackTags([40, 200, 300], 21, 30, 354), [40, 200, 300]);
+  // the newest price and a level 6 px under it: the level's tag steps down
+  assert.deepEqual(stackTags([100, 106], 21, 30, 354), [100, 121]);
+  // (given in another order, each still gets its own place back)
+  assert.deepEqual(stackTags([106, 100], 21, 30, 354), [121, 100]);
+  // three crowded at the bottom edge: the pile is pushed up from the edge, none leaves the plot
+  assert.deepEqual(stackTags([340, 345, 352], 21, 30, 354), [312, 333, 354]);
+  // one beyond the plot is brought to its edge
+  assert.deepEqual(stackTags([500], 21, 30, 354), [354]);
+  assert.deepEqual(stackTags([], 21, 30, 354), []);
+  // the newest price's tag (the first here) stays on its price: a level just above it gives way upwards
+  assert.deepEqual(stackTags([106, 100], 21, 30, 354, 0), [106, 85]);
+  assert.deepEqual(stackTags([100, 106, 110], 21, 30, 354, 0), [100, 121, 142]);
+  // ...unless that pushes a tag out of the plot: then it moves too
+  assert.deepEqual(stackTags([40, 36], 21, 30, 354, 0), [51, 30]);
 });
