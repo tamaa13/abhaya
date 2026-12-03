@@ -176,10 +176,19 @@ export function quote(t: TicketInput, account: AccountState, v: Venue): Quote | 
   // (liquidation is judged on model values: the other market backs this one with its maintenance equity above its maintenance margin)
   const restBacking = rest ? (before.modelEquity[other] ?? 0) - rest.maintenanceMargin : 0;
   const liquidation = (p: Portfolio, cost: number) => liquidationPrice({ ...p, collateral: collateralAfter(cost) + restBacking }, price, P);
+  /** the initial margin this order adds (the program's requirement, shared margin()) */
+  const needOf = (p: Portfolio) => Math.max(0, margin(p, price, P).initialMargin - imBefore);
+  /**
+   * The leverage shown is real: the order's requirement fits in the margin it posts (notional ÷ leverage). The
+   * program would also accept a requirement above the posted margin when the protection's own credit covers the gap
+   * (e.g. 20x SOL with 115 contracts of 'below 67': requirement 26.03 on 25.00 posted). The ticket does not label that
+   * '20x': it sizes the protection until the requirement fits, or says the leverage is not allowed with that strike.
+   */
+  const fits = (p: Portfolio) => needOf(p) <= posted + 1e-6;
   const column = (p: Portfolio, cost: number): Column => {
-    const need = Math.max(0, margin(p, price, P).initialMargin - imBefore);
+    const need = needOf(p);
     const liq = liquidation(p, cost);
-    return { margin: need, maxLeverage: need > 0 ? notional / need : Infinity, allowed: admissible(p, cost), liquidation: liq, room: liq === null ? null : Math.abs(liq - price) / price };
+    return { margin: need, maxLeverage: need > 0 ? notional / need : Infinity, allowed: admissible(p, cost) && fits(p), liquidation: liq, room: liq === null ? null : Math.abs(liq - price) / price };
   };
 
   const without = column(after(null, 0), 0);
@@ -210,7 +219,10 @@ export function quote(t: TicketInput, account: AccountState, v: Venue): Quote | 
   const priceOne = (m: OutcomeMarket): Protection => {
     const asks = v.book(m).asks;
     const costOf = (n: number) => take(asks, n).cost;
-    const ok = (n: number) => admissible(after(m, n), costOf(n));
+    const ok = (n: number) => {
+      const p = after(m, n);
+      return admissible(p, costOf(n)) && fits(p);
+    };
     const far = (n: number) => {
       if (target === null) return true;
       const liq = liquidation(after(m, n), costOf(n));
