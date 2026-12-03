@@ -4,7 +4,7 @@ import { SiteFooter } from "@/components/site/SiteFooter";
 import { PROGRAM_ID } from "@/lib/chain/program";
 import { cx } from "@/lib/cx";
 import { rollCeiling } from "@/lib/engine/params";
-import type { Night } from "@/lib/evidence/oct10";
+import { backAbove, type Night } from "@/lib/evidence/oct10";
 import { cents, lev, pct, price, shortAddr, size, usd } from "@/lib/format";
 import { LivePrice } from "./LivePrice";
 
@@ -61,6 +61,9 @@ export function Sections({ n }: { n: Night }) {
               <p className="mt-6 max-w-[44ch] text-lede text-fg-2">
                 {back !== null ? `The price was back above that long's liquidation price ${back} minutes later. The position was not.` : "A wick took the position. The price came back; the position did not."}
               </p>
+              <More href="/docs/10-october-2025" className="mt-7">
+                The evening, priced minute by minute
+              </More>
             </div>
           </div>
         </Band>
@@ -266,11 +269,8 @@ export function Sections({ n }: { n: Night }) {
 
 /** minutes from the bare liquidation until the price closed back above that level (after the night's low) */
 function minutesBack(n: Night): number | null {
-  const liq = n.bare.liquidated;
-  const level = n.quote.without.liquidation;
-  if (!liq || level === null) return null;
-  for (let i = Math.max(liq.i + 1, n.low.i + 1); i < n.bars.length; i += 1) if (n.bars[i].close > level) return Math.round((n.bars[i].t - n.bars[liq.i].t) / 60000);
-  return null;
+  const i = backAbove(n);
+  return i === null || !n.bare.liquidated ? null : Math.round((n.bars[i].t - n.bars[n.bare.liquidated.i].t) / 60000);
 }
 
 /** a name and its value on one hairline row */
