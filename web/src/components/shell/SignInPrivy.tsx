@@ -48,6 +48,15 @@ import {
 } from "@/lib/signin";
 import { announcedWallets, noWallets, subscribeWallets, type AnnouncedWallet } from "@/lib/standardWallets";
 import { Box, Field, GoogleMark, Lede, NotNow, Or, Problem, Quiet, Small, Solid, Title, type BodyProps } from "./SignInParts";
+import { CandleLoader } from "@/components/ui/Loading";
+
+/** a button's words while what it started is on its way: the words, and the small candles in place of an ellipsis */
+const waiting = (words: string) => (
+  <>
+    {words}
+    <CandleLoader label={null} size={12} className="ml-2" />
+  </>
+);
 
 /** seconds before another code may be asked for */
 const AGAIN_AFTER = 20;
@@ -314,7 +323,7 @@ export function SignInPrivy({ titleId, notice, offerTestWallet, onClose }: BodyP
             <Problem>{trouble?.at === "code" ? trouble.text : null}</Problem>
           </span>
           <Solid type="submit" disabled={!idle}>
-            {done ? "Signed in. Setting up your wallet…" : busy === "code" ? "Checking the code…" : "Sign in"}
+            {done ? waiting("Signed in. Setting up your wallet") : busy === "code" ? waiting("Checking the code") : "Sign in"}
           </Solid>
           <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
             <Quiet
@@ -328,7 +337,7 @@ export function SignInPrivy({ titleId, notice, offerTestWallet, onClose }: BodyP
               Use another email
             </Quiet>
             <Quiet disabled={!idle || wait > 0} onClick={() => send(true)}>
-              {busy === "again" ? "Sending the code…" : wait > 0 ? `Send the code again (in ${wait} s)` : "Send the code again"}
+              {busy === "again" ? waiting("Sending the code") : wait > 0 ? `Send the code again (in ${wait} s)` : "Send the code again"}
             </Quiet>
           </div>
         </form>
@@ -345,7 +354,7 @@ export function SignInPrivy({ titleId, notice, offerTestWallet, onClose }: BodyP
       <div className="mt-6 flex flex-col gap-3">
         <Box onClick={google} disabled={!idle}>
           <GoogleMark />
-          {busy === "google" ? "Opening Google…" : "Continue with Google"}
+          {busy === "google" ? waiting("Opening Google") : "Continue with Google"}
         </Box>
         <Problem>{trouble?.at === "google" ? trouble.text : null}</Problem>
       </div>
@@ -377,7 +386,7 @@ export function SignInPrivy({ titleId, notice, offerTestWallet, onClose }: BodyP
         />
         <Problem>{trouble?.at === "email" ? trouble.text : null}</Problem>
         <Solid type="submit" disabled={!idle}>
-          {busy === "send" ? "Sending the code…" : "Email me a code"}
+          {busy === "send" ? waiting("Sending the code") : "Email me a code"}
         </Solid>
       </form>
 
@@ -400,7 +409,7 @@ export function SignInPrivy({ titleId, notice, offerTestWallet, onClose }: BodyP
                       className="flex h-13 w-full items-center justify-between gap-4 px-1 text-left transition-colors duration-150 ease-out enabled:hover:bg-hover enabled:active:bg-press disabled:opacity-50"
                     >
                       <span className="text-[15px] font-medium text-fg">{r.name}</span>
-                      <span className="text-[14px] text-fg-2">{walletBusy === r.name ? (done ? "Signed in…" : "Waiting for it…") : "Connect"}</span>
+                      <span className="text-[14px] text-fg-2">{walletBusy === r.name ? <CandleLoader label={done ? "Signed in" : `Waiting for ${r.name}`} /> : "Connect"}</span>
                     </button>
                   ) : r.kind === "get" ? (
                     // a computer without it: where it is had
@@ -430,7 +439,7 @@ export function SignInPrivy({ titleId, notice, offerTestWallet, onClose }: BodyP
                   {asking === "sign"
                     ? `${walletBusy} is asking you to sign the sign-in message. It is not a transaction and costs nothing.`
                     : asking === "service"
-                      ? `${walletBusy} answered. Checking with the sign-in service…`
+                      ? `${walletBusy} answered. Checking with the sign-in service.`
                       : here.phone
                         ? `${walletBusy} is asking to connect. Approve it there.`
                         : `${walletBusy} is asking to connect. Approve it in ${walletBusy}'s own window. If no window opened, click ${walletBusy} in the browser's toolbar: it may be waiting for you to unlock it.`}
@@ -466,7 +475,7 @@ export function SignInPrivy({ titleId, notice, offerTestWallet, onClose }: BodyP
         {trouble?.at === "wallet" && trouble.detail && <p className="break-words font-mono text-[11px] leading-relaxed text-fg-3">Details: {trouble.detail}</p>}
         {offerTestWallet && (
           <Box onClick={testWallet} disabled={!idle}>
-            {busy === "test" ? "Making a test wallet…" : "Use a test wallet kept in this browser"}
+            {busy === "test" ? waiting("Making a test wallet") : "Use a test wallet kept in this browser"}
           </Box>
         )}
       </div>
