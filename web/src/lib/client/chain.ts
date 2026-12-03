@@ -29,6 +29,7 @@ import type { Book, OutcomeMarket } from "@/lib/venue/sim";
 import { EMPTY_ACCOUNT, type AbhayaClient, type AccountEvent, type AccountState, type EventKind, type OpenOrder, type OutcomeOrder, type Receipt, type Venue } from "./types";
 import { health, protectionOf, summarize, type Health } from "./view";
 import { upCents } from "@/lib/engine/money";
+import { autoRenewable } from "@/lib/engine/quote";
 
 export const FAUCET_AMOUNT = 1000;
 // How often the chain is read. Every read costs the RPC plan this runs on (a program-account scan ten credits, any
@@ -682,7 +683,8 @@ async function open(o: OpenOrder): Promise<Receipt> {
   // position that was closed, which a new position now takes up again; one that already renews has its ceiling
   // raised to cover the larger leg; one its owner switched off while the position was open stays off.
   const heldLeg = protect ? state.user?.legs.find((l) => l.market.id === protect.market.id) : undefined;
-  const roll = protect ? rollPlan({ held: heldLeg ? { cost: heldLeg.cost, roll: heldLeg.roll ?? 0 } : null, hadPosition: !!state.user?.perps[o.asset], adding: protect.contracts * protect.limit }) : null;
+  // (only daily and weekly protection renews by itself: F11)
+  const roll = protect && autoRenewable(protect.market.series) ? rollPlan({ held: heldLeg ? { cost: heldLeg.cost, roll: heldLeg.roll ?? 0 } : null, hadPosition: !!state.user?.perps[o.asset], adding: protect.contracts * protect.limit }) : null;
   const sig = await send("The order", async (c) => {
     const ixs: TransactionInstruction[] = [];
     if (!state.user) ixs.push(await initUser(c));

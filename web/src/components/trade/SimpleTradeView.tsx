@@ -28,7 +28,7 @@ import { usePrices } from "@/lib/prices/store";
 import { CandleChart } from "./CandleChart";
 import { SideSwitch } from "./SideSwitch";
 import { useTicket } from "./useTicket";
-import { costPerDayMeans, fairlyPriced } from "@/lib/engine/quote";
+import { AUTO_RENEW_WHY, autoRenewable, costPerDayMeans, fairlyPriced } from "@/lib/engine/quote";
 
 /** the leverages offered, of which those the market allows are shown */
 const PRESETS = [2, 5, 10, 20];
@@ -302,7 +302,9 @@ function Positions({ account, venue, summary: s, signedIn }: { account: AccountS
           //  earlier position at another strike. The card speaks for all of them.)
           const legs = protectionOf(account, a);
           const until = legs.length ? Math.min(...legs.map((l) => l.market.expiry)) : 0;
-          const renewing = legs.filter((l) => (l.roll ?? 0) > 0).length;
+          // (a sub-day leg never renews, whatever its cap says on chain: F11)
+          const renewing = legs.filter((l) => (l.roll ?? 0) > 0 && autoRenewable(l.market.series)).length;
+          const subDay = legs.some((l) => !autoRenewable(l.market.series));
           return (
             <li key={a} className="border border-rule-strong p-4">
               <div className="flex items-baseline justify-between gap-4">
@@ -327,7 +329,7 @@ function Positions({ account, venue, summary: s, signedIn }: { account: AccountS
                 {legs.length ? (
                   <>
                     <span className="text-fg">Protected</span> until {when(until * 1000)}
-                    {venue.now && until > venue.now ? ` (${left((until - venue.now) * 1000)} left)` : ""}. {renewing === legs.length ? "It renews by itself." : renewing === 0 ? "It does not renew." : "Part of it renews by itself."}
+                    {venue.now && until > venue.now ? ` (${left((until - venue.now) * 1000)} left)` : ""}. {renewing === legs.length ? "It renews by itself." : renewing === 0 ? (subDay ? `It does not renew. ${AUTO_RENEW_WHY}` : "It does not renew.") : "Part of it renews by itself."}
                   </>
                 ) : (
                   "No protection."

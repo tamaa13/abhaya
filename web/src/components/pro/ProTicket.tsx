@@ -16,11 +16,11 @@ import { CLIENT_MODE, client, summarize, useAccount, useVenue } from "@/lib/clie
 import { rollPlan } from "@/lib/client/rollPlan";
 import { cx } from "@/lib/cx";
 import { BUFFER, plainCap, protectedCap, rollCeiling, type Asset } from "@/lib/engine/params";
-import { cents, lev, pct, price as fmtPrice, size as fmtSize, usd, when } from "@/lib/format";
+import { cents, lev, pct, price as fmtPrice, size as fmtSize, usd, when, left } from "@/lib/format";
 import { requestSignIn, SIGN_IN_HINT, useSession } from "@/lib/session";
 import { expiresAt, limitTicket, onTick, reduceOnlySize, restingRate, sizeOf, band, type ExpiryChoice, type ProSide, type Unit } from "./lib/math";
 import { pro, usePro } from "./lib/usePro";
-import { costPerDayMeans, FAIR_MULTIPLE, fairlyPriced } from "@/lib/engine/quote";
+import { AUTO_RENEW_WHY, autoRenewable, costPerDayMeans, FAIR_MULTIPLE, fairlyPriced } from "@/lib/engine/quote";
 
 type Kind = "market" | "limit";
 const NOTHING = "Nothing filled: the book moved before the block. Nothing changed.";
@@ -108,7 +108,9 @@ export function ProTicket({ asset, pickedPrice }: { asset: Asset; /** a price cl
   const capValue = autoCap === null ? capDefault : Math.max(0, Number(autoCap) || 0);
   const keptOff = !!heldLeg && heldRoll <= 0 && !!held && autoCap === null;
   /** the ceiling this order sets (null: no instruction) */
-  const rollToSet = !buying || !auto ? null : autoCap !== null ? (Math.abs(capValue - heldRoll) > 0.005 ? capValue : null) : plan;
+  // (a sub-day contract is never renewed: no instruction, and the ticket says why: F11)
+  const renewable = !!w && autoRenewable(w.market.series);
+  const rollToSet = !buying || !auto || !renewable ? null : autoCap !== null ? (Math.abs(capValue - heldRoll) > 0.005 ? capValue : null) : plan;
 
   // ── reduce-only ──────────────────────────────────────────────────────────────────────────────────────────────────
   const ro = reduceOnly && kind === "market" ? reduceOnlySize(held?.size ?? 0, side, size) : null;
@@ -337,7 +339,8 @@ export function ProTicket({ asset, pickedPrice }: { asset: Asset; /** a price cl
                   );
                 })}
               </div>
-              {buying && w && (
+              {buying && w && !renewable && <p className="text-[12px] leading-snug text-fg-3">{AUTO_RENEW_WHY} This one ends in {left(w.left * 1000)} and is not renewed.</p>}
+              {buying && w && renewable && (
                 <div className="grid gap-2">
                   <ToggleRow label="Auto-renew" hint="The keeper renews it before it ends, at no more than the cap" checked={auto} onChange={setAuto} />
                   {auto && (

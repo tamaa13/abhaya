@@ -8,7 +8,7 @@ import { EMPTY_ACCOUNT, type AccountState } from "@/lib/client/types";
 import { usd } from "@/lib/format";
 import { mockVenue } from "@/lib/venue/mock";
 import { downCents, payOf, sumCents, upCents, type Pay } from "./money";
-import { costPerDayMeans, FAIR_MULTIPLE, fairlyPriced, quote, type TicketInput } from "./quote";
+import { autoRenewable, costPerDayMeans, FAIR_MULTIPLE, fairlyPriced, quote, type TicketInput } from "./quote";
 
 const NOW = 1_796_220_000; // 2 Dec 2026 13:20 UTC
 const venue = mockVenue({ SOL: 72.4137, BTC: 59_412.77 }, { SOL: 0.737, BTC: 0.582 }, NOW, true);
@@ -113,4 +113,11 @@ test("F9: the ticket never defaults to protection priced over twice its value, a
     assert.equal(picked.with?.market.id, s.market.id);
     assert.ok(picked.with!.markup > FAIR_MULTIPLE);
   }
+});
+
+test("F11: auto-renew is for daily and weekly protection only", () => {
+  assert.equal(autoRenewable("protect-daily"), true);
+  assert.equal(autoRenewable("protect-weekly"), true);
+  assert.equal(autoRenewable("demo-10m"), false);
+  assert.equal(autoRenewable("predict-hourly"), false);
 });
