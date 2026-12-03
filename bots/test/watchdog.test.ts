@@ -71,3 +71,13 @@ test('replay of the 2 Dec 18:11Z incident: protection rungs with only expired as
   assert.deepEqual(booksWithoutAsk([{ ...markets[0]!, strike: 50 }], new Map([['p0', 0]]), spot, t0).protection, []);
   assert.deepEqual(booksWithoutAsk([markets[0]!], new Map([['p0', 0]]), spot, T - 600).protection, []);
 });
+
+test('watchdog: MM liveness from chain wins over its state file; host asleep is one incident', () => {
+  const s = { mm: up({ startedAt: now - 3600, lastTxAt: now - 10 }) };
+  assert.equal(evaluate(s, now, { mmLastTxOnChain: now - 400 })[0]?.key, 'mm stale', 'state file says fresh, chain says 400 s');
+  assert.equal(evaluate({ mm: up({ startedAt: now - 3600, lastTxAt: now - 900 }) }, now, { mmLastTxOnChain: now - 5 }).length, 0, 'chain says fresh');
+  const open = new Map<string, Condition>();
+  assert.equal(transitions(open, evaluate({}, now, { hostAsleepSince: now - 2820 })).alerts[0]?.key, 'host asleep');
+  assert.equal(transitions(open, evaluate({}, now + 30, { hostAsleepSince: now - 2820 })).alerts.length, 0, 'dark wakes do not repeat it');
+  assert.equal(transitions(open, evaluate({}, now + 90, {})).recovered[0]?.key, 'host asleep');
+});

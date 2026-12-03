@@ -4,7 +4,8 @@
  *
  *   <svc> down          process not running (or no state file) for > 5 min
  *   keeper stale        no keeper tick for > 5 min
- *   mm stale            no MM quote transaction for > 5 min
+ *   mm stale            no MM transaction on chain for > 5 min (block time of its latest signature)
+ *   host asleep         the watchdog's own loop stalled > 3 min (the machine slept; nothing ran)
  *   vol stale           on-chain σ older than 5 h (programs refuse risk-adding orders at 6 h)
  *   health stale        no health row for > 5 min
  *   keeper low-sol      keeper SOL below the alert threshold
@@ -38,9 +39,21 @@ export interface NoAskState {
 export function evaluate(
   s: Record<string, SvcStatus>,
   now: number,
-  opts: { downSince?: Record<string, number>; lowSol?: number; expiredSince?: number; noAsk?: { protection?: NoAskState; hourly?: NoAskState } } = {},
+  opts: {
+    downSince?: Record<string, number>;
+    lowSol?: number;
+    expiredSince?: number;
+    noAsk?: { protection?: NoAskState; hourly?: NoAskState };
+    /** On-chain fact: block time of the MM key's latest transaction (preferred over its state file). */
+    mmLastTxOnChain?: number;
+    /** The watchdog's own loop stalled for > 3 min: the host was asleep (nothing ran) since then. */
+    hostAsleepSince?: number;
+  } = {},
 ): Condition[] {
   const out: Condition[] = [];
+  if (opts.hostAsleepSince !== undefined) {
+    out.push({ key: 'host asleep', svc: 'host', what: 'asleep', since: opts.hostAsleepSince, detail: 'the machine slept: no service ran (no quotes, settlements, liquidations, rolls)' });
+  }
   // On-chain book liveness (books.ts): any active protection rung / hourly rung with no live ask
   // for more than 5 min. Independent of whether the MM process looks healthy.
   for (const [what, st] of Object.entries(opts.noAsk ?? {}) as Array<[string, NoAskState | undefined]>) {
@@ -58,7 +71,8 @@ export function evaluate(
     const field: Record<string, [string, string]> = { keeper: ['lastTickAt', 'no tick'], mm: ['lastTxAt', 'no quote tx'], health: ['lastRowAt', 'no health row'] };
     const f = field[svc];
     if (f) {
-      const t = num(st.state[f[0]]) ?? num(st.state.startedAt);
+      // The MM's liveness is judged from chain (its latest signed tx), not from what it reports.
+      const t = (svc === 'mm' ? opts.mmLastTxOnChain : undefined) ?? num(st.state[f[0]]) ?? num(st.state.startedAt);
       if (t !== undefined && now - t > STALE_SEC) out.push({ key: `${svc} stale`, svc, what: 'stale', since: t, detail: f[1] });
     }
     if (svc === 'vol') {
