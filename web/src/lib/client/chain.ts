@@ -14,6 +14,7 @@ import type { Skipped } from "@/lib/chain/events";
 import { factsOf, programIxs } from "@/lib/chain/history";
 import { historyLines, type HistTx } from "./historyLines";
 import { beatMs, pageUse, touch, watchUse, type PageUse } from "./pageUse";
+import { closePlan, closedText } from "./closePlan";
 import { rollPlan } from "./rollPlan";
 import { mayAsk, nextAsk, readAnswer, type SettleAnswer, type SettleHelp } from "./settleHelp";
 import { recoverTerms, settleEvents, type SettleEvent, type Terms } from "@/lib/chain/settlements";
@@ -709,6 +710,8 @@ async function close(asset: Asset): Promise<Receipt> {
   if (long ? !perp.bids.length : !perp.asks.length) throw new Error("There is no order on the other side of the book right now. Try again in a moment.");
   const po = perpOrder(perp, !long, Math.abs(p.size), far, true);
   const covering = protectionOf(account(), asset);
+  // (what it will do, for the result: the legs before, the account's legs after)
+  const plan = closePlan(account(), chainVenue(Math.floor(Date.now() / 1000)), asset);
   closing.add(asset);
   let sig: string;
   try {
@@ -737,17 +740,12 @@ async function close(asset: Asset): Promise<Receipt> {
   } finally {
     closing.delete(asset);
   }
-  note("close", `${asset} ${long ? "long" : "short"} closed.`, sig);
-  // what is then free goes back to the wallet, as its own transaction (the amount is only known once the close has landed)
-  const free = summarize(account(), chainVenue(Math.floor(Date.now() / 1000))).withdrawable;
-  if (free > 0.02) {
-    try {
-      await doWithdraw(Math.floor((free - 0.01) * 100) / 100);
-    } catch {
-      /* it stays in the account, and Portfolio offers to withdraw it */
-    }
-  }
-  return { sig, text: "Position closed" };
+  // Nothing is withdrawn here (E2E run 3, F2: the close used to send a second transaction taking out what was free,
+  // without saying so, and left a cent behind): the cash stays in the margin account, and taking it out is its own
+  // step, offered with the result. What became of the protection is said (F8).
+  const text = plan ? closedText(plan, account().legs) : `${asset} ${long ? "long" : "short"} closed.`;
+  note("close", text, sig);
+  return { sig, text };
 }
 
 async function buyOutcome(o: OutcomeOrder): Promise<Receipt> {
@@ -776,6 +774,11 @@ async function doDeposit(amount: number): Promise<Receipt> {
 
 async function doWithdraw(amount: number): Promise<Receipt> {
   const { risk } = ctx();
+  // Everything, from an account that holds nothing else: the balance to the last micro-dollar, so no dust is left (F2).
+  // Otherwise the amount asked, never rounded up past what is there.
+  const a = account();
+  const all = !Object.keys(a.perps).length && !a.legs.length && !(state.user?.locked ?? 0) && amount >= a.collateral - 0.005;
+  amount = all ? Math.round(a.collateral * 1e6) / 1e6 : Math.floor(amount * 1e6 + 1e-6) / 1e6;
   const sig = await send("The withdrawal", async (c) => [await withdraw(c, amount, marginFor(risk, [], [], []))]);
   note("withdraw", `${usd(amount, true)} returned to your wallet.`, sig);
   return { sig, text: `${usd(amount, true)} back in your wallet` };

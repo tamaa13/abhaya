@@ -197,7 +197,13 @@ and `ABHAYA_FEE_PAYER_SECRET`.
     minute and just after a send, and each transaction once per device; a browser with nothing kept rebuilt the test
     wallet's 12 transactions in under 8 s for 22 calls. A line this browser writes for a transaction it has just sent
     is shown until the chain's own line for it arrives.
-  - Closing is two transactions: the close, then a withdraw of what is free (the amount is only known after the close).
+  - Close asks first and says what it will do (E2E run 3, F2): the position sold to the book; each protection leg sold
+    back where someone bids for it, or kept under Contracts (still paying if the price ends past its strike) when nobody
+    does; auto-renew stopped; nothing withdrawn. It is one transaction. The result says what became of the protection
+    ("Sold 40 of 200 protection contracts; 160 kept, under Contracts", F8) and offers taking the free cash out as its
+    own step; a withdrawal of everything from an account that holds nothing else takes the balance to the last
+    micro-dollar, so no dust is left (`src/lib/client/closePlan.ts`, `src/components/trade/CloseFlow.tsx`). Checked on
+    devnet: one transaction for the close, then the withdrawal when asked. The mock client follows the same rules.
   - The ticket offers only protection rungs on the keeper's current ladder (`isActiveRung` from `@abhaya/shared`: the
     ones the market maker quotes); a rung left behind by a re-laid ladder shows in Portfolio if held, never on the ticket.
   - Program v0.5: a resting order may carry a time after which it cannot fill. Every book the app reads leaves such

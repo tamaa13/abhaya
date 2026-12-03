@@ -135,7 +135,8 @@ export interface AbhayaClient {
   faucet(): Promise<Receipt>;
   /** deposit, then the perp and (if asked) its protection: one signature */
   open(order: OpenOrder): Promise<Receipt>;
-  /** close the perp, sell the protection that covered it, and withdraw what is then free: one signature */
+  /** close the perp and sell back the protection that covered it, where someone is bidding for it: one signature.
+   *  Nothing is withdrawn; the receipt says what became of the protection (lib/client/closePlan.ts) */
   close(asset: Asset): Promise<Receipt>;
   /** buy YES or NO on an outcome market */
   buyOutcome(order: OutcomeOrder): Promise<Receipt>;
