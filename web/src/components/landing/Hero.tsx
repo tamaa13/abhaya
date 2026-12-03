@@ -5,15 +5,25 @@ import { HeroStory, type StoryCopy } from "./HeroStory";
 import type { LandingTape } from "./tape";
 
 /**
- * Decides, before anything is painted, whether this page load plays the opening: only the first visit in this tab,
- * and never under reduced motion (`?loader` forces it, for looking at it). The answer goes on <html> as data-loader:
- *   run   one candle appears and the view pulls back to the chart, then the words come in (HeroStory, and the
- *         ld-words rule in globals.css); the page does not scroll meanwhile
+ * Decides, before anything is painted, whether this page load plays the opening. Every full load of the page does,
+ * a refresh included (Tama, 3 Dec: as the reference does), except:
+ *   under reduced motion;
+ *   when the browser is about to put the page back where it was scrolled to (a refresh or a step back, part-way
+ *   down: the scroll position is remembered here as the page is left), or the address carries a #hash: the page comes
+ *   up where it should be, and the opening, which is at the top, is not played out of sight;
+ *   with ?loader=0 (for scripted checks). ?loader forces it, for looking at it.
+ * A move back to this page inside the site does not load the document, so this does not run and nothing replays.
+ * The answer goes on <html> as data-loader:
+ *   run   the opening is playing (HeroStory draws it): the words are held back, and with data-lock the page does
+ *         not scroll
+ *   in    the opening is over, or nearly: the words come in out of a blur (the ld-words rule in globals.css)
  *   skip  the chart is simply there
- *   done  set once the opening is over
+ * HeroStory moves it from run to in and takes the lock off when its opening ends. If HeroStory has not started
+ * within 3.5 s (the script is slow to arrive, or failed), this ends it instead, so the words and the scroll are
+ * never left held: window.__abhayaLoader is that timer, which HeroStory pushes back when it takes over.
  * Without JavaScript there is no attribute, and the words are simply there.
  */
-const LOADER = `(function(){var d=document.documentElement;try{var rm=matchMedia("(prefers-reduced-motion: reduce)").matches,seen=sessionStorage.getItem("abhaya-seen")==="1",force=/[?&]loader(=|&|$)/.test(location.search);if(rm||(seen&&!force)){d.dataset.loader="skip";return}sessionStorage.setItem("abhaya-seen","1");d.dataset.loader="run";setTimeout(function(){d.dataset.loader="done"},3500)}catch(e){d.dataset.loader="skip"}})()`;
+const LOADER = `(function(){var d=document.documentElement;try{try{addEventListener("pagehide",function(){try{sessionStorage.setItem("abhaya-y",String(Math.round(scrollY)))}catch(e){}})}catch(e){}var q=location.search.match(/[?&]loader(?:=([^&]*))?(?:&|$)/),off=!!q&&q[1]==="0",force=!!q&&!off,rm=matchMedia("(prefers-reduced-motion: reduce)").matches,nav=performance.getEntriesByType&&performance.getEntriesByType("navigation")[0],back=!!nav&&(nav.type==="reload"||nav.type==="back_forward")&&+sessionStorage.getItem("abhaya-y")>8;if(off||rm||(!force&&(back||location.hash.length>1))){d.dataset.loader="skip";return}d.dataset.loader="run";d.dataset.lock="1";var end=function(){if(d.dataset.loader==="run")d.dataset.loader="in";delete d.dataset.lock};window.__abhayaLoader={t:setTimeout(end,3500),end:end}}catch(e){d.dataset.loader="skip";delete d.dataset.lock}})()`;
 
 /** what the story says in words: every figure from the tape */
 export function storyCopy(tape: LandingTape): StoryCopy {

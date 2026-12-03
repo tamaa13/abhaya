@@ -24,6 +24,13 @@ export function Label({ muted = true, className, children, style }: { muted?: bo
   );
 }
 
+/**
+ * Direction, the app's only colour (globals.css --up / --down): the class for a number that is a rise, a long or a
+ * gain (above zero), a fall, a short or a loss (below), or neither (ink). The number keeps its own sign or word:
+ * colour is never the only thing that says it. `eps`: how near zero still counts as neither (a result of +$0.00).
+ */
+export const dirTone = (v: number, eps = 0) => (v > eps ? "text-up" : v < -eps ? "text-down" : "text-fg");
+
 export type Tone = "ok" | "bad" | "idle";
 /** Status: a small square mark and one ink word in mono. No colour: fine is a solid mark, attention a hollow one, idle a dim one. The word says which. */
 export function Status({ tone = "idle", children, className }: { tone?: Tone; children: ReactNode; className?: string }) {
@@ -84,7 +91,10 @@ export function Segmented<T extends string>({ value, options, onChange, label }:
   );
 }
 
-/** An on/off switch drawn square: a hairline track, an ink block that slides across. */
+/** An on/off switch: a track and a knob. Off: a faint track, the knob at its left. On: the track in ink, the knob at
+ *  its right. The knob is the ground's colour either way, so the state is told by where it is and by how dark the
+ *  track is, not by a hue. (It was a grey block in a hairline box, and read as a grey square, not as a switch: Tama,
+ *  3 Dec.) */
 export function Switch({ checked, onChange, label, id }: { checked: boolean; onChange: (v: boolean) => void; label: string; id?: string }) {
   return (
     <button
@@ -94,12 +104,10 @@ export function Switch({ checked, onChange, label, id }: { checked: boolean; onC
       aria-checked={checked}
       aria-label={label}
       onClick={() => onChange(!checked)}
-      className={cx("relative h-7 w-[52px] shrink-0 border transition-colors duration-300 ease-out", checked ? "border-fg" : "border-rule-strong hover:border-fg")}
+      // (before: the place a finger can land is 44 px tall, whatever the track's height)
+      className={cx("relative h-6 w-11 shrink-0 rounded-[3px] transition-colors duration-200 ease-out before:absolute before:inset-x-0 before:-inset-y-2.5", checked ? "bg-fg" : "bg-rule-strong hover:bg-fg-3")}
     >
-      <span
-        aria-hidden
-        className={cx("absolute left-[3px] top-[3px] h-5 w-5 transition-[transform,background-color] duration-[420ms] ease-out", checked ? "translate-x-6 bg-fg" : "bg-fg-3")}
-      />
+      <span aria-hidden className={cx("absolute left-[3px] top-[3px] size-[18px] rounded-[2px] bg-bg transition-transform duration-300 ease-out", checked && "translate-x-5")} />
     </button>
   );
 }

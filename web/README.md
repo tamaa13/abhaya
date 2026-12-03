@@ -17,7 +17,7 @@ pnpm typecheck
 | `/trade/sol`, `/trade/btc` | the ticket: long/short, size, leverage, the Protect switch, and the same order priced without and with protection (margin, liquidation price, room, cost per day, payoff) |
 | `/markets` | the contracts behind Protect: the daily and weekly protection ladders the ticket buys from (both sides of the price) and the hourly questions, one order form for all of them. It was `/predict` until 3 Dec 2026; that path redirects here |
 | `/portfolio` | equity, margin, positions, protection countdown and auto-renew, contracts held on their own, history |
-| `/` | landing, light: the claim over the evening of 10 Oct 2025 as a chart of machined candles (it opens from one candle on a first visit and plays on by itself), a dive into that chart to the scroll film of the same evening, then the night in one number, three cards, the settlement price live, auto-renew and one-signature panels, questions, footer |
+| `/` | landing, light: the claim over the evening of 10 Oct 2025 as a chart of machined candles (every load opens on it in stages, from a grid and one candle to the chart, and it then plays on by itself), a dive into that chart to the scroll film of the same evening, then the night in one number, three cards, the settlement price live, auto-renew and one-signature panels, questions, footer |
 | `/docs`, `/docs/<slug>` | the documentation: Markdown pages from three folders of the repository, with a sidebar, "On this page", copy and previous/next |
 
 ## One engine for every number
@@ -212,9 +212,13 @@ they are merged.
 Tokens, type scale, rules and motion come from the Canary Court site (same owner). Fonts: Apfel Grotezk (SIL OFL,
 `src/fonts/OFL.txt`) and Erode (served by Fontshare).
 
-**No hue anywhere** (Tama, 2 Dec 2026): ink, graphite, silver and paper. Direction and state are carried by tone and
-shape. On charts an up candle is hollow and a down candle is filled, both in ink; levels, labels and numbers are ink;
-a status is a solid, hollow or dim square beside its word. Charts have a hover and keyboard readout and a table of the
+**No hue, with one exception** (Tama, 2 and 3 Dec 2026): ink, graphite, silver and paper everywhere. The exception,
+made for the app alone on 3 Dec, is direction: a muted green and red (`--up`, `--down` in `globals.css`; `text-up`,
+`text-down`, `bg-up/10`, `bg-down/10`) for a price that rose or fell, a long or a short, a gain or a loss, and for
+nothing else. The landing, the film and the docs do not use them. Colour is never the only sign: a result keeps its
+plus or minus, an up candle is hollow and a down candle filled, a side says long or short. The two colours clear
+4.5:1 as text on every ground of ours and on their own tenth-strength tint, and stay apart for red-green colour
+blindness. Levels, labels and other numbers are ink; a status is a solid, hollow or dim square beside its word. Charts have a hover and keyboard readout and a table of the
 same data.
 
 **The landing and the docs** follow one layout system (Tama, 3 Dec 2026: the structure of the Agate site, not its
@@ -222,9 +226,16 @@ copy or pictures): one framed container the same width in every section, hairlin
 page between sections with a small cross where they meet, sections alternating between paper and night, section
 heads with the heading on the left in the display face and a short line on the right, three cards each with a small
 mock of the product, half-and-half panels, a questions accordion, a closing line with two buttons, and a footer of
-four link columns (`src/components/site/`, and `band`, `frame`, `cross`, `dots` in `globals.css`). They are light by
-default; the moon in the nav switches the document to dark and the choice is kept in the browser. The app is always
-dark: its layout carries the theme itself.
+four link columns (`src/components/site/`, and `band`, `frame`, `cross`, `dots` in `globals.css`).
+
+**Light and dark**, for the whole site (`src/lib/theme.ts`, tested). One choice, made with the moon or sun in either
+header and kept in the browser. Until it is made, the landing and the docs are light and the app (Trade, Markets,
+Portfolio) follows the system. A script in the document's head applies it before the first paint, so no page comes up
+in the wrong theme; the toggle keeps it right on a move between the app and the rest of the site, and when the system
+itself changes. Every component reads the tokens, so both themes are the same markup.
+
+**The app's header** is one row on a wide screen and stays at the top. Under 1024 px the places (Trade, Markets,
+Portfolio) take a row of their own under it, and that row is the one that stays while the page scrolls.
 
 **The hero and the film are one pinned screen** (`src/components/landing/HeroStory.tsx`; Tama, 3 Dec 2026: the
 reference site's pattern, with our own unit, the machined candle).
@@ -234,10 +245,21 @@ reference site's pattern, with our own unit, the machined candle).
   closed up, graphite when it closed down, steel wick pins, a candle thinner than a dollar drawn a dollar thick. The
   two liquidation prices of a 10x long opened at 20:00 UTC run across it. It is a 2D canvas: 32 candles, shaded with
   gradients whose graphite and steel are the tones sampled from the film's first frame.
-- *First visit.* One candle appears in the middle of the paper, the 20:55 one whose wick dips under the liquidation
-  price; the view pulls back until the candles make the chart; the words come in out of a blur (`data-loader` on
-  `<html>`, set before paint by the script in `Hero.tsx`). No spinner. Skipped on later visits and under reduced
-  motion.
+- *The opening*, on every full load of the page, a refresh included (Tama, 3 Dec: staged as the reference site's
+  is, with our own unit). About 3.1 s, drawn on the same canvas as the chart: a grid of cells on the paper; one cell
+  darkens and a candle stands in it, the 20:55 one whose wick dips under the liquidation price; then a plus of five;
+  the view goes right into that candle (brushed graphite, the steel pin, the bevel) and out again through the
+  scales, one candle, a few, a field of them scattered over the grid; the field settles into the chart, each
+  column's own candle coming from where it waited to its place and its real size while the rest leave; and the
+  words come in out of a blur. No spinner. The field's candles are all one size: nothing in it is data until it
+  settles.
+  The words are held back and the page does not scroll while it plays (`data-loader` and `data-lock` on `<html>`,
+  set before paint by the script in `Hero.tsx`; `HeroStory.tsx` ends both when its opening ends, so they stay in
+  step however late the script arrives, and the head script ends them by itself after 3.5 s if it never does). A
+  scroll, a key or a press hurries it: it is not cut, it plays out six times as fast. It does not play under reduced
+  motion; when the page comes back up part-way down (a refresh or a step back while scrolled: the browser puts the
+  page where it was, as the reference does) or with a `#hash` (the page goes to the anchor); on a move back to the
+  page inside the site; or with `?loader=0`, which the scripted checks use.
 - *Left alone.* The evening plays on: a candle every 1.3 s, through the fall to 22:30, then it starts over.
 - *Scrolling* dives into the chart onto that 20:55 candle while the ground turns dark, and ends on the underside of
   its body and its wick. There the film takes over: its first frame is the same candle from the same place.
@@ -278,9 +300,11 @@ continues with the first cut from that frame on: 133 frames in all, 67 on a phon
   captions follow it at the frame's inner edge, and its figures are HTML laid on the object at positions exported
   from the film's own camera.
 - *How smooth it is* is measured, not judged: `python3 scripts/hero-smoothness.py <url>` times every frame of the
-  chart left alone and of one scripted scroll through the story, on a desktop, the same with the CPU slowed four
-  times, and a phone. On 3 Dec 2026, on a production build on this machine (GPU-rendered Chromium): 120 fps on
-  average, no frame over 20 ms, worst 10.4 ms, nothing blank and nothing waited for, in all three.
+  opening (from the moment it starts drawing to the end of the words coming in, loaded by itself after one unmeasured
+  warm-up load), of the chart left alone and of one scripted scroll through the story, on a desktop, the same with
+  the CPU slowed four times, and a phone. On 3 Dec 2026, on a production build on this machine (GPU-rendered
+  Chromium), in all three: the opening 119.5 to 120 fps on average, no frame over 20 ms, worst 17.1 ms; the chart
+  left alone and the scroll 120 fps, no frame over 20 ms, worst 9.4 ms, nothing blank and nothing waited for.
 
 `forms.py`, `concepts*.py` and `hero.py` are earlier, rejected rounds, kept for the record: they import helpers from
 another repository of the same owner and do not run from this one alone (`public/hero/wick.webp` is the last of

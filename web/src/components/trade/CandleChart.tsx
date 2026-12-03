@@ -14,6 +14,7 @@
 // a second sign: hollow or filled, + or −). Everything else is ink.
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { dirTone } from "@/components/ui";
 import { CLIENT_MODE } from "@/lib/client/mode";
 import { cx } from "@/lib/cx";
 import type { Asset } from "@/lib/engine/params";
@@ -123,10 +124,10 @@ export function CandleChart({
         put("l", fmtPrice(a, c[3]));
         put("c", fmtPrice(a, c[4]));
         put("p", change);
-        // (the change wears its direction's colour as well as its sign)
+        // (the change wears its direction's colour as well as its sign: the app's one rule for that, dirTone)
         const node = cells.current.p;
-        const dir = c[4] > c[1] ? "up" : c[4] < c[1] ? "down" : "";
-        if (node && node.dataset.dir !== dir) node.dataset.dir = dir;
+        const tone = `tabular ${dirTone(c[4] - c[1])}`;
+        if (node && node.className !== tone) node.className = tone;
         if (how === "key" && spoken.current) spoken.current.textContent = `${when}. Open ${fmtPrice(a, c[1])}, high ${fmtPrice(a, c[2])}, low ${fmtPrice(a, c[3])}, close ${fmtPrice(a, c[4])}, ${change}.`;
       },
       state(s) {
@@ -209,7 +210,7 @@ export function CandleChart({
                 {k.toUpperCase()} <span ref={(n) => void (cells.current[k] = n)} className="tabular text-fg" />
               </span>
             ))}
-            <span ref={(n) => void (cells.current.p = n)} className="tabular text-fg data-[dir=down]:text-down data-[dir=up]:text-up" />
+            <span ref={(n) => void (cells.current.p = n)} />
           </div>
         )}
         {empty && (
@@ -242,9 +243,10 @@ export function CandleChart({
           </svg>
           Down (filled)
         </span>
-        {tf && <span className="font-mono text-[11px] leading-relaxed text-fg-3">{chartLegend(tf, series, prices.live ?? (CLIENT_MODE === "devnet" ? "chain" : null))}</span>}
       </div>
-      {!empty && (
+      {/* (the line has its room before its words are known: one line on a wide chart, up to three on a phone) */}
+      <p className="mt-1.5 min-h-[3lh] font-mono text-[11px] leading-relaxed text-fg-3 sm:min-h-[2lh] xl:min-h-[1lh]">{tf ? chartLegend(tf, series, prices.live ?? (CLIENT_MODE === "devnet" ? "chain" : null)) : ""}</p>
+      {
         <details className="mt-2" onToggle={(e) => setTable(e.currentTarget.open)}>
           <summary className="slink label inline text-fg-2 hover:text-fg">Table</summary>
           <div className="mt-3 max-h-64 overflow-auto">
@@ -274,7 +276,7 @@ export function CandleChart({
             </table>
           </div>
         </details>
-      )}
+      }
     </div>
   );
 }
