@@ -208,7 +208,13 @@ node scripts/localnet/crash.ts SOL                     # admin repoints SOL to t
 | window | legs | rolled | lapsed | leg skip rate | attempts | skipped attempts |
 |---|---|---|---|---|---|---|
 | 16:30–16:37Z (first leg) | 1 | 1 | 0 | 0% | 4 | 3 (all before decision A was live at 16:36Z; reason 1, premium above cap) |
-| 24 h | to be filled on 3 Dec, 16:30Z | | | | | |
+| 24 h: 2 Dec 16:38:54Z (log start) – 3 Dec 16:30Z | 17 | 16 | 1 | 6% | 251 | 234 (93%): premium above the cap 88, not enough free collateral 142, not fillable (no liquidity) 4, other 0 |
+
+Notes on the 24 h:
+- **The skips are three legs.** 225 of the 234 skipped attempts are three legs expiring 3 Dec 08:00Z: `3w3Zptr9…` (105 attempts, all "not enough free collateral" at an estimated premium of 3.36 against a cap of 5; it **lapsed**, the one lapse), `8XsyDB2J…` (66 attempts, mostly premium above the cap, last estimate 89.13 vs a 9.55 cap; rolled at 07:33Z) and `EsDR34RP…` (65 attempts, collateral then cap; rolled at 07:33Z). The other 14 legs rolled at their first attempt (two needed a second).
+- **Back-off savings (`5cd5019`, live 3 Dec 03:55Z):** before it these legs were retried about once a minute (9 attempts each in 03:52–04:01Z). From 04:06Z they made 96, 56 and 54 attempts; at the old rate that would have been ~228, ~207 and ~207. About 436 `roll_protection` transactions saved (68%), each 5,000 lamports and one Helius send.
+- **Abnormal events in the window:** the Mac slept 05:38–05:46Z (no keeper ticks; services now restart themselves after a sleep, `d1e6c5b`); Wi-Fi dropped 08:04–08:09Z; the keeper was restarted for code changes at 05:21Z, 05:50Z, 06:04Z and 07:44Z (the per-leg counters restart with it; the report counts log lines, so totals are unaffected). None of these cost a roll.
+- **Two of the 17 legs were 10-minute E2E legs** (`4doSpspY…` in E2E-3 and `FiztKCAD…` in E2E-4). The second roll bought the new leg but closed none of the old one: the MM had already pulled that book (F11). Since `8333801` the 10-minute series is never auto-rolled and no roll is attempted after the MM pulls a book or while the old book can't absorb the leg.
 
 **6. Close.** Settled, closable markets are closed to reclaim devnet rent.
 
