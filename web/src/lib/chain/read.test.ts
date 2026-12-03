@@ -25,7 +25,7 @@ test("socialized loss: only the position's own side counts, and it is rounded up
 
 test("a quote whose time has run out is not in the book: good-till-cancelled and unexpired orders stay", () => {
   const maker = PublicKey.default;
-  const o = (price: number, expiresAt: number): ChainOrder => ({ maker, price, size: 1, ticks: price * 1000, lots: 1000, expiresAt });
+  const o = (price: number, expiresAt: number): ChainOrder => ({ maker, price, size: 1, ticks: price * 1000, lots: 1000, expiresAt, orderId: 1, clientOrderId: "1" });
   const now = 1_000_000;
   const book = [o(72.1, 0), o(72.0, now + 30), o(71.9, now), o(71.8, now - 60)];
   assert.deepEqual(

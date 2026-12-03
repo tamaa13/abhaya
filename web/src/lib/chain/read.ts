@@ -70,7 +70,9 @@ export const fees = (cfg: ConfigData) => ({ taker: num(cfg.takerFeeBps) / 1e4, l
 
 // ── markets ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 /** a resting order. expiresAt (program v0.5): unix seconds after which it can no longer fill; 0 = good till cancelled */
-export type ChainOrder = { maker: PublicKey; price: number; size: number; ticks: number; lots: number; expiresAt: number };
+/** a resting order. `orderId`: the program's (u32); `clientOrderId`: the owner's own (a u64, so a decimal string). A
+ *  cancel names either, so an owner's orders can be read from the book itself, with no read of their own. */
+export type ChainOrder = { maker: PublicKey; price: number; size: number; ticks: number; lots: number; expiresAt: number; orderId: number; clientOrderId: string };
 
 /** the orders that can still fill at `nowSec`: an expired quote is not a quote (INTERFACE v0.5, "live book") */
 export const live = (orders: readonly ChainOrder[], nowSec: number): ChainOrder[] => orders.filter((o) => o.expiresAt === 0 || o.expiresAt > nowSec);
@@ -109,7 +111,16 @@ export function chainMarket(address: PublicKey, m: MarketData): ChainMarket {
   const lotsPerUnit = num(m.lotsPerUnit);
   const side = num(m.side);
   const asset = ASSET_OF[num(m.asset)];
-  const order = (o: MarketData["bids"][number]): ChainOrder => ({ maker: o.user, ticks: num(o.priceTicks), lots: num(o.qtyLots), price: num(o.priceTicks) * tick, size: num(o.qtyLots) / lotsPerUnit, expiresAt: num(o.expiresAt) });
+  const order = (o: MarketData["bids"][number]): ChainOrder => ({
+    maker: o.user,
+    ticks: num(o.priceTicks),
+    lots: num(o.qtyLots),
+    price: num(o.priceTicks) * tick,
+    size: num(o.qtyLots) / lotsPerUnit,
+    expiresAt: num(o.expiresAt),
+    orderId: num(o.orderId),
+    clientOrderId: (o.clientOrderId as { toString(): string }).toString(),
+  });
   const status = num(m.status) === STATUS.settled ? "settled" : num(m.status) === STATUS.paused ? "paused" : "active";
   const out: ChainMarket = {
     address,
