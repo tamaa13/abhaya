@@ -10,7 +10,7 @@
 import { closePlan, closedText } from "./closePlan";
 import { seriesPeriodSeconds } from "@abhaya/shared";
 import { ASSETS, LIQ_FEE, MAX_LEGS, TAKER_FEE, rollCeiling, type Asset } from "@/lib/engine/params";
-import { PROTECT_SERIES, rollWindow } from "@/lib/engine/quote";
+import { PROTECT_SERIES, autoRenewable, rollWindow } from "@/lib/engine/quote";
 import { clock, price as fmtPrice, size as fmtSize, usd, when } from "@/lib/format";
 import { getPrices, subscribePrices } from "@/lib/prices/store";
 import { mockVenue } from "@/lib/venue/mock";
@@ -122,8 +122,9 @@ async function open(o: OpenOrder): Promise<Receipt> {
     const isNew = !legs.some((l) => l.market.id === id);
     const r = addLeg(legs, o.protect.market, o.protect.contracts, pf.cost);
     // protection renews by itself from the start: a leg that is new to the account is opted in by the same transaction,
-    // with a ceiling on what one renewal may cost. A leg already held keeps whatever it is set to.
-    legs = isNew ? r.legs.map((l) => (l.market.id === id ? { ...l, roll: rollCeiling(r.cash) } : l)) : r.legs;
+    // with a ceiling on what one renewal may cost. A leg already held keeps whatever it is set to. Only daily and weekly
+    // protection renews (F11), as on devnet.
+    legs = isNew && autoRenewable(o.protect.market.series) ? r.legs.map((l) => (l.market.id === id ? { ...l, roll: rollCeiling(r.cash) } : l)) : r.legs;
     cost = r.cash;
     collateral -= cost;
   }
