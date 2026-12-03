@@ -533,21 +533,31 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
   const standbyMm = o.mmRole === 'standby';
   const PERP_SUB = (asset: Asset) => 1 + assetId(asset) + (standbyMm ? 10 : 0);
   const OUTCOME_SUBS = standbyMm ? { from: 5000, to: 65535 } : { from: 100, to: 5000 };
-  const mmSubs = { loaded: false, byMarket: new Map<string, number>(), free: [] as number[], next: OUTCOME_SUBS.from };
+  const mmSubs = { loaded: false, loadedAt: 0, byMarket: new Map<string, number>(), free: [] as number[], next: OUTCOME_SUBS.from };
+  /**
+   * Free sub-accounts: no legs and not assigned to a market that is still live. Rebuilt before a new
+   * sub-account would be created (3 Dec 14:10Z: the free list was only built at startup, so every new
+   * 10-minute / re-centred market took a NEW sub-account (~69 in 8 h, rent each) until the MM key ran
+   * out of SOL and every quote failed: "insufficient funds for rent").
+   */
   async function loadMmSubs(): Promise<void> {
     const mm = need(o.mm, 'mm');
     const mine = mm.publicKey.toBuffer();
     const accs = (await scan('users')).filter((a) => a.data.subarray(USER_OFFSETS.owner, USER_OFFSETS.owner + 32).equals(mine));
-    mmSubs.byMarket.clear();
+    const live = new Set([...markets.values()].filter((x) => x.bot.kind === 'outcome' && !x.bot.settled).map((x) => x.bot.id));
+    const keep = new Map([...mmSubs.byMarket].filter(([mid]) => live.has(mid)));
+    const inUse = new Set(keep.values());
+    mmSubs.byMarket = keep;
     mmSubs.free = [];
     for (const a of accs) {
       const u = decodeUserAccount(a.data);
       if (u.subId < OUTCOME_SUBS.from || u.subId >= OUTCOME_SUBS.to) continue;
       mmSubs.next = Math.max(mmSubs.next, u.subId + 1);
-      if (u.legs.length === 0) mmSubs.free.push(u.subId);
+      if (u.legs.length === 0 && !inUse.has(u.subId)) mmSubs.free.push(u.subId);
       for (const l of u.legs) mmSubs.byMarket.set(l.market.toBase58(), u.subId);
     }
     mmSubs.loaded = true;
+    mmSubs.loadedAt = Date.now();
   }
   async function mmSubFor(m: Market): Promise<{ subId: number; user: PublicKey }> {
     const mm = need(o.mm, 'mm');
@@ -558,8 +568,15 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
     if (!mmSubs.loaded) await loadMmSubs();
     let subId = mmSubs.byMarket.get(m.id);
     if (subId === undefined) {
-      subId = mmSubs.free.shift() ?? mmSubs.next++;
-      mmSubs.byMarket.set(m.id, subId);
+      // Reuse before creating: rebuild the free list (at most once a minute) when it is empty.
+      if (!mmSubs.free.length && Date.now() - mmSubs.loadedAt > 60_000) {
+        await loadMmSubs();
+        subId = mmSubs.byMarket.get(m.id);
+      }
+      if (subId === undefined) {
+        subId = mmSubs.free.shift() ?? mmSubs.next++;
+        mmSubs.byMarket.set(m.id, subId);
+      }
     }
     return { subId, user: await ensureSub(mm, subId, o.mmOutcomeUsdc ?? 2_500) };
   }
