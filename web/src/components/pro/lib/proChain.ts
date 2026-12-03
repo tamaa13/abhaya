@@ -208,18 +208,30 @@ async function pollEvents() {
 }
 
 let timers: ReturnType<typeof setInterval>[] = [];
-let polling = false;
+// (two locks: the first fill scan reads up to 30 transactions, and must never hold back the account's own refresh)
+let ordersBusy = false;
+let eventsBusy = false;
 async function tick(withEvents: boolean) {
-  if (polling) return;
-  polling = true;
   try {
     await boot();
-    await pollOrders();
-    if (withEvents) await pollEvents();
+    if (!ordersBusy) {
+      ordersBusy = true;
+      try {
+        await pollOrders();
+      } finally {
+        ordersBusy = false;
+      }
+    }
+    if (withEvents && !eventsBusy) {
+      eventsBusy = true;
+      try {
+        await pollEvents();
+      } finally {
+        eventsBusy = false;
+      }
+    }
   } catch (e) {
     set({ error: e instanceof Error ? e.message : "The chain could not be read." });
-  } finally {
-    polling = false;
   }
 }
 
@@ -326,6 +338,8 @@ export type LimitOrder = { asset: Asset; side: ProSide; size: number; price: num
 /** a resting limit (or post-only) perp order; with expiresAt it is sent as place_orders_with_expiry */
 export async function placeLimit(o: LimitOrder): Promise<string> {
   await boot();
+  // the account as it is now, for the signer sending (does it exist yet; which markets its margin check reads)
+  await pollOrders();
   const m = await marketFresh(risk![o.asset].perpMarket.toBase58());
   if (!m) throw new Error("The perp market could not be read. Try again.");
   const { args, makers } = perpArgs(m, o.side, o.size, o.price, o.postOnly ? ORDER_TYPE.postOnly : ORDER_TYPE.limit, false);
@@ -361,6 +375,7 @@ export type MarketOrder = {
  */
 export async function placeMarket(o: MarketOrder): Promise<string> {
   await boot();
+  await pollOrders();
   const perp = await marketFresh(risk![o.asset].perpMarket.toBase58());
   if (!perp) throw new Error("The perp market could not be read. Try again.");
   const po = perpArgs(perp, o.side, o.size, o.limit, ORDER_TYPE.ioc, o.reduceOnly);
