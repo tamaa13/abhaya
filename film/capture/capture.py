@@ -176,6 +176,38 @@ async def pick_pro(pg, mark, box):
     await pg.wait_for_timeout(800)
 
 
+async def pick_sol(pg, mark, box):
+    # "Pick the dip you want covered." on the story asset (PM, 4 Dec, after the two weekly expiries): SOL, Simple, 10x,
+    # $50; Protect switched off, then on: the line that names the dip it covers, its cost and its cost a day arrive.
+    # Prints what the ticket shows, for CLAIMS.md.
+    await pg.goto(BASE + "/trade/sol?loader=0", wait_until="networkidle")
+    await pg.wait_for_timeout(5000)
+    await pg.locator("input[inputmode=decimal]").first.fill("50")
+    await pg.get_by_role("radio", name="10x", exact=True).click()
+    await pg.get_by_text("Pays out if", exact=False).first.wait_for(timeout=20000)
+    sw = pg.get_by_role("switch", name="Protect").first
+    if await sw.get_attribute("aria-checked") == "true":
+        await sw.click()
+    # (the cost a day sits under the fold at 720 px: bring the ticket up)
+    await pg.mouse.move(1000, 500)
+    await pg.mouse.wheel(0, 240)
+    await pg.wait_for_timeout(1800)
+    mark()
+    await pg.wait_for_timeout(900)
+    await sw.click()
+    line = pg.get_by_text("Pays out if", exact=False).first
+    await line.wait_for(timeout=15000)
+    await pg.wait_for_timeout(600)
+    await box("protect", line.locator("xpath=.."))
+    await box("leverage", pg.get_by_role("radiogroup", name="Leverage"))
+    await box("cost", pg.get_by_text("of the position a day", exact=False))
+    body = await pg.locator("main").inner_text()
+    k = body.lower().find("leverage")
+    print("ticket:", body[k:k + 640].replace("\n", " | "))
+    await pg.wait_for_timeout(5500)
+    mark("out")
+
+
 async def close_it(pg, mark, box):
     # (not part of the film: close the position again)
     await pg.goto(BASE + "/portfolio?loader=0", wait_until="networkidle")
@@ -187,7 +219,7 @@ async def close_it(pg, mark, box):
     print("closed:", await pg.get_by_role("status").filter(has_text="closed").count())
 
 
-SHOTS = {"pickpro": (pick_pro, True), "signin": (signin, False), "wallet": (make_wallet, True), "ticket": (ticket, True), "history": (history, True), "renew": (renew, True), "pro": (pro, True), "close": (close_it, True)}
+SHOTS = {"picksol": (pick_sol, True), "pickpro": (pick_pro, True), "signin": (signin, False), "wallet": (make_wallet, True), "ticket": (ticket, True), "history": (history, True), "renew": (renew, True), "pro": (pro, True), "close": (close_it, True)}
 
 
 async def main():
