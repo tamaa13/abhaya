@@ -42,6 +42,16 @@ test("relay accepts a protected open and a withdraw", () => {
   assert.ok(checkTransaction(build([ix("place_order", owner), ix("withdraw", owner)]), relay.publicKey).ok);
 });
 
+test("relay accepts resting orders that expire, and their cancelling: the owner's own, with no rent to pay", () => {
+  const r = checkTransaction(build([ix("place_orders_with_expiry", owner), ix("cancel_order", owner), ix("cancel_all", owner)]), relay.publicKey);
+  assert.ok(r.ok, r.ok ? "" : r.reason);
+  assert.deepEqual(r.instructions, ["place_orders_with_expiry", "cancel_order", "cancel_all"]);
+  assert.equal(r.rentPaying, 0);
+  // (as with every relayed instruction: nobody but the owner signs, and the relay's key is not in it)
+  const sneaky = checkTransaction(build([ix("place_orders_with_expiry", { owner: relay.publicKey })], []), relay.publicKey);
+  assert.equal(sneaky.ok, false);
+});
+
 const refused = (tx: Transaction, why: RegExp) => {
   const r = checkTransaction(tx, relay.publicKey);
   assert.equal(r.ok, false);

@@ -1,25 +1,23 @@
-// The chart's history: a little over 24 hours of 5-minute candles for one asset, from the first source that answers.
-// No key is needed for any of them.
-//   1. Coinbase Exchange public candles (USD)
-//   2. Binance public klines (USDT): its API, then its public market-data mirror (data-api.binance.vision)
-//   3. CoinGecko market chart: a price about every five minutes, so candles are built from consecutive prices
-//   4. DefiLlama coins chart: the same, from its own price feed
-// Exchange APIs cannot be reached from every network (on the machine this was built on, 1 and Binance's own API time
-// out while the mirror, CoinGecko and DefiLlama answer), hence the chain. The first good answer is kept for 60 s; a
-// source that failed is skipped for five minutes; every failure is logged with what the upstream said. The answer
-// names its source. Live candles come from elsewhere (the price route, or on devnet the on-chain oracle).
+// The chart's history: candles of one asset in one of the chart's candle sizes, from the first source that answers.
+//   GET /api/prices/history?asset=SOL&tf=15m            the newest 300 or so candles, reaching the present
+//   GET /api/prices/history?asset=SOL&tf=15m&before=MS  the page before that time (the reader went back in the chart)
+// The sources are in lib/server/candles.ts: Coinbase and Binance (its API and its public mirror) for candles, then
+// CoinGecko and DefiLlama for prices that candles are drawn from. Exchange APIs cannot be reached from every network
+// (on the machine this was built on, Coinbase and Binance's own API are refused while the mirror, CoinGecko and
+// DefiLlama answer), hence the chain. The exchanges are asked together and the first good answer wins; the price
+// feeds only if none of them has one. An answer is kept: 60 s for the newest page (20 s for 1-minute candles), six
+// hours for an older page, which no longer changes. A source that failed is skipped for five minutes; every failure
+// is logged with what the upstream said. The answer names its source and says whether it is candles or prices.
+// Live candles come from elsewhere (the price route, or on devnet the on-chain oracle): see lib/prices/store.ts.
 
 import { NextResponse, type NextRequest } from "next/server";
+import { DEFAULT_TF, bucket, isTf, minutesOf, type Candle, type Tf } from "@/lib/prices/timeframes";
+import { candleSources, usable, type HistoryAsset, type Kind, type Source } from "@/lib/server/candles";
 
-/** [time ms (start of its five minutes), open, high, low, close] */
-type Candle = [number, number, number, number, number];
-type Asset = "SOL" | "BTC";
-type Body = { at: number; source: string; minutes: 5; candles: Candle[] };
+type Body = { at: number; source: string; kind: Kind | null; minutes: number; candles: Candle[]; /** false: nothing older than this page */ more: boolean };
 
-const STEP = 300_000;
-const WANT = 300; // 25 hours
-const cache = new Map<Asset, Body>();
-const pending = new Map<Asset, Promise<Body | null>>();
+const cache = new Map<string, Body>();
+const pending = new Map<string, Promise<Body | null>>();
 const skipUntil = new Map<string, number>();
 
 async function get(url: string): Promise<unknown> {
@@ -28,78 +26,34 @@ async function get(url: string): Promise<unknown> {
   return r.json();
 }
 
-/** candles from a line of prices: each five minutes opens where the one before closed */
-function fromLine(points: [number, number][]): Candle[] {
-  const by = new Map<number, Candle>();
-  let prev: number | null = null;
-  for (const [ms, p] of [...points].sort((a, b) => a[0] - b[0])) {
-    if (!(p > 0)) continue;
-    const t = Math.floor(ms / STEP) * STEP;
-    const c = by.get(t);
-    if (c) {
-      c[2] = Math.max(c[2], p);
-      c[3] = Math.min(c[3], p);
-      c[4] = p;
-    } else {
-      const open = prev ?? p;
-      by.set(t, [t, open, Math.max(open, p), Math.min(open, p), p]);
-    }
-    prev = p;
-  }
-  return [...by.values()];
-}
-
-const klines = (rows: unknown): Candle[] => (rows as (string | number)[][]).map((k) => [+k[0], +k[1], +k[2], +k[3], +k[4]] as Candle);
-
-const SOURCES: { name: string; read(asset: Asset): Promise<Candle[]> }[] = [
-  {
-    name: "coinbase",
-    // rows: [time s, low, high, open, close, volume], newest first
-    read: async (a) => ((await get(`https://api.exchange.coinbase.com/products/${a}-USD/candles?granularity=300`)) as number[][]).map((c) => [c[0] * 1000, c[3], c[2], c[1], c[4]] as Candle),
-  },
-  { name: "binance", read: async (a) => klines(await get(`https://api.binance.com/api/v3/klines?symbol=${a}USDT&interval=5m&limit=${WANT}`)) },
-  { name: "binance (public data mirror)", read: async (a) => klines(await get(`https://data-api.binance.vision/api/v3/klines?symbol=${a}USDT&interval=5m&limit=${WANT}`)) },
-  {
-    name: "coingecko",
-    read: async (a) => fromLine(((await get(`https://api.coingecko.com/api/v3/coins/${a === "SOL" ? "solana" : "bitcoin"}/market_chart?vs_currency=usd&days=1`)) as { prices: [number, number][] }).prices),
-  },
-  {
-    name: "defillama",
-    read: async (a) => {
-      const id = `coingecko:${a === "SOL" ? "solana" : "bitcoin"}`;
-      const start = Math.floor(Date.now() / 1000) - 25 * 3600;
-      const j = (await get(`https://coins.llama.fi/chart/${id}?start=${start}&span=${WANT}&period=5m`)) as { coins: Record<string, { prices: { timestamp: number; price: number }[] }> };
-      return fromLine((j.coins[id]?.prices ?? []).map((p) => [p.timestamp * 1000, p.price] as [number, number]));
-    },
-  },
-];
+const SOURCES = candleSources(get);
+/** exchange candles first (asked together: the first to answer wins, so one that hangs costs nothing), then the price feeds */
+const TIERS = [SOURCES.exchanges, SOURCES.feeds];
+const skipKey = (s: Source, asset: HistoryAsset, tf: Tf, before: number | null) => `${s.name}:${asset}:${tf}:${before === null ? "new" : "old"}`;
 
 /** one source: its candles if they are usable, else a failure that is logged and remembered for five minutes */
-async function one(s: (typeof SOURCES)[number], asset: Asset): Promise<Body> {
+async function one(s: Source, asset: HistoryAsset, tf: Tf, before: number | null): Promise<Body> {
+  const raw = await s.read(asset, tf, before).catch((e: unknown) => e);
+  // (a source that simply has no such page is not a failure, and is not remembered)
+  if (raw === null) throw new Error("not offered");
   try {
+    if (!Array.isArray(raw)) throw raw;
     const now = Date.now();
-    const candles = (await s.read(asset))
-      .filter((c) => c.every((v) => Number.isFinite(v)) && c[4] > 0 && c[0] <= now && c[0] > now - 26 * 3600_000)
-      .sort((x, y) => x[0] - y[0]);
-    // a usable answer covers most of a day and reaches the present
-    if (candles.length < 200 || now - candles[candles.length - 1][0] > 20 * 60_000) throw new Error(`only ${candles.length} recent candles`);
-    return { at: now, source: s.name, minutes: 5, candles: candles.slice(-WANT) };
+    const candles = usable(raw, tf, before, now);
+    return { at: now, source: s.name, kind: s.kind, minutes: minutesOf(tf), candles, more: candles.length > 0 };
   } catch (e) {
-    skipUntil.set(`${s.name}:${asset}`, Date.now() + 300_000);
-    console.warn(`[prices/history] ${asset} from ${s.name} failed: ${e instanceof Error ? e.message : String(e)}`);
+    skipUntil.set(skipKey(s, asset, tf, before), Date.now() + 300_000);
+    console.warn(`[prices/history] ${asset} ${tf}${before === null ? "" : " before " + new Date(before).toISOString()} from ${s.name} failed: ${e instanceof Error ? e.message : String(e)}`);
     throw e;
   }
 }
 
-/** exchange candles first (asked together: the first to answer wins, so one that hangs costs nothing), then the price lines */
-const TIERS = [SOURCES.slice(0, 3), SOURCES.slice(3)];
-
-async function load(asset: Asset): Promise<Body | null> {
+async function load(asset: HistoryAsset, tf: Tf, before: number | null): Promise<Body | null> {
   for (const tier of TIERS) {
-    const ask = tier.filter((s) => Date.now() >= (skipUntil.get(`${s.name}:${asset}`) ?? 0));
+    const ask = tier.filter((s) => Date.now() >= (skipUntil.get(skipKey(s, asset, tf, before)) ?? 0));
     if (!ask.length) continue;
     try {
-      return await Promise.any(ask.map((s) => one(s, asset)));
+      return await Promise.any(ask.map((s) => one(s, asset, tf, before)));
     } catch {
       // every source of this tier failed: on to the next
     }
@@ -107,19 +61,35 @@ async function load(asset: Asset): Promise<Body | null> {
   return null;
 }
 
+const json = (body: Body) => NextResponse.json(body, { headers: { "Cache-Control": "no-store" } });
+
 export async function GET(req: NextRequest) {
-  const asset: Asset = req.nextUrl.searchParams.get("asset") === "BTC" ? "BTC" : "SOL";
-  const hit = cache.get(asset);
-  if (hit && Date.now() - hit.at < 60_000) return NextResponse.json(hit, { headers: { "Cache-Control": "no-store" } });
-  let p = pending.get(asset);
+  const q = req.nextUrl.searchParams;
+  const asset: HistoryAsset = q.get("asset") === "BTC" ? "BTC" : "SOL";
+  const asked = q.get("tf");
+  // (no size named: five minutes, as before the chart had sizes)
+  const tf: Tf = isTf(asked) ? asked : asked === null ? "5m" : DEFAULT_TF;
+  const minutes = minutesOf(tf);
+  const b = Number(q.get("before"));
+  // (an older page is asked for by the time of the chart's first candle: on the candle clock, so everyone shares it)
+  const before = q.has("before") && Number.isFinite(b) && b > 0 ? bucket(b, minutes) : null;
+  const key = `${asset}:${tf}:${before ?? "new"}`;
+  const ttl = before !== null ? 6 * 3600_000 : tf === "1m" ? 20_000 : 60_000;
+  const hit = cache.get(key);
+  if (hit && Date.now() - hit.at < ttl) return json(hit);
+  let p = pending.get(key);
   if (!p) {
-    p = load(asset).finally(() => pending.delete(asset));
-    pending.set(asset, p);
+    p = load(asset, tf, before).finally(() => pending.delete(key));
+    pending.set(key, p);
   }
   const body = await p;
-  if (body) cache.set(asset, body);
-  // (an older answer is better than none; with none at all the page says so and draws from the live price)
-  const out = body ?? hit;
-  if (!out) return NextResponse.json({ at: Date.now(), source: "none", minutes: 5, candles: [] }, { status: 200, headers: { "Cache-Control": "no-store" } });
-  return NextResponse.json(out, { headers: { "Cache-Control": "no-store" } });
+  if (body) {
+    cache.delete(key);
+    cache.set(key, body);
+    // (the oldest answers go once there are many: older pages are kept for hours)
+    while (cache.size > 400) cache.delete(cache.keys().next().value as string);
+  }
+  // An older answer is better than none. With none at all the page says so: the newest page then draws from the live
+  // price alone, and an older page may be asked for again (`more` stays true).
+  return json(body ?? hit ?? { at: Date.now(), source: "none", kind: null, minutes, candles: [], more: before !== null });
 }
