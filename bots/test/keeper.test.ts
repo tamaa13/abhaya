@@ -18,8 +18,8 @@ test('plan lists every enabled series ladder once, and is idempotent', () => {
   const first = planNewMarkets({ now: NOW, assets: ['SOL', 'BTC'], spot, sigma, series, existing: [] });
   // Expiries at Wed 13:44Z: hourly 14:00 (5 near-the-money strikes per asset, lookahead 1);
   // daily Thu 08:00 and weekly Fri 08:00 (8 fixed-distance protect strikes per asset)
-  // → 2×5 + 2×2×8 = 42
-  assert.equal(first.length, 42);
+  // → 2×5 + 2×2×8 = 42, plus the second weekly expiry (PM, 3 Dec: lookahead 2): 2×8 more = 58
+  assert.equal(first.length, 58);
   const keys = first.map((m) => `${m.asset}:${m.side}:${m.strike}:${m.expiry}`);
   assert.equal(new Set(keys).size, keys.length, 'no duplicate (asset, side, strike, expiry): PDAs would collide');
   const fri = Date.UTC(2026, 11, 4, 8) / 1000;
@@ -42,8 +42,10 @@ test('a daily and weekly ladder on the same Friday expiry merge into one set of 
   const thu = Date.UTC(2026, 11, 3, 9) / 1000; // after Thursday's daily cut: next daily = Fri 08:00 = next weekly
   const series = DEFAULT_SERIES.filter((s) => s.series.startsWith('protect'));
   const plan = planNewMarkets({ now: thu, assets: ['SOL'], spot, sigma, series, existing: [] });
-  assert.equal(plan.length, 8, 'identical daily and weekly fixed-distance ladders merge to 8 markets');
-  assert.ok(plan.every((m) => m.series === 'protect-weekly' && m.expiry === Date.UTC(2026, 11, 4, 8) / 1000));
+  const fri = Math.min(...plan.map((m) => m.expiry));
+  assert.equal(plan.filter((m) => m.expiry === fri).length, 8, 'identical daily and weekly fixed-distance ladders merge to 8 markets on the shared Friday');
+  assert.equal(plan.length, 16, 'plus the second weekly expiry (lookahead 2)');
+  assert.ok(plan.every((m) => m.series === 'protect-weekly' && [Date.UTC(2026, 11, 4, 8), Date.UTC(2026, 11, 11, 8)].includes(m.expiry * 1000)));
 });
 
 test('protect ladder: fixed distances on both sides (SOL ±5/7.5/10/15%, BTC ±2.5/3.75/5/7.5%), rounded to ~0.25% of spot', () => {
@@ -269,7 +271,7 @@ test('keeper tick on SimEngine: lists, settles after T (late flagged), cranks fu
   };
   const deps = { engine, prices, settlement, log: quiet, assets: ['SOL', 'BTC'] as const, series: S };
   const r1 = await keeperTick(deps, clock);
-  assert.equal(r1.listed, 42);
+  assert.equal(r1.listed, 58); // incl. the second weekly expiry
   assert.equal(r1.errors.length, 0);
   // 14:00 expiry passes; feed publishes at 14:00:31 → normal settle of both assets' hourly ladders
   clock = Date.UTC(2026, 11, 2, 14, 0, 40) / 1000;
@@ -491,4 +493,12 @@ test('F11 (PM, 3 Dec): no auto-roll for the 10-minute series; no roll after the 
   clock += 30;
   await tick();
   assert.equal(rolls, 1, 'rolled once the old leg can be closed');
+});
+
+test('protect-weekly lists the next TWO Friday expiries (PM, 3 Dec): one always >= 7 days out', () => {
+  const thuNight = Date.UTC(2026, 11, 3, 21) / 1000; // Thu 21:00Z: next Fri 08:00Z is 11 h away
+  const plan = planNewMarkets({ now: thuNight, assets: ['SOL'], spot: { SOL: 68, BTC: 51700 }, sigma: { SOL: 0.77, BTC: 0.65 }, series: DEFAULT_SERIES.filter((s) => s.series === 'protect-weekly'), existing: [] });
+  const expiries = [...new Set(plan.map((m) => m.expiry))].sort();
+  assert.deepEqual(expiries.map((e) => new Date(e * 1000).toISOString().slice(0, 16)), ['2026-12-04T08:00', '2026-12-11T08:00']);
+  assert.ok(expiries[1]! - thuNight >= 7 * 86400);
 });

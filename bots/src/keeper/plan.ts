@@ -58,7 +58,10 @@ export const RECENTER = { daily: RECENTER_TOL, weekly: RECENTER_TOL } as const;
 export const DEFAULT_SERIES: readonly SeriesConfig[] = [
   { series: 'predict-hourly', enabled: true, lookahead: 1, sides: 'above', ladder: { kind: 'sigma', opts: { levels: 2, sigmaStep: 0.5 } } },
   { series: 'protect-daily', enabled: true, lookahead: 1, sides: 'protect', ladder: { kind: 'pct', offsets: PROTECT_OFFSETS, recenter: RECENTER_TOL } },
-  { series: 'protect-weekly', enabled: true, lookahead: 1, sides: 'protect', ladder: { kind: 'pct', offsets: PROTECT_OFFSETS, recenter: RECENTER_TOL } },
+  // Two weekly expiries (PM, 3 Dec): one always at least 7 days out, so protection near the 10x-20x
+  // liquidation distance has real value (the night before a Friday, the only expiry was < 24 h away and
+  // a -10% SOL rung was worth 0.01c, so it could only trade at the 1c floor).
+  { series: 'protect-weekly', enabled: true, lookahead: 2, sides: 'protect', ladder: { kind: 'pct', offsets: PROTECT_OFFSETS, recenter: RECENTER_TOL } },
   // 10-minute series (DEMO_MODE=1; PM, 3 Dec: lean): next expiry only, 2 strikes out of the money
   // on each side per asset (4; a long and a short both find one near the money).
   { series: 'demo-10m', enabled: false, lookahead: 1, sides: 'protect', ladder: { kind: 'otm', perSide: 2, opts: { sigmaStep: 0.75 } } },
