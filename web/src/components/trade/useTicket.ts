@@ -115,13 +115,19 @@ export function useTicket(t: TicketState, set: { notional(v: number): void; leve
     }
   };
 
+  // The account already holds protection on the side that hurts, and with it this order needs no more margin than its
+  // leverage posts: past the plain limit it is protected without buying more. (R2-1 still holds: an order is never
+  // sent unprotected above the plain limit; here the protection is the account's own. E2E run 3 note, 3 Dec.)
+  const holdsCover = account.legs.some((l) => l.market.asset === asset && l.market.side === (side === "long" ? "below" : "above") && l.qty > 0);
+  const legsCover = !!q && holdsCover && leverage > plain + 1e-9 && !buying && q.without.allowed && (q.without.margin <= 1e-9 || q.notional / q.without.margin >= leverage - 1e-9);
+
   // the one primary action, and what stands in its way (said plainly)
   let action: TicketAction;
   if (session.status !== "in") action = { label: "Sign in to trade", onClick: requestSignIn, disabled: session.status === "loading", hint: SIGN_IN_HINT };
   else if (!px) action = { label: "Waiting for the price", disabled: true };
   else if (!q || !col) action = { label: "Enter an amount", disabled: true };
   else if (opposite) action = { label: `Close your ${held!.size > 0 ? "long" : "short"} first`, disabled: true, hint: `You have a ${asset} ${held!.size > 0 ? "long" : "short"} open. Close it before opening a ${side}.` };
-  else if (q.unfair && strike === null) {
+  else if (q.unfair && strike === null && !legsCover) {
     // Protection is needed at this leverage, and the only strikes that would make the order work cost more than
     // twice their value (the 1¢ tick: E2E run 3, F9). Never a silent overpay: say so, and offer the most leverage
     // that fairly priced protection allows.
@@ -140,7 +146,7 @@ export function useTicket(t: TicketState, set: { notional(v: number): void; leve
   else if (buying && w && !w.fillable) {
     const max = Math.floor((q.notional * w.available) / w.contracts);
     action = { label: `Lower the size to ${usd(max)}`, onClick: () => set.notional(max), hint: `The book has ${w.available} contracts at this strike; this position needs ${w.contracts}.` };
-  } else if (leverage > plain + 1e-9 && !buying)
+  } else if (leverage > plain + 1e-9 && !buying && !legsCover)
     // Past the plain limit an order exists only with protection. An account with funds already free would pass the
     // program's margin check without it, and the ticket would then send the position alone while the screen showed
     // a leverage that is "with protection only": it does not send that. (E2E run 2, R2-1.)
@@ -154,12 +160,12 @@ export function useTicket(t: TicketState, set: { notional(v: number): void; leve
   else
     action = {
       // (with Protect switched on and no protection in force, the button says what is sent: the position alone)
-      label: busy ? "Opening" : buying ? `Open ${side} with protection` : protect ? `Open ${side} without protection` : `Open ${side}`,
+      label: busy ? "Opening" : buying ? `Open ${side} with protection` : legsCover ? `Open ${side}` : protect ? `Open ${side} without protection` : `Open ${side}`,
       busy,
       onClick: submit,
       disabled: busy,
-      hint: buying ? "One signature opens the position and its protection together." : protect && dry ? "No protection is on offer right now, so this opens the position without it." : tooDear ? "This opens the position without protection." : protect && w ? "At this leverage the position is not liquidated within the engine's range, so there is nothing to protect." : undefined,
+      hint: buying ? "One signature opens the position and its protection together." : legsCover ? "The protection you already hold covers this leverage: nothing more is bought." : protect && dry ? "No protection is on offer right now, so this opens the position without it." : tooDear ? "This opens the position without protection." : protect && w ? "At this leverage the position is not liquidated within the engine's range, so there is nothing to protect." : undefined,
     };
 
-  return { venue, account, session, summary: s, px, plain, cap, q, w, buying, tooDear, dry, col, need, deposit, pay, levels, band, action, note, busy, held, opposite, hurt: side === "long" ? ("below" as const) : ("above" as const) };
+  return { venue, account, session, summary: s, px, plain, cap, q, w, buying, legsCover, tooDear, dry, col, need, deposit, pay, levels, band, action, note, busy, held, opposite, hurt: side === "long" ? ("below" as const) : ("above" as const) };
 }
