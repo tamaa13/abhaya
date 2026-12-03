@@ -37,8 +37,10 @@ export function ProTradeView({ asset }: { asset: Asset }) {
   const units = ps.units[asset];
   const trades = useMemo(() => (units ? tradesOf(ps.fills[asset], units.tick, units.lotsPerUnit) : []), [ps.fills, asset, units]);
   const mine = ps.orders.filter((o) => o.kind === "perp" && o.asset === asset).map((o) => o.price);
-  const lf = ps.lastFunding[asset];
-  const next = lf ? lf.at + 3600 - venue.now : null;
+  // (the funding the venue already reads from the perp's own account: no read of Pro's own for it)
+  const st = venue.perpStats(asset);
+  const lf = st ? { ratePpm: st.fundingRate * 1e6, at: st.lastFunding } : ps.lastFunding[asset];
+  const next = st ? st.nextFunding - venue.now : lf ? lf.at + 3600 - venue.now : null;
   const protectedLegs = account.legs.some((l) => l.market.asset === asset && l.qty !== 0);
   const bare = account.perps[asset] && protectedLegs ? bareLiquidation(account, venue, asset) : null;
 
@@ -67,8 +69,8 @@ export function ProTradeView({ asset }: { asset: Asset }) {
           )}
         </Stat>
         <Stat k="Spread" w="min-w-[9ch]">{d.spreadBps != null ? `${d.spreadBps.toFixed(1)} bps` : !px ? <Skel w="6ch" wave={1} /> : "—"}</Stat>
-        <Stat k="Funding / h" w="min-w-[9ch]">{lf ? <span className={signTone(lf.ratePpm)}>{fundingText(lf.ratePpm)}</span> : pro && !ps.ready ? <Skel w="7ch" wave={2} /> : "—"}</Stat>
-        <Stat k="Next funding" w="min-w-[8ch]">{next != null ? (next > 0 ? left(next * 1000) : "due") : pro && !ps.ready ? <Skel w="6ch" wave={3} /> : "—"}</Stat>
+        <Stat k="Funding / h" w="min-w-[9ch]">{lf ? <span className={signTone(lf.ratePpm)}>{fundingText(lf.ratePpm)}</span> : !px ? <Skel w="7ch" wave={2} /> : "—"}</Stat>
+        <Stat k="Next funding" w="min-w-[8ch]">{next != null ? (next > 0 ? left(next * 1000) : "due") : !px ? <Skel w="6ch" wave={3} /> : "—"}</Stat>
       </div>
       <Rule strong className="mt-4" />
 

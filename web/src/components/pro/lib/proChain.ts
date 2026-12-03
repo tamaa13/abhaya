@@ -15,6 +15,7 @@ import type { OutcomeMarket } from "@/lib/venue/sim";
 import type { Asset } from "@/lib/engine/params";
 import { getSigner } from "@/lib/session";
 import type { ProSide, RawFill } from "./math";
+import { beatMs, pageUse, touch, watchUse, type PageUse } from "@/lib/client/pageUse";
 
 const ASSETS: Asset[] = ["SOL", "BTC"];
 const num = (v: unknown): number => (typeof v === "number" ? v : Number((v as { toString(): string }).toString()));
@@ -66,6 +67,12 @@ const set = (patch: Partial<ProState>) => {
 
 let connection: Connection | null = null;
 const conn = () => (connection ??= new Connection(`${window.location.origin}/api/rpc`, "confirmed"));
+// Reads right after this page sends a transaction must not be answered from the proxy's short cache (it may answer
+// from up to 2.4 s before): they carry `x-abhaya-fresh` for a few seconds after a send, and at send time.
+let freshConnection: Connection | null = null;
+const freshConn = () => (freshConnection ??= new Connection(`${window.location.origin}/api/rpc`, { commitment: "confirmed", httpHeaders: { "x-abhaya-fresh": "1" } }));
+let freshUntil = 0;
+const reader = () => (Date.now() < freshUntil ? freshConn() : conn());
 let programMemo: ReturnType<typeof programFor> | null = null;
 const prog = () => (programMemo ??= programFor(conn()));
 let risk: Record<Asset, AssetRisk> | null = null;
@@ -94,11 +101,17 @@ async function pollOrders() {
   if (!risk) return;
   const signer = getSigner();
   const owner = signer?.address ?? null;
+  // Signed out there are no orders of one's own to read, and the market's funding is the venue's (perpStats): Pro
+  // reads nothing of its own then (RPC plan, ab-web's measurement, 3 Dec).
+  if (!owner) {
+    if (!state.ready || state.owner !== null || state.orders.length) set({ ready: true, owner: null, orders: [], owedNow: {}, error: null });
+    return;
+  }
   const p = prog();
   const user = owner ? userPda(new PublicKey(owner)) : null;
   const keys: PublicKey[] = [risk.SOL.perpMarket, risk.BTC.perpMarket];
   if (user) keys.push(user);
-  const infos = await conn().getMultipleAccountsInfo(keys);
+  const infos = await reader().getMultipleAccountsInfo(keys);
   const next = new Map(markets);
   const put = (k: PublicKey, data: Buffer | Uint8Array) => next.set(k.toBase58(), chainMarket(k, p.coder.accounts.decode("market", data as Buffer)));
   if (infos[0]) put(keys[0], infos[0].data);
@@ -133,7 +146,7 @@ async function pollOrders() {
       if (num(l.qty) !== 0 && num(l.rollMaxPremiumE6) > 0) mine.renewing.push({ market: l.market, asset: ASSETS[num(l.asset)] });
     }
     if (mine.legMarkets.length) {
-      const legInfos = await conn().getMultipleAccountsInfo(mine.legMarkets);
+      const legInfos = await reader().getMultipleAccountsInfo(mine.legMarkets);
       legInfos.forEach((info, i) => {
         if (!info) return;
         put(mine.legMarkets[i], info.data);
@@ -179,7 +192,8 @@ let focus: Asset = "SOL";
 export function focusAsset(a: Asset) {
   if (focus === a) return;
   focus = a;
-  void tick(true);
+  // (switching the market is using the page: its fills are read now)
+  void runEvents();
 }
 async function pollEvents() {
   if (!risk) return;
@@ -217,45 +231,93 @@ async function pollEvents() {
   }
 }
 
-let timers: ReturnType<typeof setInterval>[] = [];
-// (two locks: the first fill scan reads up to 30 transactions, and must never hold back the account's own refresh)
+// ── pace (lib/client/pageUse: every read costs the RPC plan the app, the keeper and the market maker share) ─────────
+//   the account's orders   active every 5 s, idle every 15 s, left every 60 s, hidden never (one read on return)
+//   fills and funding      only while the page is used, a minute apart (one read on return, and on a market switch)
+const ORDERS_MS = { quick: 5_000, slow: 15_000, slowest: 60_000 } as const;
+const EVENTS_MS = 60_000;
+let ordersTimer: ReturnType<typeof setTimeout> | null = null;
+let eventsTimer: ReturnType<typeof setTimeout> | null = null;
+let lastEvents = 0;
+let unwatch: (() => void) | null = null;
+// (two locks: the first fill scan reads up to 8 transactions, and must never hold back the account's own refresh)
 let ordersBusy = false;
 let eventsBusy = false;
-async function tick(withEvents: boolean) {
+async function runOrders() {
+  if (ordersBusy) return;
+  ordersBusy = true;
   try {
     await boot();
-    if (!ordersBusy) {
-      ordersBusy = true;
-      try {
-        await pollOrders();
-      } finally {
-        ordersBusy = false;
-      }
-    }
-    if (withEvents && !eventsBusy) {
-      eventsBusy = true;
-      try {
-        await pollEvents();
-      } finally {
-        eventsBusy = false;
-      }
-    }
+    await pollOrders();
   } catch (e) {
     set({ error: e instanceof Error ? e.message : "The chain could not be read." });
+  } finally {
+    ordersBusy = false;
   }
+}
+async function runEvents() {
+  if (eventsBusy || pageUse() === "hidden") return;
+  eventsBusy = true;
+  try {
+    await boot();
+    lastEvents = Date.now();
+    await pollEvents();
+  } catch (e) {
+    set({ error: e instanceof Error ? e.message : "The chain could not be read." });
+  } finally {
+    eventsBusy = false;
+  }
+}
+function scheduleOrders() {
+  if (ordersTimer) clearTimeout(ordersTimer);
+  ordersTimer = null;
+  const ms = beatMs(pageUse(), ORDERS_MS.quick, ORDERS_MS.slow, ORDERS_MS.slowest);
+  if (ms === null || !subs.size) return;
+  ordersTimer = setTimeout(() => void runOrders().then(scheduleOrders), ms);
+}
+function scheduleEvents() {
+  if (eventsTimer) clearTimeout(eventsTimer);
+  eventsTimer = null;
+  // (going quiet is not announced: the next turn simply does not come, and watchUse wakes it when the page is used)
+  if (pageUse() !== "active" || !subs.size) return;
+  // (and asked again when the timer fires: a page that went quiet in the meantime is not read)
+  eventsTimer = setTimeout(() => {
+    eventsTimer = null;
+    if (pageUse() === "active") void runEvents().then(scheduleEvents);
+  }, Math.max(1_000, lastEvents + EVENTS_MS - Date.now()));
+}
+function onUse(now: PageUse, was: PageUse) {
+  if (now === "hidden") {
+    if (ordersTimer) clearTimeout(ordersTimer);
+    if (eventsTimer) clearTimeout(eventsTimer);
+    ordersTimer = eventsTimer = null;
+    return;
+  }
+  if (was === "hidden") {
+    // back from the background: one refresh of each, then the usual pace
+    void runOrders().then(scheduleOrders);
+    void runEvents().then(scheduleEvents);
+    return;
+  }
+  scheduleOrders();
+  scheduleEvents();
 }
 
 export function subscribePro(f: () => void): () => void {
   subs.add(f);
-  if (!timers.length) {
-    void tick(true);
-    timers = [setInterval(() => void tick(false), 3000), setInterval(() => void tick(true), 15_000)];
+  if (!unwatch) {
+    unwatch = watchUse(onUse);
+    void runOrders().then(scheduleOrders);
+    void runEvents().then(scheduleEvents);
   }
   return () => {
     subs.delete(f);
     if (!subs.size) {
-      timers.forEach(clearInterval);
-      timers = [];
+      if (ordersTimer) clearTimeout(ordersTimer);
+      if (eventsTimer) clearTimeout(eventsTimer);
+      ordersTimer = eventsTimer = null;
+      unwatch?.();
+      unwatch = null;
     }
   };
 }
@@ -283,7 +345,7 @@ const EXPLAIN: Record<string, string> = {
 export type Outcome = { sig: string; filledLots: number; restedLots: number; value: number };
 async function outcomeOf(sig: string, market: PublicKey, user: PublicKey, tickUsd: number, lotsPerUnit: number): Promise<Outcome> {
   const out: Outcome = { sig, filledLots: 0, restedLots: 0, value: 0 };
-  const tx = await conn().getTransaction(sig, { commitment: "confirmed", maxSupportedTransactionVersion: 0 });
+  const tx = await freshConn().getTransaction(sig, { commitment: "confirmed", maxSupportedTransactionVersion: 0 });
   for (const line of tx?.meta?.logMessages ?? []) {
     if (!line.startsWith("Program data: ")) continue;
     const ev = decodeEvent(prog(), line.slice(14));
@@ -315,7 +377,10 @@ async function send(label: string, build: (c: Ctx) => Promise<TransactionInstruc
     if (e instanceof ExpiredError) throw new Error(`${label} was not taken by the network in time. Nothing changed.`);
     throw e;
   } finally {
-    void tick(false);
+    // (a transaction was just sent: the page is in use, and what is read next must be fresh)
+    freshUntil = Date.now() + 5_000;
+    touch();
+    void runOrders();
   }
 }
 
@@ -332,7 +397,8 @@ const e6 = (usdc: number) => new BN(Math.round(usdc * 1e6));
 /** a market read fresh at send time (its book decides which makers the order must pass), live orders only */
 async function marketFresh(k: string): Promise<ChainMarket | undefined> {
   const key = new PublicKey(k);
-  const info = await conn().getAccountInfo(key, "confirmed");
+  // (read at send time: always fresh)
+  const info = await freshConn().getAccountInfo(key, "confirmed");
   if (!info) return undefined;
   const m = chainMarket(key, prog().coder.accounts.decode("market", info.data));
   markets.set(k, m);
@@ -369,6 +435,7 @@ export type LimitOrder = { asset: Asset; side: ProSide; size: number; price: num
 export async function placeLimit(o: LimitOrder): Promise<Outcome> {
   await boot();
   // the account as it is now, for the signer sending (does it exist yet; which markets its margin check reads)
+  freshUntil = Date.now() + 5_000; // (the account as it is now, for the transaction being built)
   await pollOrders();
   const m = await marketFresh(risk![o.asset].perpMarket.toBase58());
   if (!m) throw new Error("The perp market could not be read. Try again.");
@@ -408,6 +475,7 @@ export type MarketOrder = {
  */
 export async function placeMarket(o: MarketOrder): Promise<Outcome> {
   await boot();
+  freshUntil = Date.now() + 5_000; // (the account as it is now, for the transaction being built)
   await pollOrders();
   const perp = await marketFresh(risk![o.asset].perpMarket.toBase58());
   if (!perp) throw new Error("The perp market could not be read. Try again.");
