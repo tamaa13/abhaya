@@ -832,6 +832,9 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
       return toSnapshot(user, u);
     },
 
+    mmPubkey() {
+      return o.mm?.publicKey;
+    },
     async keeperBalance() {
       return o.keeper ? (await conn.getBalance(o.keeper.publicKey, 'confirmed')) / 1e9 : Number.NaN;
     },

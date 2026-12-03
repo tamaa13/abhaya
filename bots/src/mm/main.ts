@@ -51,6 +51,7 @@ process.on('SIGINT', () => (stop = true));
 process.on('SIGTERM', () => (stop = true));
 let markets: Market[] = [];
 let marketsAt = 0;
+let lastSolCheck = 0;
 // The program's oracle max age per asset (Config), refreshed with the market list: the MM never
 // places quotes on a price the program would refuse (SOL 90 s, BTC 120 s on 3 Dec).
 const maxPriceAge: Partial<Record<Asset, number>> = {};
@@ -104,6 +105,12 @@ while (!stop) {
       markets,
     );
     svcState({ expiredBooks: r.expiredBooks ?? 0, lastTickAt: Math.floor(Date.now() / 1000) });
+    // MM key SOL (fees, sub-account rent), every 5 min, for the watchdog's 'mm low-sol' alert.
+    if (Date.now() - lastSolCheck > 5 * 60_000) {
+      lastSolCheck = Date.now();
+      const mmKey = engine.mmPubkey?.();
+      if (mmKey) await conn.getBalance(mmKey).then((l) => svcState({ mmSol: l / 1e9, mmSolAt: Math.floor(Date.now() / 1000) })).catch(() => undefined);
+    }
     if (r.requoted || r.pulled || r.errors.length) log.info('tick', { ...r, ms: Date.now() - started });
   } catch (e) {
     log.error('tick crashed', { err: errMsg(e) });

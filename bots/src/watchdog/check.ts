@@ -48,6 +48,7 @@ export function evaluate(
     mmLastTxOnChain?: number;
     /** The watchdog's own loop stalled for > 3 min: the host was asleep (nothing ran) since then. */
     hostAsleepSince?: number;
+    mmLowSol?: number;
   } = {},
 ): Condition[] {
   const out: Condition[] = [];
@@ -85,6 +86,11 @@ export function evaluate(
     if (svc === 'keeper') {
       const sol = num(st.state.keeperSol);
       if (sol !== undefined && sol < (opts.lowSol ?? 0.3)) out.push({ key: 'keeper low-sol', svc, what: 'low-sol', since: num(st.state.keeperSolAt) ?? now, detail: `${sol.toFixed(3)} SOL` });
+    }
+    // 3 Dec 14:10Z: the MM key ran out of SOL and every quote failed for 5.5 h with no alert.
+    if (svc === 'mm') {
+      const sol = num(st.state.mmSol);
+      if (sol !== undefined && sol < (opts.mmLowSol ?? 0.1)) out.push({ key: 'mm low-sol', svc, what: 'low-sol', since: num(st.state.mmSolAt) ?? now, detail: `${sol.toFixed(3)} SOL: fees and sub-account rent at risk, top up 9MBZsfty7iCqHF1GqoEKcEn57KKCBm8h24bEoMz9tMB9` });
     }
   }
   return out;
