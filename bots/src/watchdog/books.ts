@@ -59,3 +59,17 @@ export function booksWithoutAsk(
   }
   return out;
 }
+
+/**
+ * Per-book duration (fix, 3 Dec 07:04-07:11Z): in a fast market, re-centring makes a stream of
+ * brief gaps on DIFFERENT books (a pulled rung re-quoted a tick later, a new rung awaiting its first
+ * quote). Timing the whole set kept one incident open although no book stayed empty for long. A
+ * book now counts only once it has had no live ask continuously for longer than `staleSec`.
+ */
+export function trackEmpty(prev: ReadonlyMap<string, number>, emptyNow: readonly string[], now: number, staleSec: number): { since: Map<string, number>; persistent: string[]; earliest?: number } {
+  const since = new Map<string, number>();
+  for (const b of emptyNow) since.set(b, prev.get(b) ?? now);
+  const persistent = emptyNow.filter((b) => now - since.get(b)! > staleSec);
+  const earliest = persistent.length ? Math.min(...persistent.map((b) => since.get(b)!)) : undefined;
+  return { since, persistent, ...(earliest !== undefined ? { earliest } : {}) };
+}

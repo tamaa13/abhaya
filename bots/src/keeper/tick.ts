@@ -11,7 +11,8 @@ import { errMsg } from '../lib/log.ts';
 import { alreadyDone } from '../lib/txErrors.ts';
 import { closable, dueForSettlement, fundingDue, planNewMarkets } from './plan.ts';
 import type { SeriesConfig } from './plan.ts';
-import { pinnedRollTargets, planRolls, rollTargetsToList, scanLiquidations } from './risk.ts';
+import { closeLiquidity, pinnedRollTargets, planRolls, rollTargetsToList, scanLiquidations } from './risk.ts';
+import { rollCloseTicks } from '../lib/rollPrice.ts';
 import { feedStale } from './settlement.ts';
 import type { SettlementProvider } from './settlement.ts';
 
@@ -83,6 +84,8 @@ export interface RollLegStat {
   /** Deterministic skips (cap, collateral) back off: no attempt before this time (s). */
   nextAttemptAt?: number;
   last?: { reason?: number; estPremium?: number; maxPremium?: number };
+  /** Last time a 'roll held: no close liquidity' line was logged for this leg. */
+  noBidLoggedAt?: number;
 }
 export interface RollStats {
   since: number;
@@ -202,12 +205,36 @@ export async function keeperTick(d: KeeperDeps, now: number): Promise<TickReport
     // "Not fillable" is retried every tick (liquidity can appear). Each keeper backs off on its own,
     // so a hot-hot standby is unaffected.
     const stats = d.rollStats;
-    for (const a of d.autoRoll === false || d.permissionlessOnly ? [] : planRolls(accts(), markets, now)) {
+    const notRolled: Array<{ account: string; from: string; reason: string }> = [];
+    const rolls = d.autoRoll === false || d.permissionlessOnly ? [] : planRolls(accts(), markets, now, undefined, notRolled);
+    for (const x of notRolled) {
+      const k = `${x.account}:${x.from}`;
+      if (stats?.legs.has(k)) continue;
+      const from = byId.get(x.from) as OutcomeMarket | undefined;
+      stats?.legs.set(k, { expiry: from?.expiry ?? now, attempts: 0, rolled: false, done: true });
+      d.log.info('auto-renew not applied', { ...x }); // once per leg
+    }
+    for (const a of rolls) {
       const k = `${a.account}:${a.from}`;
       const from = byId.get(a.from) as OutcomeMarket | undefined;
       const leg = stats?.legs.get(k) ?? { expiry: from?.expiry ?? now, attempts: 0, rolled: false, done: false };
       stats?.legs.set(k, leg);
       if (leg.nextAttemptAt !== undefined && now < leg.nextAttemptAt && leg.expiry - now > ROLL_EVERY_TICK_BEFORE_SEC) continue;
+      // F11 (PM): never roll a leg that can't be closed: the program would buy the new leg and close
+      // none. Needs resting liquidity for the whole leg at the keeper's close limit (>= 90% of model).
+      const s0 = from ? spot[from.asset] : undefined;
+      const sg = from ? (from.sigma ?? sigma[from.asset]) : undefined;
+      if (from && s0 !== undefined && sg !== undefined) {
+        const limit = rollCloseTicks(a.yesHeld, { spot: s0, strike: from.strike, sigma: sg, tauSeconds: from.expiry - now, side: from.side });
+        const book = await d.engine.getBook(a.from).catch(() => null);
+        if (!book || !closeLiquidity(book, a.yesHeld, limit, a.contracts)) {
+          if (now - (leg.noBidLoggedAt ?? 0) >= 300) {
+            leg.noBidLoggedAt = now;
+            d.log.warn('roll held: the old leg cannot be closed at the close limit (no resting liquidity)', { ...a, limitCents: limit, bids: book?.bids.slice(0, 3), asks: book?.asks.slice(0, 3) });
+          }
+          continue;
+        }
+      }
       leg.attempts++;
       await step(`roll ${a.account}`, async () => {
         const res = await d.engine.rollProtection(a.account, a.from, a.to);

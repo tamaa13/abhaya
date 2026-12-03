@@ -101,3 +101,24 @@ test('watchdog (PM, 3 Dec 13:32): a book where the quote rule allows no ask (fai
   // without a sigma the watchdog does not guess: both count
   assert.equal(booksWithoutAsk([sure, near] as never, new Map([['sure', 0], ['near', 0]]), { SOL: 69.5 }, t0).hourly.length, 2);
 });
+
+test('watchdog (3 Dec 07:04-07:11Z): brief gaps on different books in a fast market are not an incident; one book empty for > 5 min is', async () => {
+  const { trackEmpty } = await import('../src/watchdog/books.ts');
+  let since = new Map<string, number>();
+  const t0 = 1_796_281_440;
+  // every 30 s a different book is empty for one check (pull then re-quote), for 10 minutes
+  for (let i = 0; i <= 20; i++) {
+    const r = trackEmpty(since, [`book${i}`], t0 + 30 * i, 300);
+    since = r.since;
+    assert.deepEqual(r.persistent, [], `no incident at +${30 * i} s`);
+  }
+  // one book stays empty: an incident after 5 min, dated from when it went empty
+  since = new Map();
+  let last: ReturnType<typeof trackEmpty> | undefined;
+  for (let i = 0; i <= 12; i++) {
+    last = trackEmpty(since, ['stuck', ...(i % 2 ? ['flap'] : [])], t0 + 30 * i, 300);
+    since = last.since;
+  }
+  assert.deepEqual(last!.persistent, ['stuck']);
+  assert.equal(last!.earliest, t0);
+});
