@@ -371,6 +371,16 @@
       "explorer": "https://explorer.solana.com/tx/31wNnT1MmbXfUK7qn3QjGQScrMFycSGqd6KMYVsZEYwwkKvbtgunvzH5T4DDqk61imLrJLWn3QXKBjGu94MWT4D?cluster=devnet",
       "at": "2026-12-02T17:32:55.465Z",
       "capE6": 8000000
+    },
+    {
+      "step": "relay_fee_payer_topup_1_sol",
+      "sig": "5SdsW64Xwi9oKMqd6kPVvNbETUJEhoN8gNuKkXiHL3zmF3fjXEDMXsEqUYK35x5xxQdLQh7r77Vf8YYYFTG7GFR7",
+      "explorer": "https://explorer.solana.com/tx/5SdsW64Xwi9oKMqd6kPVvNbETUJEhoN8gNuKkXiHL3zmF3fjXEDMXsEqUYK35x5xxQdLQh7r77Vf8YYYFTG7GFR7?cluster=devnet",
+      "to": "BY9KfSQvm2EUqJJFotW5F8qKEy2rsMbsCfBdCtkyech6",
+      "sol": 1.0,
+      "relay_after": 1.439806,
+      "deployer_after": 3.485749728,
+      "at": "2026-12-03T02:14Z"
     }
   ]
 }
