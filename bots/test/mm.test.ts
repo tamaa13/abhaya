@@ -773,3 +773,16 @@ test('bounded near-expiry sends (3 Dec 07:52-08:00Z, 115-122 s ticks): at most 1
   assert.ok(r.requoted <= 10, `requoted ${r.requoted}`);
   assert.ok((r.deferred ?? 0) > 0);
 });
+
+test('hourly books are re-priced at send for their whole hour, not only in the last 15 min (3 Dec 20:08Z)', async () => {
+  const { simEngine } = await import('../src/chain/sim.ts');
+  const { mmTick, newMmState } = await import('../src/mm/tick.ts');
+  const quiet = { debug() {}, info() {}, warn() {}, error() {} };
+  const t0 = Date.UTC(2026, 11, 3, 20, 1) / 1000;
+  const sim = simEngine({ now: () => t0 });
+  await sim.createOutcomeMarkets([66, 66.5, 67].map((k) => ({ asset: 'SOL' as const, side: 'above' as const, strike: k, expiry: t0 + 59 * 60, series: 'predict-hourly' as const })));
+  const ms = (await sim.listMarkets()).filter((m) => m.kind === 'outcome');
+  const prices = { get: async (a: 'SOL' | 'BTC') => ({ price: a === 'SOL' ? 66.5 : 51000, conf: 0.01, publishTime: t0, source: 'sponsored' as const }) };
+  const r = await mmTick({ engine: sim, prices, log: quiet, assets: ['SOL'] as const, clock: () => t0, quoteTtlSec: { perp: 180, outcome: 600, near: 150 } }, newMmState(), t0, ms);
+  assert.equal(r.repricedAtSend, 3, '59 min to expiry, still priced at send');
+});

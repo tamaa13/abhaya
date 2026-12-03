@@ -404,7 +404,9 @@ export async function mmTick(d: MmDeps, s: MmState, wallNow: number, markets: re
       // minutes are covered on-chain even if the next requote is late (program v0.5 expiry).
       const tau = om.expiry - now;
       const ttl = d.quoteTtlSec ? (tau < cfg.maxHalfSpread.nearSec ? Math.min(d.quoteTtlSec.near ?? 150, d.quoteTtlSec.outcome) : d.quoteTtlSec.outcome) : undefined;
-      if (tau < 900) {
+      // Hourly books are high-delta for their whole hour (3 Dec 20:08Z: asks 10-30c under model in a
+      // rally while the book was still 'far' from expiry): treated like near-expiry books all hour.
+      if (tau < 900 || om.series === 'predict-hourly') {
         const nb: NearBook = { asset: om.asset, expiry: om.expiry, sigma: sg, strike: om.strike, side: om.side, priceWant, ...(ttl !== undefined ? { ttlSec: ttl } : {}), expiresCap: om.expiry - cfg.stopBeforeExpiry };
         nearBooks.set(om.id, nb);
         const prev = s.placed.get(om.id);
