@@ -76,7 +76,9 @@ The same 12-hour term, each priced by the same rule. The ticket picks the cheape
 | **Below $195.00** (picked) | 80 | $1.60 | 1.7× | $24.99 | $162.39 | Open |
 | Below $190.00 | 80 | $0.80 | 28× | $34.83 | $162.39 | Open |
 | Below $185.00 | 80 | $0.80 | over 1,000× | $47.03 | $162.39 | Open |
-| Below $174.50 | 150 | $1.50 | — | $49.98 | $190.85 | Liquidated at 21:12 UTC |
+| Below $174.50 | none | — | — | $49.98 | $193.54 | Liquidated at 20:59 UTC |
+
+At $174.50 no number of contracts the order allows moves liquidation far enough; the ticket buys none.
 
 ## BTC: one order, priced twice
 
@@ -123,7 +125,9 @@ The same 12-hour term, priced the same way.
 | Below $113,750 | 40 | $0.80 | 3.0× | $12.26 | $104,346 | Open |
 | **Below $112,250** (picked by hand) | 40 | $0.40 | 114× | $18.11 | $104,346 | Open |
 | Below $111,000 | 40 | $0.40 | over 1,000× | $23.16 | $104,346 | Open |
-| Below $108,000 | 74 | $0.74 | — | $24.51 | $112,087 | Liquidated at 21:13 UTC |
+| Below $108,000 | none | — | — | $24.51 | $113,137 | Liquidated at 20:56 UTC |
+
+At $108,000 no number of contracts the order allows moves liquidation far enough; the ticket buys none.
 
 ## How the figures were made
 
