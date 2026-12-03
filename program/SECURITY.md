@@ -1,6 +1,6 @@
 # Abhaya program: security notes
 
-Status: **hackathon devnet build. Not audited.** This file is the authors' self-review plus two independent AI review passes (§8, §8b). The first found a critical bug and both found economic holes; all are fixed or documented here. It is not a professional audit. Do not deploy to mainnet or hold real funds with it.
+Status: **hackathon devnet build. Not audited.** This file is the authors' self-review plus three independent AI review passes (§8, §8b, §8c). The first found a critical bug, and all three found economic holes; all are fixed or documented here. It is not a professional audit. Do not deploy to mainnet or hold real funds with it.
 
 - Program: `VfmiYzf4agsZeQeSLtCNpjyubV7Qbe6fxaiiMkdLxRK` (devnet). Commits are referenced inline.
 - Upgrade authority: a single devnet deployer key (`NoXPcq…`). On mainnet this would be a multisig with a timelock.
@@ -147,9 +147,13 @@ From `cu_report_per_instruction` and `worst_case_compute_units`. All values are 
   - It keeps its owner's reservations (open lots, cash backing, outcome escrow) until it is removed: by a taker that passes the owner's account, by the owner (`cancel_order` / `cancel_all`), or by anyone with `prune_expired`. That errs on the safe side for solvency; the cost falls on the owner.
   - A taker that doesn't pass the owner steps past the dead order, so the book can be "crossed with dead orders" (a live order resting beyond an expired one). Book readers should skip orders with `expires_at != 0 && expires_at <= now`.
   - Expiry uses the cluster clock (`Clock::unix_timestamp`), which can differ from wall-clock time by seconds; market makers should keep a margin. `expires_at` is a u32 (year 2106).
+  - "Expired never fills" assumes the cluster clock never goes backwards (review 3, I3).
+  - A maker that never prunes its dead orders keeps paying cash backing for them; if that makes it fail the initial check, `cancel_unbacked` lets anyone cancel all its orders on that market, live ones included (I1).
+  - `cancel_order` by client id prefers a live order over an expired one with the same client id (F2). Order ids wrap after 2^32 − 1 (F1), so an id is unique per market only among orders placed within that span.
+  - Rolling the program back to v0.4 while time-in-force orders rest would make them good till cancelled (I4): prune or cancel them first.
 - **L16. Wider auto-roll window (v0.5: min(6 h, life/4), was 1 h).** Daily and weekly legs can roll from T − 6 h.
   - The M2 floor (close at ≥ 90% of model) then applies to a leg with more time value left, so the keeper may give up up to 10% of a larger amount. The user's per-roll premium cap still bounds the net cost of every roll.
-  - R4a scales with the window: the new expiry must lie beyond the new leg's own window, so a leg rolls at most once per window.
+  - R4a scales with the window: the new expiry must lie beyond the new leg's own window. On its own that didn't bound a chain, because the window depends on the new market's creation time, which the keeper picks (review 3, F3). Since `b4575d9` a leg also rolls only into the same or a slower series cadence, at least one period later, so a daily leg rolls at most once a day.
 - **L9. `init_config` can be front-run** on a fresh deployment: the first caller becomes admin. Mitigation on devnet is that Config was initialized in the same session as the deploy. A production fix ties `init_config` to the program's upgrade authority.
 - **L10. Single keys:**
   - The upgrade authority, admin and keeper are single devnet keys.
@@ -167,7 +171,6 @@ From `cu_report_per_instruction` and `worst_case_compute_units`. All values are 
   - Funding's book mid can be nudged with 1-lot orders (capped at 500 ppm/h).
   - Many 1-lot top-of-book orders from distinct sub-accounts can make Limit orders fail (a maker account is missing) or stop IOC orders early.
   - Socialized loss has no per-account cap, so it can cascade into further liquidations.
-  - Liquidation cancels the target's orders only on the liquidated market.
 - **L14. The insurance fund is team-funded with devnet mock USDC** (50,000, tx `C4e3zbf1…`). Mainnet would need a real fund. Until 2 Dec ~23:25 WIB it was empty, so bad debt would have gone straight to step 3 (socialized loss). `fund_insurance` is permissionless.
 - **L11. Not covered:** formal verification, economic attack simulation (for example oracle manipulation on mainnet liquidity), and audits of the off-chain keeper, market maker and web relay.
 
@@ -184,6 +187,14 @@ On 2 Dec 2026 a second, independent AI reviewer read the program source cold. It
 | M2: the roll premium cap doesn't bound a keeper-controlled roll | medium | **fixed** `d9fa6e2` |
 | fill notional cast; conf conversion | low | **fixed** `d9fa6e2` |
 | stale σ blocks withdraw; one stale feed blocks liquidation of dual-asset accounts; expired-unsettled valuation; funding mid nudging; book griefing; uncapped socialized loss; per-market cancel on liquidation | low / info | documented (L3, L13) |
+
+Its "checked and correct" list covered:
+- signer and authority checks; PDA and mint validation;
+- account aliasing; remaining_accounts filtering;
+- oracle validation; escrow algebra; claim/settle idempotence; close-market preconditions;
+- rounding direction; funding conservation; overflow settings.
+
+This review is **not a professional audit**. Our thanks to the reviewer: C1 was a vault-draining bug that our own self-audit and a 12-seed fuzz test had missed. The fuzz test generates prices near the oracle, which is exactly the blind spot C1 lived in.
 
 ### 8b. Second independent review (3 Dec 2026, v0.3 → fixes in commit `4b53023`)
 
@@ -203,12 +214,24 @@ Documented, not changed:
 - The socialized loss is applied when `resolve_bankruptcy` runs, so the paying side can exit before that transaction. The keeper resolves immediately after the last liquidation.
 - If `floor < buffer` were ever configured, the band could exceed MM (today floor = buffer).
 
-Again, this is **not a professional audit**: two independent AI review passes found 1 critical, 3 high and 7 medium issues between them. That alone shows why a real audit is required before mainnet.
+### 8c. Third independent review (3 Dec 2026, v0.4 → v0.5; fixes in commit `b4575d9`)
 
-Its "checked and correct" list covered:
-- signer and authority checks; PDA and mint validation;
-- account aliasing; remaining_accounts filtering;
-- oracle validation; escrow algebra; claim/settle idempotence; close-market preconditions;
-- rounding direction; funding conservation; overflow settings.
+A third, fresh AI reviewer read the v0.5 diff (`4b53023..78b546b`: order time in force, `prune_expired`, the u32 order id + `expires_at` layout, the index-cursor matcher, live-book pricing, the 6 h roll window) cold, with the code it touches. It wrote 15 LiteSVM tests, including a targeted fuzz with random maker subsets (missing, read-only, writable): 3 modes × 16 seeds × 2,500 steps. That fuzz checks every fill against the pre-transaction book.
 
-This review is **not a professional audit**. Our thanks to the reviewer: C1 was a vault-draining bug that our own self-audit and a 12-seed fuzz test had missed. The fuzz test generates prices near the oracle, which is exactly the blind spot C1 lived in.
+It found **no critical or high issue**: no expired order filled or set a price, no reservation leaked, and conservation and no-shortfall held throughout. Its findings, all fixed with tests in `tests/review3.rs` (its PoCs rewritten to assert the fix):
+
+| # | Severity | Root cause (one line) | Fix | Test |
+|---|---|---|---|---|
+| F3 | medium (PoC), **pre-existing since v0.4**, keeper only | R4a measured the new leg's window from the new market's `created_ts`, which the keeper chooses. Markets listed seconds before each expiry therefore allowed a chain of rolls (PoC: 3 rolls in 6 s, the user paid 120 USDC). | A leg rolls only into the same or a slower series cadence, at least one period of the old series later (hourly 1 h, daily and weekly 24 h, demo 10 min). A daily leg rolls at most once a day. | `f3_keeper_chain_rolls_are_refused` |
+| F1 | low (PoC), new in v0.5 | `order_id` became u32 and placement failed after 2^32 resting orders. The single perp market per asset can't be re-created, so its book would be dead for good (≈ 894 SOL of griefing, or years of honest use). | Ids wrap within 1..=u32::MAX; time priority comes from the book position, and lookups are per user | `f1_order_ids_wrap_instead_of_exhausting` |
+| F2 | low (PoC) | `cancel_order` by client id cancelled the first match in book order, even an expired duplicate, so a requoting maker's live quote survived its cancel and filled. | A live match is preferred; an expired match is cancelled only if no live one exists | `f2_cancel_by_client_id_prefers_the_live_order` |
+| I2 | info | An evicted order that had expired was reported as "evicted" | Reported with reason 3 (expired) | `evict_worst_with_dead_worst_order` |
+
+Documented, not changed (L15, L16):
+- **I1.** Unpruned dead orders keep costing their owner. A maker that never prunes can fail the initial check, and then `cancel_unbacked` cancels its live orders too.
+- **I3.** "Expired never fills" assumes the cluster clock never goes backwards (documented by `info_clock_regression_would_revive_unpruned_order`).
+- **I4.** Downgrading to v0.4 while time-in-force orders rest would make them good till cancelled: prune or cancel them before any rollback.
+- **I5.** Clients should pass the owners of all crossing orders rather than guess expiry from wall-clock time.
+- **I6.** The 6 h window gives the keeper more timing discretion against the σ-based 90% floor; the per-roll cap still binds each roll.
+
+**Totals across the three AI reviews:** 1 critical, 3 high, 8 medium, 4 low. All are fixed except M1 (documented as L12). None of this is a professional audit, and the number of real findings each fresh pass turned up is itself the argument for one before mainnet.

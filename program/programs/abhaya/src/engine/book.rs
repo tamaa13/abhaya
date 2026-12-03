@@ -54,15 +54,28 @@ pub fn remove(m: &mut Market, side: u8, idx: usize) -> Order {
 }
 
 /// Find a user's order by order_id (or by client_order_id when order_id == 0).
-pub fn find(m: &Market, user: &Pubkey, order_id: u64, client_order_id: u64) -> Option<(u8, usize)> {
-    for side in [ORDER_BID, ORDER_ASK] {
-        if let Some(i) = orders(m, side).iter().position(|o| {
-            o.user == *user && if order_id != 0 { o.order_id as u64 == order_id } else { o.client_order_id == client_order_id }
-        }) {
-            return Some((side, i));
+/// By client id, a live order is preferred over an expired one with the same client id
+/// (review 3, F2: a market maker that requotes a level with the same client id must cancel the
+/// live quote, not a lapsed one); an expired match is returned only if no live one exists.
+pub fn find(m: &Market, user: &Pubkey, order_id: u64, client_order_id: u64, now: i64) -> Option<(u8, usize)> {
+    let pick = |live_only: bool| {
+        for side in [ORDER_BID, ORDER_ASK] {
+            if let Some(i) = orders(m, side).iter().position(|o| {
+                o.user == *user
+                    && (if order_id != 0 { o.order_id as u64 == order_id } else { o.client_order_id == client_order_id })
+                    && !(live_only && o.expired(now))
+            }) {
+                return Some((side, i));
+            }
+        }
+        None
+    };
+    if order_id == 0 {
+        if let Some(hit) = pick(true) {
+            return Some(hit);
         }
     }
-    None
+    pick(false)
 }
 
 /// Best order on `side` that has not expired at `now` (expired orders can never fill, so they
