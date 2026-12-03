@@ -73,7 +73,7 @@ let relay: PublicKey | null = null;
 /** the markets read on the last poll (raw, with every order), by address */
 let markets = new Map<string, ChainMarket>();
 /** the signed-in account's legs' markets and perps, from the last poll */
-let mine: { legMarkets: PublicKey[]; perps: Asset[]; legAssets: Asset[]; exists: boolean } = { legMarkets: [], perps: [], legAssets: [], exists: false };
+let mine: { legMarkets: PublicKey[]; perps: Asset[]; legAssets: Asset[]; exists: boolean; positions: Partial<Record<Asset, number>>; renewing: { market: PublicKey; asset: Asset }[] } = { legMarkets: [], perps: [], legAssets: [], exists: false, positions: {}, renewing: [] };
 
 async function boot() {
   if (risk && relay) return;
@@ -106,7 +106,7 @@ async function pollOrders() {
   const raw: { key: PublicKey; data: Buffer }[] = [];
   if (infos[0]) raw.push({ key: keys[0], data: infos[0].data as Buffer });
   if (infos[1]) raw.push({ key: keys[1], data: infos[1].data as Buffer });
-  mine = { legMarkets: [], perps: [], legAssets: [], exists: false };
+  mine = { legMarkets: [], perps: [], legAssets: [], exists: false, positions: {}, renewing: [] };
   const owedNow: ProState["owedNow"] = {};
   const lastFunding: ProState["lastFunding"] = {};
   for (const [i, a] of ASSETS.entries()) {
@@ -121,6 +121,7 @@ async function pollOrders() {
       const lots = num(pp.baseLots);
       if (lots === 0) return;
       mine.perps.push(ASSETS[i]);
+      mine.positions[ASSETS[i]] = lots;
       const pm = next.get(keys[i].toBase58());
       if (pm) owedNow[ASSETS[i]] = owed(lots, num(pp.fundingSnapshot), num(u.lossSnapLong[i]), num(u.lossSnapShort[i]), pm);
     });
@@ -129,6 +130,7 @@ async function pollOrders() {
       if (k === "11111111111111111111111111111111") continue;
       mine.legMarkets.push(l.market);
       mine.legAssets.push(ASSETS[num(l.asset)]);
+      if (num(l.qty) !== 0 && num(l.rollMaxPremiumE6) > 0) mine.renewing.push({ market: l.market, asset: ASSETS[num(l.asset)] });
     }
     if (mine.legMarkets.length) {
       const legInfos = await conn().getMultipleAccountsInfo(mine.legMarkets);
@@ -418,6 +420,12 @@ export async function placeMarket(o: MarketOrder): Promise<Outcome> {
       } else ixs.push(await placeProtected(c, perp.address, om.address, po.args, oo.args, margin));
       if (newLeg && o.autoRoll > 0) ixs.push(await setAutoRoll(c, om.address, o.autoRoll));
     } else ixs.push(o.expiresAt ? await withExpiry(c, perp.address, [po.args], o.expiresAt, margin) : await placeOrder(c, perp.address, po.args, margin));
+    // A reduce-only order that closes the whole position also switches off the auto-renew of that asset's protection,
+    // in the same transaction, as web's Close does (E2E run 1, B1): nothing is left for it to protect.
+    const lots = Math.abs(mine.positions[o.asset] ?? 0);
+    if (o.reduceOnly && lots > 0 && po.args.qtyLots.toNumber() >= lots) {
+      for (const r of mine.renewing.filter((x) => x.asset === o.asset).slice(0, 4)) ixs.push(await setAutoRoll(c, r.market, 0));
+    }
     return ixs;
   });
   return outcomeOf(sig, perp.address, userPda(new PublicKey(getSigner()!.address)), perp.tick, perp.lotsPerUnit);
