@@ -9,7 +9,7 @@
 import { Connection, PublicKey, type TransactionInstruction } from "@solana/web3.js";
 import type { Program } from "@anchor-lang/core";
 import { MARKET_SIZE, PROGRAM_ID, USDC, configPda, usdcAccountOf, userPda, type Abhaya } from "@/lib/chain/program";
-import { assetRisk, bookOf, chainAccount, chainMarket, fees as readFees, programFor, readOracle, type AssetRisk, type ChainAccount, type ChainMarket, type OracleRead, liveMarket } from "@/lib/chain/read";
+import { assetRisk, bookOf, chainAccount, chainMarket, fees as readFees, programFor, readOracle, type AssetRisk, type ChainAccount, type ChainMarket, type OracleRead, liveMarket, perpStats } from "@/lib/chain/read";
 import { rollEvents, type Skipped } from "@/lib/chain/events";
 import { recoverTerms, settleEvents, settledLine, type SettleEvent, type Terms } from "@/lib/chain/settlements";
 import { ExpiredError, RefusedError, relayDeps, sendThroughRelay } from "@/lib/chain/send";
@@ -378,6 +378,10 @@ export function chainVenue(now: number): Venue {
     perpBook: (asset) => {
       const cm = risk ? state.markets.get(risk[asset].perpMarket.toBase58()) : undefined;
       return cm ? bookOf(liveMarket(cm, now)) : EMPTY_BOOK;
+    },
+    perpStats: (asset) => {
+      const cm = risk ? state.markets.get(risk[asset].perpMarket.toBase58()) : undefined;
+      return cm && risk ? perpStats(cm, risk[asset].fundingCap) : null;
     },
   };
   venueMemo = { key, v };

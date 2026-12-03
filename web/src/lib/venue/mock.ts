@@ -40,5 +40,7 @@ export function mockVenue(price: Record<Asset, number | null>, sigma: Record<Ass
       const px = price[asset];
       return px && px > 0 ? perpBook(asset, px) : EMPTY;
     },
+    // (the mock charges no funding and has one trader: there is no rate and no open interest to show)
+    perpStats: () => null,
   };
 }
