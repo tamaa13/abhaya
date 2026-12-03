@@ -402,7 +402,7 @@ test('deterministic roll skips (cap, collateral) back off to every 5 min, then e
     const settlement = { resolve: async () => ({ status: 'wait' as const, publishTime: clock }) };
     const quiet = { debug() {}, info() {}, warn() {}, error() {} };
     const rollStats = newRollStats(clock);
-    const deps = { engine: wrapped, prices, log: quiet, assets: ['SOL'] as const, series: [], rollStats, closeSuperseded: false, maxSpotAgeForListing: 1e9 };
+    const deps = { engine: wrapped, prices, settlement, log: quiet, assets: ['SOL'] as const, series: [], rollStats, closeSuperseded: false, maxSpotAgeForListing: 1e9 };
     let early = 0;
     let late = 0;
     for (; clock < T - 200; clock += 33) {

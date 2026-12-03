@@ -92,3 +92,26 @@ test('KEEPER_PERMISSIONLESS: settles, claims, funds and liquidates, but never li
   assert.equal(r.settledGroups, 1, 'settles (permissionless)');
   assert.ok(!engine.events.some((e) => e.kind === 'createOutcomeMarkets' || e.kind === 'closeMarket'));
 });
+
+test('liquidation watcher: liquidates an unhealthy account with a priority send, independent of the tick; the tick skips accounts in flight', async () => {
+  const { liquidationPass } = await import('../src/keeper/liquidationWatch.ts');
+  const now = Date.UTC(2026, 11, 3, 4) / 1000;
+  const engine = simEngine({ now: () => now });
+  // a 13 SOL long on 100 USDC at a −20% price: deep below maintenance
+  engine.seedAccount({ address: 'A', owner: 'x', collateral: 100, perp: { marketId: 'SOL-PERP', asset: 'SOL', size: 13, entry: 72.4, fundingOwed: 0 }, outcomes: [] });
+  engine.seedAccount({ address: 'B', owner: 'y', collateral: 5000, perp: { marketId: 'SOL-PERP', asset: 'SOL', size: 1, entry: 72.4, fundingOwed: 0 }, outcomes: [] });
+  const calls: Array<{ a: string; priority?: boolean }> = [];
+  const wrapped = { ...engine, liquidate: async (a: string, o?: { priority?: boolean }) => (calls.push({ a, ...(o?.priority !== undefined ? { priority: o.priority } : {}) }), 'sig') };
+  const prices = { get: async (a: 'SOL' | 'BTC') => ({ price: a === 'SOL' ? 57.9 : 59750, conf: 0.02, publishTime: now, source: 'sponsored' as const }) };
+  const inflight = new Set<string>();
+  const n = await liquidationPass({ engine: wrapped, prices, log: quiet, assets: ['SOL', 'BTC'] as const, inflight }, now);
+  assert.equal(n, 1);
+  assert.deepEqual(calls, [{ a: 'A', priority: true }]);
+  // the tick skips an account the watcher has in flight
+  inflight.add('A');
+  const settlement = { resolve: async () => ({ status: 'wait' as const, publishTime: now }) };
+  const tickCalls: string[] = [];
+  const e2 = { ...engine, liquidate: async (a: string) => (tickCalls.push(a), 'sig') };
+  await keeperTick({ engine: e2, prices, settlement, log: quiet, assets: ['SOL', 'BTC'] as const, series: [], liquidating: inflight }, now);
+  assert.deepEqual(tickCalls, []);
+});

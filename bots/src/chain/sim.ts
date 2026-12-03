@@ -146,7 +146,7 @@ export function simEngine(
     async listAccounts() {
       return [...accounts.values()];
     },
-    async liquidate(address) {
+    async liquidate(address, _opts?: { priority?: boolean }) {
       return sig('liquidate', { address });
     },
     async rollProtection(address, from, to) {

@@ -824,7 +824,7 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
       return Promise.all(accs.map((a) => toSnapshot(a.pubkey, decodeUserAccount(a.data))));
     },
 
-    async liquidate(address) {
+    async liquidate(address, lopts?: { priority?: boolean }) {
       const keeper = need(o.keeper, 'keeper');
       const target = new PublicKey(address);
       const liquidator = await ensureSub(keeper, 1, o.liquidatorUsdc ?? 20_000);
@@ -859,7 +859,7 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
                 .remainingAccounts([...remaining.values()])
                 .instruction();
         try {
-          sigs.push(await send([ix], [keeper], 1_000_000));
+          sigs.push(await send([ix], [keeper], 1_000_000, lopts?.priority === true));
         } catch (e) {
           const msg = e instanceof Error ? e.message : String(e);
           if (sigs.length && /0x1783|6019|NotLiquidatable/.test(msg)) break; // healthy again

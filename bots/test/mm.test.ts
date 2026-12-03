@@ -51,14 +51,14 @@ test('depth: one ~$10k order per side fits inside the perp ladder; 800 contracts
   assert.equal(o.orders.filter((x) => x.side === 'ask').reduce((s, x) => s + x.size, 0), 800);
 });
 
-test('outcome rule: ask = min(max(v + edge, v(1+k)), v + cap), 1-tick floor; bid mirrors; far rungs quoted on both sides', async () => {
+test('outcome rule: ask = min(max(v + edge, v(1+k)), v + cap), 1-tick floor; bid mirrors; never through fair', async () => {
   const { outcomeEdge, maxHalfSpreadAt } = await import('../src/mm/quotes.ts');
   const cfg = DEFAULT_OUTCOME_QUOTES;
-  // Deep OTM: model ~0.0004 → YES bid at the 1¢ limit (= NO ask 99¢, PM: not blank) and the YES ask one tick above.
+  // Deep OTM: model ~0.0004 → asked at the 1-tick floor ($0.01); no bid (a 1¢ bid would pay more than it is worth).
   const otm = outcomeQuotes({ spot: 72.31, conf: 0.026, strike: 64, side: 'below', sigma: 0.737, tauSeconds: 86400, inventory: 0 }, cfg);
   assert.ok(otm.fair < 0.005, `${otm.fair}`);
-  assert.equal(Math.min(...otm.orders.filter((o) => o.side === 'ask').map((o) => o.price)), 0.02);
-  assert.deepEqual(otm.orders.filter((o) => o.side === 'bid').map((o) => o.price), [0.01]);
+  assert.equal(Math.min(...otm.orders.filter((o) => o.side === 'ask').map((o) => o.price)), 0.01);
+  assert.equal(otm.orders.filter((o) => o.side === 'bid').length, 0);
   // Mid-value contracts: best ask is the rule rounded up to the tick, best bid rounded down.
   for (const [strike, tau] of [[70.5, 86400], [68.5, 7 * 86400], [72.5, 3600]] as const) {
     const input = { spot: 72.31, conf: 0.026, strike, side: 'below' as const, sigma: 0.737, tauSeconds: tau, inventory: 0 };
@@ -73,10 +73,10 @@ test('outcome rule: ask = min(max(v + edge, v(1+k)), v + cap), 1-tick floor; bid
     assert.equal(bid, wantBid);
     assert.ok(bid < q.fair && q.fair < ask);
   }
-  // NO side mirrors YES: a deep ITM contract (model ~0.9996) is asked at 99¢ and bid one tick below.
+  // NO side mirrors YES: a deep ITM contract (model ~0.9996) is bid at 0.99 (NO asked at the 1-tick floor); no YES ask.
   const itm = outcomeQuotes({ spot: 72.31, conf: 0.026, strike: 64, side: 'above', sigma: 0.737, tauSeconds: 86400, inventory: 0 }, cfg);
-  assert.equal(Math.max(...itm.orders.filter((o) => o.side === 'bid').map((o) => o.price)), 0.98);
-  assert.deepEqual(itm.orders.filter((o) => o.side === 'ask').map((o) => o.price), [0.99]);
+  assert.equal(Math.max(...itm.orders.filter((o) => o.side === 'bid').map((o) => o.price)), 0.99);
+  assert.equal(itm.orders.filter((o) => o.side === 'ask').length, 0);
 });
 
 test('wide Pyth confidence widens the perp spread', () => {
@@ -95,11 +95,10 @@ test('outcome quotes straddle fair value within [0.01, 0.99]', () => {
   assert.ok(orders.every((o) => o.price >= 0.01 && o.price <= 0.99));
 });
 
-test('deep OTM outcome: asks at 2¢+ and one 1¢ bid (NO side not blank); quotes pulled in the last 2 minutes', () => {
+test('deep OTM outcome: asked from 1¢, no bid (fair is under a tick); quotes pulled in the last 2 minutes', () => {
   const otm = outcomeQuotes({ spot: 72.31, conf: 0.02, strike: 60, side: 'below', sigma: 0.65, tauSeconds: 3600, inventory: 0 }, DEFAULT_OUTCOME_QUOTES);
   assert.ok(otm.fair < 0.001);
-  assert.deepEqual(otm.orders.filter((o) => o.side === 'bid').map((o) => [o.price, o.size]), [[0.01, DEFAULT_OUTCOME_QUOTES.sizes[0]]]);
-  assert.ok(otm.orders.filter((o) => o.side === 'ask').every((o) => o.price >= 0.02));
+  assert.ok(otm.orders.length > 0 && otm.orders.every((o) => o.side === 'ask'));
   const late = outcomeQuotes({ spot: 72.31, conf: 0.02, strike: 72, side: 'above', sigma: 0.65, tauSeconds: 110, inventory: 0 }, DEFAULT_OUTCOME_QUOTES);
   assert.deepEqual(late.orders, []);
 });
@@ -314,7 +313,7 @@ test('v0.5 order expiry: quotes carry expires_at = now + ttl and are re-placed 6
   assert.equal(engine.quoteExpiry(out.id), t0 + 541 + 600, 're-placed 59 s before expiry');
 });
 
-test('Predict quote quality (PM): spread ≤ 10¢ / ask sum ≤ ~1.09 when ≥ 10 min out, ≤ 15¢ near expiry, pulled in the last 2 min, both sides always quoted', () => {
+test('Predict quote quality (PM): spread ≤ 10¢ / ask sum ≤ ~1.09 when ≥ 10 min out, ≤ 15¢ near expiry, pulled in the last 2 min; both sides whenever a 1..99¢ price exists on each side of fair; never through fair', () => {
   const S = 72.06;
   for (const tau of [3 * 3600, 3600, 1800, 900, 600, 420, 300, 180, 125]) {
     for (const k of [70, 71, 71.5, 72, 72.5, 73, 74]) {
@@ -322,7 +321,10 @@ test('Predict quote quality (PM): spread ≤ 10¢ / ask sum ≤ ~1.09 when ≥ 1
         const { orders, fair } = outcomeQuotes({ spot: S, conf: 0.03, strike: k, side: 'above', sigma: 0.737, tauSeconds: tau, inventory: inv }, DEFAULT_OUTCOME_QUOTES);
         const bids = orders.filter((o) => o.side === 'bid');
         const asks = orders.filter((o) => o.side === 'ask');
-        assert.ok(bids.length > 0 && asks.length > 0, `both sides at K ${k}, τ ${tau}, inv ${inv} (fair ${fair.toFixed(3)})`);
+        if (fair > 0.01) assert.ok(bids.length > 0, `a bid at K ${k}, τ ${tau}, inv ${inv} (fair ${fair.toFixed(4)})`);
+        if (fair < 0.99) assert.ok(asks.length > 0, `an ask at K ${k}, τ ${tau}, inv ${inv} (fair ${fair.toFixed(4)})`);
+        assert.ok(bids.every((o) => o.price < fair) && asks.every((o) => o.price > fair), `through fair at K ${k}, τ ${tau}, inv ${inv}`);
+        if (!bids.length || !asks.length) continue;
         const bb = Math.max(...bids.map((o) => o.price));
         const ba = Math.min(...asks.map((o) => o.price));
         assert.ok(ba > bb, 'never crossed');
@@ -345,12 +347,21 @@ test('Predict quote quality (PM): spread ≤ 10¢ / ask sum ≤ ~1.09 when ≥ 1
   assert.equal(outcomeQuotes({ spot: 72.06, conf: 0.03, strike: 72, side: 'above', sigma: 0.737, tauSeconds: 119, inventory: 0 }, DEFAULT_OUTCOME_QUOTES).orders.length, 0);
 });
 
-test('far OTM rungs: cheap side at 1¢ and the expensive side at 99¢ (one level), not blank; protection pricing unchanged', () => {
+test('far rungs: the 1¢/99¢ limit is quoted only on the right side of fair (no 1¢ bid on a contract worth less); protection pricing unchanged', () => {
+  // the web test's case (SOL 72.4, σ 0.737, protect-daily below): 65.2 fair 0.0016 → no bid; 67 fair 0.0145 → bid 1¢ (below fair)
+  const tau = Date.UTC(2026, 11, 4, 8) / 1000 - Date.UTC(2026, 11, 3, 4) / 1000;
+  const q = (k: number) => outcomeQuotes({ spot: 72.4, conf: 0, strike: k, side: 'below', sigma: 0.737, tauSeconds: tau, inventory: 0 }, DEFAULT_OUTCOME_QUOTES);
+  for (const k of [61.6, 65.2, 67, 68.8]) {
+    const r = q(k);
+    assert.ok(r.orders.filter((o) => o.side === 'bid').every((o) => o.price < r.fair), `K ${k}: bids below fair ${r.fair.toFixed(4)}`);
+    assert.ok(r.orders.filter((o) => o.side === 'ask').every((o) => o.price > r.fair));
+    if (r.fair < 0.01) assert.equal(r.orders.filter((o) => o.side === 'bid').length, 0, `K ${k}: no bid under one tick`);
+  }
+  // a near-worthless rung 6 min out keeps its cheap ask; a near-certain one keeps its bid, without the other side
   const far = outcomeQuotes({ spot: 72, conf: 0.03, strike: 74, side: 'above', sigma: 0.737, tauSeconds: 360, inventory: 0 }, DEFAULT_OUTCOME_QUOTES);
-  assert.ok(far.orders.some((o) => o.side === 'bid' && o.price === 0.01), 'YES bid 1¢ (= NO ask 99¢)');
-  assert.ok(far.orders.some((o) => o.side === 'ask'), 'YES ask');
+  assert.ok(far.orders.some((o) => o.side === 'ask' && o.price === 0.01) && !far.orders.some((o) => o.side === 'bid'));
   const deep = outcomeQuotes({ spot: 72, conf: 0.03, strike: 70, side: 'above', sigma: 0.737, tauSeconds: 360, inventory: 0 }, DEFAULT_OUTCOME_QUOTES);
-  assert.ok(deep.orders.some((o) => o.side === 'ask' && o.price === 0.99), 'YES ask 99¢ on a near-certain YES');
+  assert.ok(deep.orders.some((o) => o.side === 'bid' && o.price === 0.99) && !deep.orders.some((o) => o.side === 'ask'));
   // a weekly protection rung (small delta): the cap does not bind, so pricing is as before
   const prot = { spot: 72, conf: 0.03, strike: 64.8, side: 'below' as const, sigma: 0.737, tauSeconds: 2 * 86400, inventory: 0 };
   const raw = DEFAULT_OUTCOME_QUOTES.minEdge; // floor of the edge
