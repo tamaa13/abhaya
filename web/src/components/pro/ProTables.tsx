@@ -6,6 +6,7 @@
 
 import { useState } from "react";
 import { Button, Label } from "@/components/ui";
+import { CandleLoader, Skel, SrStatus } from "@/components/ui/Loading";
 import { client, protectionOf, summarize, useAccount, useVenue } from "@/lib/client";
 import { cx } from "@/lib/cx";
 import { ASSETS, type Asset } from "@/lib/engine/params";
@@ -65,7 +66,7 @@ export function ProTables({ asset }: { asset: Asset }) {
       )}
 
       {tab === "positions" && (
-        <Table head={["Market", "Size", "Entry", "Mark", "Result", "Liquidation", "Funding owed", ""]} empty={positions.length ? null : "No open position."}>
+        <Table head={["Market", "Size", "Entry", "Mark", "Result", "Liquidation", "Funding owed", ""]} loading={account.loading ? { rows: 1, label: "Loading your positions" } : null} empty={positions.length ? null : "No open position."}>
           {positions.map((a) => {
             const p = account.perps[a]!;
             const mark = venue.price[a];
@@ -90,7 +91,14 @@ export function ProTables({ asset }: { asset: Asset }) {
                 <Td num>{owed != null ? <span className={signTone(-owed)}>{owed >= 0 ? `−${usd(owed, true)}` : `+${usd(-owed, true)}`}</span> : "—"}</Td>
                 <Td>
                   <Button small variant="line" disabled={busy !== null} onClick={() => act(`close-${a}`, () => client.close(a))}>
-                    {busy === `close-${a}` ? "Closing…" : "Close"}
+                    {busy === `close-${a}` ? (
+                      <>
+                        Closing
+                        <CandleLoader label={null} className="ml-2" />
+                      </>
+                    ) : (
+                      "Close"
+                    )}
                   </Button>
                 </Td>
               </tr>
@@ -102,7 +110,7 @@ export function ProTables({ asset }: { asset: Asset }) {
       {tab === "orders" && (
         <>
           {!pro && <p className="mt-3 text-[13px] text-fg-3">Resting orders live on the program's book on devnet.</p>}
-          <Table head={["Market", "Side", "Price", "Size", "Expires", ""]} empty={ps.orders.length ? null : pro ? "No resting orders." : null}>
+          <Table head={["Market", "Side", "Price", "Size", "Expires", ""]} loading={pro && (!ps.ready || account.loading) ? { rows: 1, label: "Loading your orders" } : null} empty={ps.orders.length ? null : pro ? "No resting orders." : null}>
             {ps.orders.map((o: MyOrder) => (
               <tr key={`${o.market}${o.orderId}`} className="border-b border-rule">
                 <Td>{o.kind === "perp" ? `${o.asset}-PERP` : o.outcome ? `${o.asset} ${o.outcome.side} ${fmtPrice(o.asset, o.outcome.strike)} · ${when(o.outcome.expiry * 1000)}` : shortAddr(o.market)}</Td>
@@ -112,7 +120,14 @@ export function ProTables({ asset }: { asset: Asset }) {
                 <Td num>{o.expiresAt ? (o.expiresAt > nowSec ? left((o.expiresAt - nowSec) * 1000) : "expired") : "GTC"}</Td>
                 <Td>
                   <Button small variant="line" disabled={busy !== null} onClick={() => act(`c${o.orderId}`, () => pro!.cancelOrder(o))}>
-                    {busy === `c${o.orderId}` ? "Cancelling…" : "Cancel"}
+                    {busy === `c${o.orderId}` ? (
+                      <>
+                        Cancelling
+                        <CandleLoader label={null} className="ml-2" />
+                      </>
+                    ) : (
+                      "Cancel"
+                    )}
                   </Button>
                 </Td>
               </tr>
@@ -124,7 +139,14 @@ export function ProTables({ asset }: { asset: Asset }) {
                 const o = ps.orders.find((x) => x.market === m)!;
                 return (
                   <Button key={m} small variant="line" disabled={busy !== null} onClick={() => act(`all${m}`, () => pro!.cancelAll(m))}>
-                    {busy === `all${m}` ? "Cancelling…" : `Cancel all on ${o.kind === "perp" ? `${o.asset}-PERP` : shortAddr(m)}`}
+                    {busy === `all${m}` ? (
+                      <>
+                        Cancelling
+                        <CandleLoader label={null} className="ml-2" />
+                      </>
+                    ) : (
+                      `Cancel all on ${o.kind === "perp" ? `${o.asset}-PERP` : shortAddr(m)}`
+                    )}
                   </Button>
                 );
               })}
@@ -134,7 +156,7 @@ export function ProTables({ asset }: { asset: Asset }) {
       )}
 
       {tab === "history" && (
-        <Table head={["Time", "What", ""]} empty={account.events.length ? null : "Nothing has happened yet."}>
+        <Table head={["Time", "What", ""]} loading={account.loading ? { rows: 2, label: "Loading your history" } : null} empty={account.events.length ? null : "Nothing has happened yet."}>
           {account.events.slice(0, 40).map((e) => (
             <tr key={e.id} className="border-b border-rule">
               <Td num>{clock(e.at)}</Td>
@@ -157,7 +179,7 @@ export function ProTables({ asset }: { asset: Asset }) {
             Funding is charged or paid every hour toward the oracle: rate = (book mid − oracle) / oracle ÷ 8, at most 0.05% an hour; positive means longs pay. Your position settles it when it trades.
             {account.perps[asset] && ps.owedNow[asset] != null && <> Owed now on your {asset} position: <span className="tabular text-fg">{ps.owedNow[asset]! >= 0 ? usd(ps.owedNow[asset]!, true) : `−${usd(-ps.owedNow[asset]!, true)} (owed to you)`}</span>.</>}
           </p>
-          <Table head={["Time", "Rate / h", "Book mid", "Oracle", ""]} empty={ps.funding[asset].length ? null : pro ? "Loading the latest cranks…" : "Funding is read from the program on devnet."}>
+          <Table head={["Time", "Rate / h", "Book mid", "Oracle", ""]} loading={pro && !ps.scanned[asset] && !ps.funding[asset].length ? { rows: 3, label: "Loading the latest funding" } : null} empty={ps.funding[asset].length ? null : pro ? `No funding among the market's last ${ps.scanned[asset]} transactions read.` : "Funding is read from the program on devnet."}>
             {ps.funding[asset].slice(0, 24).map((f) => (
               <tr key={f.sig} className="border-b border-rule">
                 <Td num>{clock(f.at * 1000)}</Td>
@@ -178,7 +200,8 @@ export function ProTables({ asset }: { asset: Asset }) {
   );
 }
 
-function Table({ head, empty, children }: { head: string[]; empty: string | null; children: React.ReactNode }) {
+/** `loading`: rows of bars (components/ui/Loading) while what fills the table is read; the empty line only once it is */
+function Table({ head, empty, loading = null, children }: { head: string[]; empty: string | null; loading?: { rows: number; label: string } | null; children: React.ReactNode }) {
   return (
     <div className="mt-2 overflow-x-auto">
       <table className="w-full min-w-[560px] border-collapse text-[14px]">
@@ -191,9 +214,20 @@ function Table({ head, empty, children }: { head: string[]; empty: string | null
             ))}
           </tr>
         </thead>
-        <tbody>{children}</tbody>
+        <tbody>
+          {loading
+            ? Array.from({ length: loading.rows }, (_, r) => (
+                <tr key={r} aria-hidden className="border-b border-rule">
+                  {head.map((h, c) => (
+                    <Td key={c}>{h ? <Skel w={c === 0 ? "9ch" : "5ch"} wave={r + c} /> : null}</Td>
+                  ))}
+                </tr>
+              ))
+            : children}
+        </tbody>
       </table>
-      {empty && <p className="py-4 text-[14px] text-fg-3">{empty}</p>}
+      {loading && <SrStatus>{loading.label}</SrStatus>}
+      {!loading && empty && <p className="py-4 text-[14px] text-fg-3">{empty}</p>}
     </div>
   );
 }
