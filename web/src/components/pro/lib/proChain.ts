@@ -73,7 +73,7 @@ let relay: PublicKey | null = null;
 /** the markets read on the last poll (raw, with every order), by address */
 let markets = new Map<string, ChainMarket>();
 /** the signed-in account's legs' markets and perps, from the last poll */
-let mine: { legMarkets: PublicKey[]; perps: Asset[]; legAssets: Asset[]; exists: boolean; positions: Partial<Record<Asset, number>>; renewing: { market: PublicKey; asset: Asset }[]; caps: Record<string, number> } = { legMarkets: [], perps: [], legAssets: [], exists: false, positions: {}, renewing: [], caps: {} };
+let mine: { legMarkets: PublicKey[]; perps: Asset[]; legAssets: Asset[]; exists: boolean; positions: Partial<Record<Asset, number>>; renewing: { market: PublicKey; asset: Asset }[] } = { legMarkets: [], perps: [], legAssets: [], exists: false, positions: {}, renewing: [] };
 
 async function boot() {
   if (risk && relay) return;
@@ -106,7 +106,7 @@ async function pollOrders() {
   const raw: { key: PublicKey; data: Buffer }[] = [];
   if (infos[0]) raw.push({ key: keys[0], data: infos[0].data as Buffer });
   if (infos[1]) raw.push({ key: keys[1], data: infos[1].data as Buffer });
-  mine = { legMarkets: [], perps: [], legAssets: [], exists: false, positions: {}, renewing: [], caps: {} };
+  mine = { legMarkets: [], perps: [], legAssets: [], exists: false, positions: {}, renewing: [] };
   const owedNow: ProState["owedNow"] = {};
   const lastFunding: ProState["lastFunding"] = {};
   for (const [i, a] of ASSETS.entries()) {
@@ -131,7 +131,6 @@ async function pollOrders() {
       mine.legMarkets.push(l.market);
       mine.legAssets.push(ASSETS[num(l.asset)]);
       if (num(l.qty) !== 0 && num(l.rollMaxPremiumE6) > 0) mine.renewing.push({ market: l.market, asset: ASSETS[num(l.asset)] });
-      mine.caps[l.market.toBase58()] = num(l.rollMaxPremiumE6) / 1e6;
     }
     if (mine.legMarkets.length) {
       const legInfos = await conn().getMultipleAccountsInfo(mine.legMarkets);
@@ -396,7 +395,9 @@ export type MarketOrder = {
   deposit: number;
   protect: { market: OutcomeMarket; contracts: number; limit: number } | null;
   /** auto-renew cap for the protection bought (0 = off). Set only for a leg the account does not hold yet. */
-  autoRoll: number;
+  /** the auto-renew ceiling to set on the protection bought, in USDC (null: no instruction; the ticket decides, by
+   *  web's rollPlan unless the reader typed a ceiling) */
+  autoRoll: number | null;
   expiresAt?: number;
 };
 
@@ -416,10 +417,6 @@ export async function placeMarket(o: MarketOrder): Promise<Outcome> {
   const om = protect ? await marketFresh(protect.market.id) : undefined;
   if (protect && (!om || om.status !== "active")) throw new Error("That protection market is not open any more. Pick another strike.");
   const oo = protect && om ? outcomeArgs(om, protect.contracts, protect.limit) : null;
-  // The ticket's Auto-renew switch and cap apply to the protection bought, also when the account already holds that
-  // market (for example protection left from a closed position, whose auto-renew the close switched off).
-  const capNow = om ? (mine.caps[om.address.toBase58()] ?? 0) : 0;
-  const setCap = !!om && o.autoRoll > 0 && Math.abs(capNow - o.autoRoll) > 1e-6;
   const sig = await send("The order", async (c) => {
     const ixs: TransactionInstruction[] = [];
     if (!mine.exists) ixs.push(await initUser(c));
@@ -430,7 +427,7 @@ export async function placeMarket(o: MarketOrder): Promise<Outcome> {
         ixs.push(await withExpiry(c, om.address, [oo.args], o.expiresAt, margin));
         ixs.push(await withExpiry(c, perp.address, [po.args], o.expiresAt, margin));
       } else ixs.push(await placeProtected(c, perp.address, om.address, po.args, oo.args, margin));
-      if (setCap) ixs.push(await setAutoRoll(c, om.address, o.autoRoll));
+      if (o.autoRoll !== null) ixs.push(await setAutoRoll(c, om.address, o.autoRoll));
     } else ixs.push(o.expiresAt ? await withExpiry(c, perp.address, [po.args], o.expiresAt, margin) : await placeOrder(c, perp.address, po.args, margin));
     // A reduce-only order that closes the whole position also switches off the auto-renew of that asset's protection,
     // in the same transaction, as web's Close does (E2E run 1, B1): nothing is left for it to protect.
