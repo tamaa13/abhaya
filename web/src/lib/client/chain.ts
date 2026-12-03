@@ -27,8 +27,25 @@ import { rollWindow } from "@/lib/engine/quote";
 import { health, protectionOf, skippedLine, summarize, type Health } from "./view";
 
 export const FAUCET_AMOUNT = 1000;
-const FAST_MS = 2500;
-const SLOW_MS = 25_000;
+// How often the chain is read. Every read costs the RPC plan this runs on (a program-account scan ten credits, any
+// other call one), and one tab used to spend 3,000 an hour whether or not anyone was looking at it (3 Dec 2026):
+//   the beat      the venue's four accounts, and the account's own when signed in: every 2.5 s while the page is
+//                 being used, every 10 s once nobody has touched it for 45 s, every 30 s after five minutes
+//   the books     every outcome market already known, re-read by address (one call, one credit): every 30 s
+//   the scan      which markets exist (ten credits): every 5 minutes (10 on a page left alone), when the tab comes
+//                 back, and at once when a market the account holds is not among those known
+//   the config    the risk parameters: every 10 minutes
+//   the history   the account's own transactions, when signed in: every minute
+// A tab in the background reads nothing at all, and reads everything once when it is looked at again.
+const BEAT_MS = 2_500;
+const IDLE_BEAT_MS = 10_000;
+const IDLE_AFTER_MS = 45_000;
+const LEFT_BEAT_MS = 30_000;
+const LEFT_AFTER_MS = 300_000;
+const TOCK_MS = 30_000;
+const SCAN_EVERY = 10; // tocks
+const CONFIG_EVERY = 20;
+const HISTORY_EVERY = 2;
 const EMPTY_BOOK: Book = { bids: [], asks: [] };
 
 type State = {
@@ -57,7 +74,13 @@ let connection: Connection | null = null;
 let program: Program<Abhaya> | null = null;
 let timers: ReturnType<typeof setInterval>[] = [];
 
-const conn = () => (connection ??= new Connection(`${window.location.origin}/api/rpc`, "confirmed"));
+/** until when (ms) reads ask the proxy for what is true now, not what it read a second ago: just after a send */
+let freshUntil = 0;
+const conn = () =>
+  (connection ??= new Connection(`${window.location.origin}/api/rpc`, {
+    commitment: "confirmed",
+    fetch: (input, init) => fetch(input, Date.now() < freshUntil ? { ...init, headers: { ...(init?.headers as Record<string, string> | undefined), "x-abhaya-fresh": "1" } } : init),
+  }));
 const prog = () => (program ??= programFor(conn()));
 function set(patch: Partial<State>) {
   state = { ...state, ...patch };
@@ -121,24 +144,61 @@ function rememberLegs(owner: string, legs: ChainAccount["legs"]) {
 }
 
 // ── reads ───────────────────────────────────────────────────────────────────────────────────────────────────────────
-async function slow() {
+/** the risk parameters and the relay's key (rarely change) */
+async function readConfig() {
+  const p = prog();
+  if (!state.relay) {
+    const r = (await (await fetch("/api/relay")).json()) as { feePayer?: string };
+    if (r.feePayer) state = { ...state, relay: new PublicKey(r.feePayer) };
+  }
+  const cfg = await p.account.config.fetch(configPda());
+  set({ risk: { SOL: assetRisk(cfg, 0), BTC: assetRisk(cfg, 1) }, fees: readFees(cfg) });
+}
+/** which markets exist: the scan of the program's Market accounts (the dear call: see the timings above) */
+async function scan() {
+  const p = prog();
+  const all = await conn().getProgramAccounts(PROGRAM_ID, { filters: [{ dataSize: MARKET_SIZE }] });
+  const markets = new Map<string, ChainMarket>();
+  for (const a of all) markets.set(a.pubkey.toBase58(), chainMarket(a.pubkey, p.coder.accounts.decode("market", a.account.data)));
+  set({ markets, stale: false });
+}
+/** the outcome markets already known, read again by address: their books and their settlements, for one credit a
+ *  hundred. One that is no longer there has been closed. */
+async function books() {
+  const p = prog();
+  const known = [...state.markets.values()].filter((m) => m.kind === "outcome").map((m) => m.address);
+  if (!known.length) return;
+  const markets = new Map(state.markets);
+  for (let i = 0; i < known.length; i += 100) {
+    const part = known.slice(i, i + 100);
+    const infos = await conn().getMultipleAccountsInfo(part);
+    infos.forEach((info, k) => {
+      const id = part[k].toBase58();
+      if (info) markets.set(id, chainMarket(part[k], p.coder.accounts.decode("market", info.data)));
+      else markets.delete(id);
+    });
+  }
+  set({ markets, stale: false });
+}
+let tocks = 0;
+/** everything that is not the beat, each part when it is due. `all`: every part now (the first read, and a tab that
+ *  has come back). */
+async function slow(all = false) {
+  const n = tocks;
+  tocks += 1;
   try {
-    const p = prog();
-    if (!state.relay) {
-      const r = (await (await fetch("/api/relay")).json()) as { feePayer?: string };
-      if (r.feePayer) state = { ...state, relay: new PublicKey(r.feePayer) };
-    }
-    const cfg = await p.account.config.fetch(configPda());
-    const risk = { SOL: assetRisk(cfg, 0), BTC: assetRisk(cfg, 1) };
-    const all = await conn().getProgramAccounts(PROGRAM_ID, { filters: [{ dataSize: MARKET_SIZE }] });
-    const markets = new Map<string, ChainMarket>();
-    for (const a of all) markets.set(a.pubkey.toBase58(), chainMarket(a.pubkey, p.coder.accounts.decode("market", a.account.data)));
-    set({ risk, fees: readFees(cfg), markets, stale: false });
+    if (all || !state.risk || n % CONFIG_EVERY === 0) await readConfig();
+    // (a market the account holds that is not among those known: the list is out of date)
+    const missing = (state.user?.legs ?? []).some((l) => !state.markets.has(l.market.id));
+    if (all || !state.markets.size || missing || n % (left() ? SCAN_EVERY * 2 : SCAN_EVERY) === 0) await scan();
+    else await books();
   } catch {
     set({ stale: true });
   }
-  void watchRenewals();
-  void watchSettlements();
+  if (all || n % HISTORY_EVERY === 0) {
+    void watchRenewals();
+    void watchSettlements();
+  }
 }
 
 // ── settlements: what became of the contracts the account held, read from the chain's history ───────────────────────
@@ -253,27 +313,26 @@ async function fast() {
   try {
     const p = prog();
     const owner = state.owner ? new PublicKey(state.owner) : null;
-    const keys: PublicKey[] = [risk.SOL.oracle, risk.BTC.oracle, risk.SOL.perpMarket, risk.BTC.perpMarket];
-    if (owner) keys.push(userPda(owner), usdcAccountOf(owner));
-    // (the books a position depends on are re-read with the account: its legs' markets)
-    const watched = state.user?.legMarkets ?? [];
-    keys.push(...watched);
-    const infos = await conn().getMultipleAccountsInfo(keys);
-    const oracle = { SOL: infos[0] ? readOracle(infos[0].data) : null, BTC: infos[1] ? readOracle(infos[1].data) : null };
+    // Two reads. The venue's four accounts are the same call from every visitor, so the proxy answers most of them
+    // from memory; the account's own (with the books its positions depend on: its legs' markets) is asked only when
+    // someone is signed in.
+    const venueKeys: PublicKey[] = [risk.SOL.oracle, risk.BTC.oracle, risk.SOL.perpMarket, risk.BTC.perpMarket];
+    const mineKeys: PublicKey[] = owner ? [userPda(owner), usdcAccountOf(owner), ...(state.user?.legMarkets ?? [])] : [];
+    const [venue, mine] = await Promise.all([conn().getMultipleAccountsInfo(venueKeys), mineKeys.length ? conn().getMultipleAccountsInfo(mineKeys) : Promise.resolve([])]);
+    const oracle = { SOL: venue[0] ? readOracle(venue[0].data) : null, BTC: venue[1] ? readOracle(venue[1].data) : null };
     const markets = new Map(state.markets);
-    const market = (i: number) => {
-      const info = infos[i];
-      if (info) markets.set(keys[i].toBase58(), chainMarket(keys[i], p.coder.accounts.decode("market", info.data)));
+    const market = (key: PublicKey, info: (typeof venue)[number]) => {
+      if (info) markets.set(key.toBase58(), chainMarket(key, p.coder.accounts.decode("market", info.data)));
     };
-    market(2);
-    market(3);
-    for (let i = owner ? 6 : 4; i < keys.length; i += 1) market(i);
+    market(venueKeys[2], venue[2]);
+    market(venueKeys[3], venue[3]);
+    for (let i = 2; i < mineKeys.length; i += 1) market(mineKeys[i], mine[i]);
     let user: ChainAccount | null = null;
     let wallet = 0;
     if (owner) {
-      if (infos[4]) user = chainAccount(p.coder.accounts.decode("userAccount", infos[4].data), risk, markets);
+      if (mine[0]) user = chainAccount(p.coder.accounts.decode("userAccount", mine[0].data), risk, markets);
       // an SPL token account holds its amount as a u64 at offset 64
-      if (infos[5] && infos[5].data.length >= 72) wallet = Number(new DataView(infos[5].data.buffer, infos[5].data.byteOffset).getBigUint64(64, true)) / USDC;
+      if (mine[1] && mine[1].data.length >= 72) wallet = Number(new DataView(mine[1].data.buffer, mine[1].data.byteOffset).getBigUint64(64, true)) / USDC;
     }
     const before = state.user;
     // (the chart follows the oracle the program reads, whether or not the outside price source answers)
@@ -476,7 +535,9 @@ async function send(label: string, build: (c: Ctx) => Promise<TransactionInstruc
     if (e instanceof ExpiredError) throw new Error(`${label} was not taken by the network in time. Nothing changed; try again.`);
     throw e;
   } finally {
-    // whatever happened, show the account as it is now
+    // whatever happened, show the account as it is now (asked of the endpoint itself, not of the proxy's memory)
+    freshUntil = Date.now() + 5_000;
+    touched();
     void fast();
   }
   await fast();
@@ -635,18 +696,68 @@ function followSession() {
   void fast();
 }
 
+// The page is read while someone can see it. `touched`: when it was last used (a pointer, a key, a scroll, a send).
+let lastTouch = Date.now();
+let beat: ReturnType<typeof setTimeout> | null = null;
+let lastBeat = 0;
+const hidden = () => typeof document !== "undefined" && document.hidden;
+const idle = () => Date.now() - lastTouch > IDLE_AFTER_MS;
+/** nobody has touched the page for five minutes */
+const left = () => Date.now() - lastTouch > LEFT_AFTER_MS;
+function nextBeat() {
+  if (beat) clearTimeout(beat);
+  beat = null;
+  if (!subs.size || hidden()) return;
+  beat = setTimeout(
+    () => {
+      lastBeat = Date.now();
+      void fast().finally(nextBeat);
+    },
+    left() ? LEFT_BEAT_MS : idle() ? IDLE_BEAT_MS : BEAT_MS,
+  );
+}
+function touched() {
+  const was = idle();
+  lastTouch = Date.now();
+  // (back from a quiet spell: do not wait out the slow beat that was set before)
+  if (was && subs.size && !hidden() && Date.now() - lastBeat > BEAT_MS) {
+    lastBeat = Date.now();
+    void fast().finally(nextBeat);
+  }
+}
+function run() {
+  followSession();
+  void slow(true).then(fast).finally(nextBeat);
+  timers = [setInterval(() => void slow(), TOCK_MS), setInterval(followSession, 500)];
+}
+function rest() {
+  timers.forEach(clearInterval);
+  timers = [];
+  if (beat) clearTimeout(beat);
+  beat = null;
+}
+const TOUCHES = ["pointerdown", "pointermove", "keydown", "wheel", "touchstart", "scroll"] as const;
+const onVisible = () => {
+  if (!subs.size) return;
+  if (hidden()) rest();
+  else if (!timers.length) {
+    lastTouch = Date.now();
+    run();
+  }
+};
 function subscribe(f: () => void) {
   subs.add(f);
-  if (!timers.length) {
-    followSession();
-    void slow().then(fast);
-    timers = [setInterval(fast, FAST_MS), setInterval(slow, SLOW_MS), setInterval(followSession, 500)];
+  if (subs.size === 1) {
+    document.addEventListener("visibilitychange", onVisible);
+    for (const t of TOUCHES) window.addEventListener(t, touched, { passive: true, capture: true });
+    if (!hidden()) run();
   }
   return () => {
     subs.delete(f);
     if (!subs.size) {
-      timers.forEach(clearInterval);
-      timers = [];
+      rest();
+      document.removeEventListener("visibilitychange", onVisible);
+      for (const t of TOUCHES) window.removeEventListener(t, touched, { capture: true });
     }
   };
 }
