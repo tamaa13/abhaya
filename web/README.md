@@ -14,14 +14,14 @@ pnpm typecheck
 
 | route | what |
 |---|---|
-| `/trade/sol`, `/trade/btc` | trading, as one of two screens chosen with the Simple\|Pro switch in the header (see below). Simple: the price and its 24-hour change, a plain chart with both liquidation prices on it, a short ticket (long/short, an amount, a leverage, Protect), and three figures: what you pay, the liquidation price with and without protection, what protection costs a day. Pro: the order book, recent trades, market and resting limit orders, strikes and terms, and the account's tables |
+| `/trade/sol`, `/trade/btc` | trading, as one of two screens chosen with the Simple\|Pro switch on the page's market row (see below). Simple: the price and its 24-hour change, a plain chart with both liquidation prices on it, a short ticket (long/short, an amount, a leverage, Protect), and three figures: what you pay, the liquidation price with and without protection, what protection costs a day. Pro: the order book, recent trades, market and resting limit orders, strikes and terms, and the account's tables |
 | `/markets` | the contracts behind Protect: the daily and weekly protection ladders the ticket buys from (both sides of the price) and the hourly questions, one order form for all of them. It was `/predict` until 3 Dec 2026; that path redirects here |
 | `/portfolio` | equity, margin, positions, protection countdown and auto-renew, contracts held on their own, history |
 | `/` | landing, light: the claim over the evening of 10 Oct 2025 as a chart of machined candles (every load opens on it in stages, from a grid and one candle to the chart, and it then plays on by itself), a dive into that chart to the scroll film of the same evening, then the night in one number, three cards, the settlement price live, auto-renew and one-signature panels, questions, footer |
 | `/docs`, `/docs/<slug>` | the documentation: Markdown pages from three folders of the repository, with a sidebar, "On this page", copy and previous/next |
 
-**Simple and Pro** (Tama, 3 Dec 2026: as the reference's app has). One choice, made with the switch in the app's
-header and kept in the browser (`src/lib/mode.ts`, `useMode.ts`); a first visit is Simple. `TradeShell.tsx` shows one
+**Simple and Pro** (Tama, 3 Dec 2026: as the reference's app has). One choice, made with the switch at the right end of
+the Trade page's market row (it was in the header for an hour; Tama: not in the navbar) and kept in the browser (`src/lib/mode.ts`, `useMode.ts`); a first visit is Simple. `TradeShell.tsx` shows one
 screen or the other:
 
 - *Simple* (`src/components/trade/SimpleTradeView.tsx`). The ticket asks three things: long or short, how much to
