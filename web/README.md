@@ -14,11 +14,37 @@ pnpm typecheck
 
 | route | what |
 |---|---|
-| `/trade/sol`, `/trade/btc` | the ticket: long/short, size, leverage, the Protect switch, and the same order priced without and with protection (margin, liquidation price, room, cost per day, payoff) |
+| `/trade/sol`, `/trade/btc` | trading, as one of two screens chosen with the Simple\|Pro switch in the header (see below). Simple: the price and its 24-hour change, a plain chart with both liquidation prices on it, a short ticket (long/short, an amount, a leverage, Protect), and three figures: what you pay, the liquidation price with and without protection, what protection costs a day. Pro: the order book, recent trades, market and resting limit orders, strikes and terms, and the account's tables |
 | `/markets` | the contracts behind Protect: the daily and weekly protection ladders the ticket buys from (both sides of the price) and the hourly questions, one order form for all of them. It was `/predict` until 3 Dec 2026; that path redirects here |
 | `/portfolio` | equity, margin, positions, protection countdown and auto-renew, contracts held on their own, history |
 | `/` | landing, light: the claim over the evening of 10 Oct 2025 as a chart of machined candles (every load opens on it in stages, from a grid and one candle to the chart, and it then plays on by itself), a dive into that chart to the scroll film of the same evening, then the night in one number, three cards, the settlement price live, auto-renew and one-signature panels, questions, footer |
 | `/docs`, `/docs/<slug>` | the documentation: Markdown pages from three folders of the repository, with a sidebar, "On this page", copy and previous/next |
+
+**Simple and Pro** (Tama, 3 Dec 2026: as the reference's app has). One choice, made with the switch in the app's
+header and kept in the browser (`src/lib/mode.ts`, `useMode.ts`); a first visit is Simple. `TradeShell.tsx` shows one
+screen or the other:
+
+- *Simple* (`src/components/trade/SimpleTradeView.tsx`). The ticket asks three things: long or short, how much to
+  put in, and how many times over (2x, 5x, 10x, 20x, of which a market offers those it allows). The position is the
+  amount times the leverage. Protect is on to begin with and picks its own contract, the ticket's default strike at
+  the nearest term, and says it in one sentence ("Pays out if SOL is below 60.40 on Fri 15:00. Costs $0.80."), or
+  says why there is none. Above the leverage a position may have alone, protection is part of the order and the
+  switch says so. The chart is the Pro chart with less on it: 15-minute candles, no crosshair, and a scale that
+  always holds both liquidation prices, so the candles can be a thin strip at the top when liquidation is far away
+  (that is the true picture). Open positions are cards under the chart: result, liquidation price, protection and
+  when it ends, Close.
+- *Pro* (`src/components/pro/`, by ab-program, merged from branch `webpro`): its own compact header, the full chart,
+  the book with depth, recent trades from the program's fill events, market and limit orders (post-only,
+  reduce-only, an expiry), the protection ladder's strikes and terms, and tables for positions, open orders, history
+  and funding. Its code is fetched only when Pro is shown.
+
+Both tickets are priced by the same engine and send the same order: `src/components/trade/useTicket.ts` holds the
+quote, the protection in force, the two liquidation levels for the chart, what the order takes from the wallet, and
+the one action the button offers with what stands in its way. The page is built on the server for Simple; a browser
+that chose Pro says so on `<html>` before the first paint, and the Simple screen is held back until the Pro one has
+taken its place (checked frame by frame: it is never shown). The earlier single Trade screen (the order compared
+without and with protection in two columns, and a chart of what it pays at each closing price) is no longer mounted
+and was removed; it is in the history at aa857f2.
 
 ## One engine for every number
 
