@@ -2,7 +2,8 @@
 // The perp's order book: asks above the spread (best at the bottom), bids below (best at the top), each row a price,
 // its size and the running total, with a depth bar tinted faintly in its side's direction colour (asks down, bids up;
 // the only colour, as on Agate's Pro). A click on a level hands its price to the ticket. Expired quotes are already
-// out of the book the venue gives (program v0.5 "live book").
+// out of the book the venue gives (program v0.5 "live book"). Each side always has `rows` rows, from the first paint:
+// dashes until the book is read, blank rows below its levels, so data arriving changes text and never height.
 
 import { Label } from "@/components/ui";
 import { cx } from "@/lib/cx";
@@ -23,6 +24,27 @@ export function OrderBook({ asset, book, rows = 10, mine = [], totalIn = "asset"
 }) {
   const d = depthOf(book, rows);
   const asks = [...d.asks].reverse();
+  // nothing read yet (or nothing quoted at all): every slot shows a dash
+  const none = !d.asks.length && !d.bids.length;
+  const pad = (side: "bid" | "ask", i: number) => (
+    // (keyed by its slot, so a blank row stays where it is when levels arrive above it)
+    <div key={`${side}-slot-${i}`} aria-hidden className="grid grid-cols-[1fr_1fr_1fr] items-center gap-2 py-[3px] text-right text-[13px] tabular text-fg-3">
+      <span className="text-left font-medium">{none ? "—" : "\u00a0"}</span>
+      <span>{none ? "—" : ""}</span>
+      <span>{none ? "—" : ""}</span>
+    </div>
+  );
+  const sideOf = (levels: DepthRow[], side: "bid" | "ask", empty: string) => {
+    const real = levels.slice(0, rows).map((r) => row(r, side));
+    const n = Math.max(0, rows - real.length);
+    const pads = Array.from({ length: n }, (_, i) => pad(side, side === "ask" ? i : real.length + i));
+    return (
+      <div className="relative">
+        {side === "ask" ? [...pads, ...real] : [...real, ...pads]}
+        {!none && !real.length && <p className="absolute inset-x-0 top-0 py-[3px] text-[13px] text-fg-3">{empty}</p>}
+      </div>
+    );
+  };
   const isMine = (p: number) => mine.some((m) => Math.abs(m - p) < 1e-9);
   const row = (r: DepthRow, side: "bid" | "ask") => (
     <button
@@ -52,14 +74,14 @@ export function OrderBook({ asset, book, rows = 10, mine = [], totalIn = "asset"
       </div>
       <div className="relative isolate">
         <Label className="block pb-1">Asks</Label>
-        {asks.length ? asks.map((r) => row(r, "ask")) : <p className="py-2 text-[13px] text-fg-3">No asks on the book.</p>}
+        {sideOf(asks, "ask", "No asks on the book.")}
         <div className="my-1.5 flex items-baseline justify-between border-y border-rule py-1.5 text-[13px] tabular">
           <Label>Spread</Label>
           <span className="text-fg-2">
             {d.spread != null ? `${fmtPrice(asset, d.spread)} · ${d.spreadBps!.toFixed(1)} bps` : "—"}
           </span>
         </div>
-        {d.bids.length ? d.bids.map((r) => row(r, "bid")) : <p className="py-2 text-[13px] text-fg-3">No bids on the book.</p>}
+        {sideOf(d.bids, "bid", "No bids on the book.")}
         <Label className="block pt-1">Bids</Label>
       </div>
     </div>

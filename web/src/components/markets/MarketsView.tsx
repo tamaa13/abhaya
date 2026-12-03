@@ -5,7 +5,7 @@
 //   - the hourly questions: the same kind of contract, an hour long, around the price
 // One order form for all of them.
 
-import { isActiveRung } from "@abhaya/shared";
+import { PROTECT_OFFSETS, isActiveRung } from "@abhaya/shared";
 import Link from "next/link";
 import { useMemo, useRef, useState } from "react";
 import { Arrow, Button, Label, Rule, Segmented, Status } from "@/components/ui";
@@ -21,6 +21,12 @@ type Row = { market: OutcomeMarket; yes: Level[]; no: Level[] };
 
 const cents = (v: number) => `${Math.round(v * 100)}¢`;
 const TERM: Record<string, string> = { "protect-daily": "Daily", "protect-weekly": "Weekly" };
+// What the page is laid out for before the contracts are read, so that nothing on it moves when they are: the
+// keeper lists a daily and a weekly ladder with a rung at each of its set distances on both sides of the price, and
+// five hourly questions (two steps either side of the price, and the middle: bots/src/keeper/plan.ts, DEFAULT_SERIES).
+const LADDERS = ["protect-daily", "protect-weekly"] as const;
+const rungsOf = (asset: Asset) => PROTECT_OFFSETS[asset].length * 2;
+const HOURLY = 5;
 
 /** how many contracts `budget` buys walking the levels, and what they cost */
 function afford(levels: readonly Level[], budget: number): { contracts: number; cost: number; limit: number | null } {
@@ -57,7 +63,7 @@ export function MarketsView() {
       return { market: m, yes: book.asks, no: book.bids.map((l) => ({ price: 1 - l.price, size: l.size })) };
     };
     // the ladders the Trade ticket picks from: the nearest daily and weekly set, the rungs on the current ladder only
-    const ladders = (["protect-daily", "protect-weekly"] as const)
+    const ladders = LADDERS
       .map((series) => {
         const live = venue.markets[asset].filter((m) => m.series === series && m.expiry - venue.now > 300 && (!px || isActiveRung(m, px)));
         const expiry = live.length ? Math.min(...live.map((m) => m.expiry)) : 0;
@@ -76,7 +82,11 @@ export function MarketsView() {
     };
   }, [venue, asset, px]);
 
-  const all = [...ladders.flatMap((l) => l.rungs), ...hourly];
+  // The contracts are read once the list of markets and the price are both here. Until then the lines are drawn as
+  // placeholders of the same height (below), and the list is not shown half-read: without the price it would hold
+  // rungs that are left out the moment the price says they are off the ladder, and the lines under them would jump.
+  const ready = px > 0 && venue.markets[asset].length > 0;
+  const all = ready ? [...ladders.flatMap((l) => l.rungs), ...hourly] : [];
   const chosen = sel ? all.find((r) => r.market.id === sel.id) : undefined;
   const levels = chosen && sel ? chosen[sel.pick] : [];
   const budget = Math.max(0, Number(amount) || 0);
@@ -143,6 +153,17 @@ export function MarketsView() {
       })}
     </div>
   );
+  /** a line that is not read yet: the same cells at the same height, a dash in each */
+  const blank = (key: number) => (
+    <div key={key} aria-hidden className="grid grid-cols-[minmax(0,1fr)_5.5rem_5.5rem] items-center gap-x-3 border-b border-rule py-2 sm:grid-cols-[minmax(0,1fr)_8rem_8rem]">
+      <span className="text-[17px] font-medium tracking-[-0.02em] text-fg-3">—</span>
+      {(["yes", "no"] as const).map((p) => (
+        <span key={p} className="tabular flex h-11 items-center border border-rule px-3 text-[16px] font-medium text-fg-3">
+          —
+        </span>
+      ))}
+    </div>
+  );
   const head = (first: React.ReactNode) => (
     <div className="grid grid-cols-[minmax(0,1fr)_5.5rem_5.5rem] items-end gap-x-3 border-b border-rule py-2.5 sm:grid-cols-[minmax(0,1fr)_8rem_8rem]">
       <Label>{first}</Label>
@@ -185,10 +206,22 @@ export function MarketsView() {
         <p className="mt-2 max-w-[60ch] text-[14px] leading-snug text-fg-2">
           Daily and weekly contracts at set distances from the price, on both sides. When you switch Protect on, the ticket buys from these: “below” for a long, “above” for a short.
         </p>
-        {ladders.length === 0 && (
-          <p className="mt-5 border-y border-rule py-5 text-[15px] text-fg-2">{px ? "No ladder is listed around this price right now. The keeper lays the next one within minutes." : "Reading the price…"}</p>
+        {/* not read yet: both ladders at the height they will have, a dash on every line */}
+        {!ready && (
+          <>
+            <p role="status" className="sr-only">
+              Reading the contracts.
+            </p>
+            {LADDERS.map((series) => (
+              <div key={series} className="mt-6 border-t border-rule-strong">
+                {head(<>{TERM[series]} · ends — · — left</>)}
+                {Array.from({ length: rungsOf(asset) }, (_, k) => blank(k))}
+              </div>
+            ))}
+          </>
         )}
-        {ladders.map((l) => (
+        {ready && ladders.length === 0 && <p className="mt-5 border-y border-rule py-5 text-[15px] text-fg-2">No ladder is listed around this price right now. The keeper lays the next one within minutes.</p>}
+        {ready && ladders.map((l) => (
           <div key={l.series} className="mt-6 border-t border-rule-strong">
             {head(
               <>
@@ -215,18 +248,23 @@ export function MarketsView() {
         <p className="mt-2 max-w-[60ch] text-[14px] leading-snug text-fg-2">The same contract, an hour long: will {asset} be above a price when the hour closes? A new set opens around the price every hour and settles on the oracle price.</p>
         <div className="mt-6 border-t border-rule-strong">
           {head(
-            hourly.length ? (
+            ready && hourly.length ? (
               <>
                 Closes {clock(hourly[0].market.expiry * 1000)} · {venue.now ? left((hourly[0].market.expiry - venue.now) * 1000) : "—"} left · {asset} now {px ? fmtPrice(asset, px) : "—"}
               </>
-            ) : (
+            ) : ready ? (
               <>
                 {asset} now {px ? fmtPrice(asset, px) : "—"}
               </>
+            ) : (
+              <>
+                Closes — · — left · {asset} now —
+              </>
             ),
           )}
-          {hourly.length === 0 && <p className="border-b border-rule py-5 text-[15px] text-fg-2">{px ? "The next hourly set is being listed." : "Reading the price…"}</p>}
-          {hourly.map((r) =>
+          {!ready && Array.from({ length: HOURLY }, (_, k) => blank(k))}
+          {ready && hourly.length === 0 && <p className="border-b border-rule py-5 text-[15px] text-fg-2">The next hourly set is being listed.</p>}
+          {ready && hourly.map((r) =>
             line(
               r,
               <span className="text-[17px] font-medium tracking-[-0.02em] text-fg">
@@ -306,7 +344,8 @@ export function MarketsView() {
         <Button full arrow className="mt-5" onClick={action.onClick} disabled={!action.onClick || busy}>
           {action.label}
         </Button>
-        {action.hint && <p className="mt-2.5 text-[13px] leading-snug text-fg-2">{action.hint}</p>}
+        {/* (two lines kept for the hint: the lines under it do not move when the session is known or the pick changes) */}
+        <p className="mt-2.5 min-h-[2lh] text-[13px] leading-snug text-fg-2">{action.hint}</p>
         {note && (
           <div className="enter mt-4 flex items-center gap-4 border-t border-rule pt-3">
             <Status tone={note.tone}>{note.tone === "ok" ? "Done" : "Not sent"}</Status>

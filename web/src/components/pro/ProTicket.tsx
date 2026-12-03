@@ -94,7 +94,6 @@ export function ProTicket({ asset, pickedPrice }: { asset: Asset; /** a price cl
   // the protection picked (a strike too dear to pre-select is not shown as picked)
   const w = q?.with ?? null;
   const buying = marketOn && tk.buying;
-  const col = q ? tk.col : null;
   const marketDeposit = q ? tk.deposit : 0;
   // Auto-renew follows the Simple ticket's rule (lib/client/rollPlan): a new leg, or one left from a closed position,
   // is opted in; one that renews gets a ceiling that covers the larger leg; one its owner switched off while the
@@ -244,7 +243,7 @@ export function ProTicket({ asset, pickedPrice }: { asset: Asset; /** a price cl
       <label className="grid gap-1.5">
         <span className="flex items-baseline justify-between">
           <Label>Size</Label>
-          <span className="tabular text-[13px] text-fg-3">{size > 0 ? (unit === "usdc" ? `${fmtSize(asset, size)} ${asset}` : usd(notional, false)) : ""}</span>
+          <span className="tabular text-[13px] text-fg-3">{size > 0 ? (unit === "usdc" ? `${fmtSize(asset, size)} ${asset}` : usd(notional, false)) : "\u00a0"}</span>
         </span>
         <span className="flex h-11 items-center border border-rule-strong px-3 focus-within:border-fg">
           <input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} className="tabular w-full bg-transparent text-[15px] outline-none" aria-label="Size" />
@@ -349,31 +348,30 @@ export function ProTicket({ asset, pickedPrice }: { asset: Asset; /** a price cl
       )}
 
       <div className="border-t border-rule pt-2">
-        {kind === "limit" && lt ? (
+        {/* (every kind of order has its rows from the first paint, a dash until its figures are known: they change text, never height) */}
+        {kind === "limit" ? (
           <>
-            {row("Notional", usd(lt.notional, false))}
-            {row("Fills at once / rests", `${fmtSize(asset, lt.fills)} / ${fmtSize(asset, lt.rests)} ${asset}`)}
-            {row("Cash it needs", usd(lt.cashNeeded, true))}
-            {row("Most leverage resting", lev(lt.maxRestingLeverage))}
-            {row("From your wallet", usd(lt.deposit, true), true)}
+            {row("Notional", lt ? usd(lt.notional, false) : "—")}
+            {row("Fills at once / rests", lt ? `${fmtSize(asset, lt.fills)} / ${fmtSize(asset, lt.rests)} ${asset}` : "—")}
+            {row("Cash it needs", lt ? usd(lt.cashNeeded, true) : "—")}
+            {row("Most leverage resting", lt ? lev(lt.maxRestingLeverage) : "—")}
+            {row("From your wallet", lt ? usd(lt.deposit, true) : "—", true)}
           </>
         ) : ro ? (
           <>
             {row("Closes", ro.size ? `${fmtSize(asset, ro.size)} ${asset}` : "—")}
             {row("Worst price", roLimit ? fmtPrice(asset, roLimit) : "—")}
           </>
-        ) : q && col ? (
-          <>
-            {row("Notional", usd(q.notional, false))}
-            {row("Entry (book)", fmtPrice(asset, q.entry))}
-            {row("Margin", buying && w ? `${usd(q.without.margin, true)} → ${usd(w.margin, true)}` : usd(q.without.margin, true))}
-            {row("Liquidation", buying && w ? `${q.without.liquidation != null ? fmtPrice(asset, q.without.liquidation) : "—"} → ${w.liquidation != null ? fmtPrice(asset, w.liquidation) : "none in range"}` : q.without.liquidation != null ? fmtPrice(asset, q.without.liquidation) : "none in range")}
-            {buying && w && row("Protection", `${w.contracts} × ${cents(w.avgPrice)} = ${usd(w.cost, true)}`)}
-            {row("Fee and spread", usd(q.fee + q.spread, true))}
-            {row("From your wallet", usd(deposit, true), true)}
-          </>
         ) : (
-          <p className="py-2 text-[14px] text-fg-3">Enter a size.</p>
+          <>
+            {row("Notional", q ? usd(q.notional, false) : "—")}
+            {row("Entry (book)", q ? fmtPrice(asset, q.entry) : "—")}
+            {row("Margin", !q ? "—" : buying && w ? `${usd(q.without.margin, true)} → ${usd(w.margin, true)}` : usd(q.without.margin, true))}
+            {row("Liquidation", !q ? "—" : buying && w ? `${q.without.liquidation != null ? fmtPrice(asset, q.without.liquidation) : "—"} → ${w.liquidation != null ? fmtPrice(asset, w.liquidation) : "none in range"}` : q.without.liquidation != null ? fmtPrice(asset, q.without.liquidation) : "none in range")}
+            {protect && row("Protection", q && buying && w ? `${w.contracts} × ${cents(w.avgPrice)} = ${usd(w.cost, true)}` : "—")}
+            {row("Fee and spread", q ? usd(q.fee + q.spread, true) : "—")}
+            {row("From your wallet", q ? usd(deposit, true) : "—", true)}
+          </>
         )}
       </div>
 
