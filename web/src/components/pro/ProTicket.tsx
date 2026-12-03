@@ -17,6 +17,8 @@ import { rollPlan } from "@/lib/client/rollPlan";
 import { cx } from "@/lib/cx";
 import { BUFFER, plainCap, protectedCap, rollCeiling, type Asset } from "@/lib/engine/params";
 import { cents, lev, pct, price as fmtPrice, size as fmtSize, usd, when, left } from "@/lib/format";
+/** what an expiry is called next to its date (two weekly ones are listed: the date and the time left tell them apart) */
+const TERM_NAME: Record<string, string> = { "protect-daily": "Daily", "protect-weekly": "Weekly", "demo-10m": "10 min" };
 import { requestSignIn, SIGN_IN_HINT, useSession } from "@/lib/session";
 import { expiresAt, limitTicket, onTick, reduceOnlySize, restingRate, sizeOf, band, type ExpiryChoice, type ProSide, type Unit } from "./lib/math";
 import { pro, usePro } from "./lib/usePro";
@@ -303,7 +305,7 @@ export function ProTicket({ asset, pickedPrice }: { asset: Asset; /** a price cl
           {protect && q && (
             <>
               {q.terms.length > 1 && (
-                <Choices label="Protection expiry" value={q.term?.expiry ?? 0} onChange={(e) => { setTerm(e); setStrike(null); }} options={q.terms.map((t) => ({ value: t.expiry, label: when(t.expiry * 1000) }))} />
+                <Choices label="Protection expiry" value={q.term?.expiry ?? 0} onChange={(e) => { setTerm(e); setStrike(null); }} options={q.terms.map((t) => ({ value: t.expiry, label: `${TERM_NAME[t.series] ?? "Protect"} \u00b7 ${when(t.expiry * 1000)} \u00b7 ${left(t.left * 1000)} left` }))} />
               )}
               <div role="radiogroup" aria-label="Protection strike" className="grid">
                 <div className="grid grid-cols-[1fr_auto_auto_auto] gap-x-3 pb-1">

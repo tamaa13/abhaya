@@ -13,7 +13,7 @@ code:
 
 On 10 October 2025 more than $19 billion of crypto derivatives positions were liquidated in 24 hours, the largest liquidation event CoinGlass has recorded ([as Decrypt reported on 11 Oct 2025](https://decrypt.co/343941/bitcoin-ethereum-dogecoin-down-record-19-billion-crypto-liquidations)). That evening SOL fell 13.9% from 20:00 UTC to its low at 21:25, and BTC 8.3% to its low at 21:26.
 
-This page asks Abhaya's order ticket what it would have said at 20:00 UTC that evening, before the fall, and runs that night's real one-minute prices past the two accounts it would have opened: a long on its own, and the same long with the protection the ticket picks by default (for BTC it picks none that evening; the account takes the cheapest that does the job, as a trader would by hand). It does it for SOL and for BTC. Both longs were liquidated without protection; both stayed open with it.
+This page asks Abhaya's order ticket what it would have said at 20:00 UTC that evening, before the fall, and runs that night's real one-minute prices past the two accounts it would have opened: a long on its own, and the same long with the protection the ticket picks by default on its nearest expiry, 12 hours away (for BTC it picks none that evening; the account takes the cheapest that does the job, as a trader would by hand). It does it for SOL and for BTC. Both longs were liquidated without protection; both stayed open with it.
 
 Abhaya did not exist that night. These are its margin engine's figures on those prices, not on-chain transactions, and nothing in them is tuned to the outcome ([how the figures were made](#how-the-figures-were-made)).
 

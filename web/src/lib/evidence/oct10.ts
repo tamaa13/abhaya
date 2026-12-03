@@ -12,7 +12,7 @@ import tape from "@/content/oct10-2025.json";
 import { EMPTY_ACCOUNT, type AccountState, type Venue } from "@/lib/client/types";
 import { summarize } from "@/lib/client/view";
 import { plainCap, type Asset } from "@/lib/engine/params";
-import { quote, type Protection, type Quote } from "@/lib/engine/quote";
+import { quote, rollWindow, type Protection, type Quote } from "@/lib/engine/quote";
 import { mockVenue } from "@/lib/venue/mock";
 
 export type Bar = { t: number; open: number; high: number; low: number; close: number };
@@ -77,7 +77,12 @@ export function night(asset: Asset = "SOL"): Night {
   const venueAt = (px: number, ms: number): Venue => mockVenue({ SOL: asset === "SOL" ? px : null, BTC: asset === "BTC" ? px : null }, sigma, Math.floor(ms / 1000), false);
   const v0 = venueAt(price, bars[open].t);
   const leverage = plainCap(v0.params[asset]);
-  const q = quote({ asset, side: "long", notional: NOTIONAL, leverage, expiry: null, strike: null }, EMPTY_ACCOUNT, v0);
+  // The protection runs on the nearest expiry listed that evening, 12 hours away: the rule this page, the landing and the
+  // film were made and approved with. (Since 4 Dec the ticket's default is the expiry that costs least per day, which
+  // that evening is the weekly one: a different strike and cost. Changing the evidence to it is Tama's call.)
+  const ticket = { asset, side: "long" as const, notional: NOTIONAL, leverage, expiry: null, strike: null };
+  const nearest = quote(ticket, EMPTY_ACCOUNT, v0)?.terms.find((x) => x.series !== "demo-10m" && x.left > rollWindow(x.series));
+  const q = quote(nearest ? { ...ticket, expiry: nearest.expiry } : ticket, EMPTY_ACCOUNT, v0);
   const protection = q?.with ?? q?.best;
   if (!q || !protection) throw new Error("no protection listed for the 10 Oct 2025 open");
 
