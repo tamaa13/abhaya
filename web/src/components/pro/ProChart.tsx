@@ -14,10 +14,5 @@ export function ProChart({ asset, bare }: { asset: Asset; /** the position's liq
   if (bare != null) levels.push({ price: bare, label: "Liq. without", strong: false });
   if (liq != null) levels.push({ price: liq, label: bare != null ? "Liq. with protection" : "Liquidation", strong: true });
   const band: [number, number] | null = bare != null && liq != null ? [bare, liq] : null;
-  // (Pro drops the chart's "Table" disclosure under the legend: on its own there it read as an orphan heading)
-  return (
-    <div className="[&_details]:hidden">
-      <CandleChart asset={asset} levels={levels} band={band} />
-    </div>
-  );
+  return <CandleChart asset={asset} levels={levels} band={band} />;
 }
