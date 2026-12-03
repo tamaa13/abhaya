@@ -33,7 +33,7 @@ export function Sections({ n }: { n: Night }) {
     <>
       {/* ── night: the proof, and the product ─────────────────────────────────────────────────────────────────── */}
       <div data-ground="night" style={NIGHT}>
-        <Band label="What happened that night">
+        <Band id="that-night" label="What happened that night">
           <div className="grid items-center gap-x-[clamp(32px,6vw,96px)] gap-y-12 px-[var(--frame-pad)] py-[clamp(64px,8.6vw,124px)] lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
             <div>
               <p className="text-[clamp(5.5rem,1.6rem+13vw,13.5rem)] font-bold leading-[0.8] tracking-[-0.06em] text-fg">$19B</p>
@@ -65,7 +65,7 @@ export function Sections({ n }: { n: Night }) {
           </div>
         </Band>
 
-        <Band label="The product">
+        <Band id="product" label="The product">
           <Head title="A perp and protection in one account.">
             Protection is a contract that pays if the price ends past a level you pick. It sits in the same margin account as the perp, so the margin engine counts both: you post less, and your liquidation price moves away.
           </Head>
@@ -124,7 +124,7 @@ export function Sections({ n }: { n: Night }) {
 
       {/* ── paper: the price, what runs by itself, the questions ─────────────────────────────────────────────── */}
       <div data-ground="paper">
-        <Band label="Settlement" rule={false}>
+        <Band id="settlement" label="Settlement" rule={false}>
           <div className="grid items-end gap-x-[clamp(32px,6vw,96px)] gap-y-12 px-[var(--frame-pad)] pb-[clamp(48px,6vw,84px)] pt-[clamp(64px,8.6vw,124px)] lg:grid-cols-[minmax(0,1fr)_auto]">
             <div>
               <h2 className="max-w-[14ch] font-display text-[clamp(2.25rem,1.35rem+2.75vw,3.6rem)] font-normal leading-[1.08] tracking-[-0.012em] text-fg">See the price you settle on.</h2>
@@ -208,7 +208,7 @@ export function Sections({ n }: { n: Night }) {
           </div>
         </Band>
 
-        <Band label="Common questions">
+        <Band id="faq" label="Common questions">
           <div className="grid gap-x-[clamp(32px,6vw,96px)] gap-y-10 px-[var(--frame-pad)] py-[clamp(64px,7.6vw,110px)] lg:grid-cols-[minmax(0,0.62fr)_minmax(0,1fr)]">
             <div>
               <h2 className="max-w-[9ch] font-display text-[clamp(2.25rem,1.35rem+2.75vw,3.6rem)] font-normal leading-[1.08] tracking-[-0.012em] text-fg">Common questions</h2>

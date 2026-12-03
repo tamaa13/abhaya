@@ -42,8 +42,9 @@
    Colour is never the only sign: a plus or a minus, an arrow, or a hollow or filled candle says the same thing.
    Near the reference's muted green and red, moved until text in them clears 4.5:1 on every ground here and on its
    own tenth-strength tint (bg-up/10, bg-down/10), and until the pair stays apart for red-green colour blindness:
-     light  #066e42 5.4:1 on paper (4.7 on its tint)    #b52b20 5.3:1 (4.6)
-     dark   #3eb98f 6.4:1 on dusk raised (5.4)          #f16a4c 5.2:1 (4.5) */
+   The worst case of each, which is on the raised ground (and, in brackets, on its own tint there):
+     light  #066e42 5.4:1 (4.7)    #b52b20 5.3:1 (4.6)
+     dark   #3eb98f 6.4:1 (5.4)    #f16a4c 5.2:1 (4.5) */
 [data-ground="paper"],
 :root {
   --bg: var(--paper);
@@ -619,9 +620,11 @@ input[type="number"]::-webkit-outer-spin-button {
    One pinned screen (landing/HeroStory.tsx): a chart of candles on paper, a dive into it, then the film. The track
    is tall and the stage inside it sticks; scrolling through the track drives the dive and scrubs the film.
 
-   First visit (html[data-loader="run"], set before paint by the script in landing/Hero.tsx): one candle appears and
-   the view pulls back to the chart, which the canvas draws; the words wait for it and then come in out of a blur.
-   The page does not scroll meanwhile. No spinner. Any other visit: nothing here applies.
+   Every load of the page (html[data-loader="run"], set before paint by the script in landing/Hero.tsx, which also
+   says when not: reduced motion, a page coming back up part-way down, a #hash): the canvas plays an opening (a
+   grid, one candle, five, close on that candle, out to a field of them, the field settling into the chart). The
+   words are held back meanwhile and the page does not scroll (html[data-lock]). When the candles settle HeroStory
+   sets data-loader="in" and the words come in out of a blur. No spinner. Otherwise nothing here applies.
 
    Reduced motion: no track to scroll through and no film layer; the film's last frame follows as a still
    (landing/FilmStill.tsx, the only thing rm-only shows). */
@@ -633,12 +636,17 @@ input[type="number"]::-webkit-outer-spin-button {
     height: 560svh;
   }
 }
-html[data-loader="run"] {
+html[data-lock] {
   overflow: hidden;
 }
+/* (one animation in both states: held at its start while the opening plays, let go when it ends. An animation, not
+   a plain rule, so that it also holds over the opacity HeroStory writes on the element. backwards, not both: once it
+   has played, the words' opacity is the page's again, to fade them as the dive starts.) */
 html[data-loader="run"] .ld-words {
-  /* (backwards, not both: once it has played, the words' opacity is the page's again, to fade them as the dive starts) */
-  animation: ab-unblur 900ms var(--ease-out) 2550ms backwards;
+  animation: ab-unblur 900ms var(--ease-out) backwards paused;
+}
+html[data-loader="in"] .ld-words {
+  animation: ab-unblur 900ms var(--ease-out) backwards;
 }
 @keyframes ab-unblur {
   from {
