@@ -502,3 +502,13 @@ test('protect-weekly lists the next TWO Friday expiries (PM, 3 Dec): one always 
   assert.deepEqual(expiries.map((e) => new Date(e * 1000).toISOString().slice(0, 16)), ['2026-12-04T08:00', '2026-12-11T08:00']);
   assert.ok(expiries[1]! - thuNight >= 7 * 86400);
 });
+
+test('market discovery boundaries: +35 s and +70 s past each 10-minute mark (new books quoted within ~30 s of listing)', async () => {
+  const { lastListingBoundary } = await import('../src/chain/anchor.ts');
+  const at = (hms: string) => Date.parse(`2026-12-03T${hms}Z`);
+  assert.equal(lastListingBoundary(at('21:00:34')), at('20:51:10'));
+  assert.equal(lastListingBoundary(at('21:00:35')), at('21:00:35'));
+  assert.equal(lastListingBoundary(at('21:01:09')), at('21:00:35'));
+  assert.equal(lastListingBoundary(at('21:01:10')), at('21:01:10'));
+  assert.equal(lastListingBoundary(at('21:09:59')), at('21:01:10'));
+});
