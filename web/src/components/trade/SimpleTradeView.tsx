@@ -16,6 +16,8 @@ import { Arrow, Button, Label, Rule, Status, Switch, dirTone } from "@/component
 import { CandleLoader, Skel, SrStatus } from "@/components/ui/Loading";
 import { Odometer } from "@/components/ui/Odometer";
 import { client, protectionOf, type Summary } from "@/lib/client";
+import { closePlan } from "@/lib/client/closePlan";
+import { CloseConfirm, ClosedNote } from "./CloseFlow";
 import type { AccountState, Venue } from "@/lib/client/types";
 import { cx } from "@/lib/cx";
 import { ASSETS, type Asset } from "@/lib/engine/params";
@@ -261,13 +263,17 @@ function Figure({ k, sub, children }: { k: string; sub: string; children: ReactN
 function Positions({ account, venue, summary: s, signedIn }: { account: AccountState; venue: Venue; summary: Summary; signedIn: boolean }) {
   const [busy, setBusy] = useState<Asset | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Close asks first (what it will do), then says what it did (E2E run 3: F2, F8)
+  const [confirming, setConfirming] = useState<Asset | null>(null);
+  const [result, setResult] = useState<string | null>(null);
   const open = ASSETS.filter((a) => account.perps[a]);
-  if (!signedIn || open.length === 0) return null;
+  if (!signedIn || (open.length === 0 && !result)) return null;
   const close = async (a: Asset) => {
     setBusy(a);
     setError(null);
     try {
-      await client.close(a);
+      setResult((await client.close(a)).text);
+      setConfirming(null);
     } catch (e) {
       setError(e instanceof Error ? e.message : "The position was not closed.");
     } finally {
@@ -282,6 +288,11 @@ function Positions({ account, venue, summary: s, signedIn }: { account: AccountS
           Portfolio <Arrow className="nudge inline-block size-[10px]" />
         </Link>
       </div>
+      {result && (
+        <div className="mt-4">
+          <ClosedNote text={result} free={s.withdrawable} onDismiss={() => setResult(null)} />
+        </div>
+      )}
       <ul className="mt-4 grid gap-4 sm:grid-cols-2">
         {open.map((a) => {
           const p = account.perps[a]!;
@@ -322,15 +333,15 @@ function Positions({ account, venue, summary: s, signedIn }: { account: AccountS
                   "No protection."
                 )}
               </p>
-              <Button variant="line" small className="mt-4" onClick={() => close(a)} disabled={busy === a}>
-                {busy === a ? (
-                  <>
-                    Closing <CandleLoader label={null} size={12} className="ml-2" />
-                  </>
-                ) : (
-                  "Close"
-                )}
-              </Button>
+              {confirming === a ? (
+                <div className="mt-4">
+                  <CloseConfirm plan={closePlan(account, venue, a)!} busy={busy === a} onConfirm={() => close(a)} onCancel={() => setConfirming(null)} />
+                </div>
+              ) : (
+                <Button variant="line" small className="mt-4" onClick={() => setConfirming(a)} disabled={busy !== null}>
+                  Close
+                </Button>
+              )}
             </li>
           );
         })}

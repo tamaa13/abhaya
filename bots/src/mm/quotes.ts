@@ -95,6 +95,12 @@ export interface OutcomeQuoteConfig {
   maxPrice: number;
   /** Pull all quotes this many seconds before expiry. */
   stopBeforeExpiry: number;
+  /**
+   * Cap on the half-spread (probability units), PM 2 Dec 2026: `far` while expiry is at least
+   * `nearSec` away, widening linearly to `near` at `stopBeforeExpiry`. The σ edge alone grows
+   * without bound near the strike close to expiry (delta → ∞), which showed 40–74¢ spreads.
+   */
+  maxHalfSpread: { far: number; near: number; nearSec: number };
 }
 
 /**
@@ -119,7 +125,8 @@ export const DEFAULT_OUTCOME_QUOTES: OutcomeQuoteConfig = {
   tick: 0.01,
   minPrice: 0.01,
   maxPrice: 0.99,
-  stopBeforeExpiry: 30,
+  stopBeforeExpiry: 120,
+  maxHalfSpread: { far: 0.035, near: 0.065, nearSec: 600 },
 };
 
 export interface OutcomeQuoteInput {
@@ -134,12 +141,21 @@ export interface OutcomeQuoteInput {
   inventory: number;
 }
 
-/** The edge (probability units) of DEFAULT rule for one contract. */
+/** Half-spread cap at τ seconds to expiry (see OutcomeQuoteConfig.maxHalfSpread). */
+export function maxHalfSpreadAt(tauSeconds: number, cfg: OutcomeQuoteConfig): number {
+  const c = cfg.maxHalfSpread;
+  if (tauSeconds >= c.nearSec) return c.far;
+  const x = Math.max(0, Math.min(1, (c.nearSec - tauSeconds) / Math.max(1, c.nearSec - cfg.stopBeforeExpiry)));
+  return c.far + x * (c.near - c.far);
+}
+
+/** The edge (probability units) of DEFAULT rule for one contract, capped (maxHalfSpread). */
 export function outcomeEdge(q: OutcomeQuoteInput, cfg: OutcomeQuoteConfig): number {
   const fv = { spot: q.spot, strike: q.strike, sigma: q.sigma, tauSeconds: q.tauSeconds, side: q.side };
   const delta = Math.abs(yesDelta(fv));
   const sdMove = q.spot * q.sigma * Math.sqrt(cfg.horizonSec / SECONDS_PER_YEAR);
-  return cfg.minEdge + cfg.edgeSigmas * delta * sdMove + cfg.confMult * delta * q.conf;
+  const raw = cfg.minEdge + cfg.edgeSigmas * delta * sdMove + cfg.confMult * delta * q.conf;
+  return Math.min(raw, maxHalfSpreadAt(q.tauSeconds, cfg));
 }
 
 export function outcomeQuotes(q: OutcomeQuoteInput, cfg: OutcomeQuoteConfig): { fair: number; edge: number; orders: QuoteOrder[] } {
@@ -149,8 +165,12 @@ export function outcomeQuotes(q: OutcomeQuoteInput, cfg: OutcomeQuoteConfig): { 
   if (q.tauSeconds <= cfg.stopBeforeExpiry) return { fair, edge, orders: [] };
   const u = Math.max(-1, Math.min(1, q.inventory / cfg.maxInventory));
   const mid = Math.min(1, Math.max(0, fair - u * cfg.skew));
-  const ask0 = Math.max(mid + edge, mid * (1 + cfg.relEdge));
-  const bid0 = Math.min(mid - edge, mid - cfg.relEdge * (1 - mid));
+  const cap = maxHalfSpreadAt(q.tauSeconds, cfg);
+  // The relative edge protects the cheap side; it never widens past the cap.
+  // Never through the model value, even when inventory skew moves the mid: a bid is strictly below
+  // fair, an ask strictly above (PM, 3 Dec: the market maker must not pay 1¢ for a worthless contract).
+  const ask0 = Math.max(Math.min(Math.max(mid + edge, mid * (1 + cfg.relEdge)), mid + cap), fair + 1e-9);
+  const bid0 = Math.min(Math.max(Math.min(mid - edge, mid - cfg.relEdge * (1 - mid)), mid - cap), fair - 1e-9);
   const orders: QuoteOrder[] = [];
   for (let i = 0; i < cfg.sizes.length; i++) {
     const bidSize = Math.floor(cfg.sizes[i]! * (u > 0 ? 1 - u : 1));
@@ -160,7 +180,31 @@ export function outcomeQuotes(q: OutcomeQuoteInput, cfg: OutcomeQuoteConfig): { 
     if (bidSize > 0 && bid >= cfg.minPrice && bid <= cfg.maxPrice) orders.push({ side: 'bid', price: bid, size: bidSize, clientId: 100 + i });
     if (askSize > 0 && ask <= cfg.maxPrice) orders.push({ side: 'ask', price: ask, size: askSize, clientId: 200 + i });
   }
-  return { fair, edge, orders };
+  // Far from the strike the expensive side falls outside 1..99¢. Quote it at the limit (one level)
+  // rather than leaving it blank (PM), but only if that limit is still on the right side of fair:
+  // no YES bid when fair < 1¢ (it would pay 1¢ for less), no YES ask when fair > 99¢.
+  // If our other side already sits at that limit (near-certain / near-worthless contract), it
+  // moves one tick inward to make room: bid 98¢ / ask 99¢, or ask 2¢ / bid 1¢ (ask sum ≈ $1.01).
+  const size0 = cfg.sizes[0]!;
+  const r = (x: number) => Number(x.toFixed(6));
+  if (!orders.some((o) => o.side === 'ask') && u > -1 && cfg.maxPrice > fair) {
+    for (const o of orders) if (o.side === 'bid' && o.price >= cfg.maxPrice) o.price = r(cfg.maxPrice - cfg.tick);
+    orders.push({ side: 'ask', price: cfg.maxPrice, size: Math.floor(size0 * (u < 0 ? 1 + u : 1)), clientId: 200 });
+  }
+  if (!orders.some((o) => o.side === 'bid') && u < 1 && cfg.minPrice < fair) {
+    for (const o of orders) if (o.side === 'ask' && o.price <= cfg.minPrice) o.price = r(cfg.minPrice + cfg.tick);
+    orders.push({ side: 'bid', price: cfg.minPrice, size: Math.floor(size0 * (u > 0 ? 1 - u : 1)), clientId: 100 });
+  }
+  // Merge levels that landed on the same price (the shift above can collide with level 1).
+  const merged = new Map<string, QuoteOrder>();
+  for (const o of orders) {
+    if (o.size <= 0) continue;
+    const k = `${o.side}:${o.price}`;
+    const m = merged.get(k);
+    if (m) m.size += o.size;
+    else merged.set(k, { ...o });
+  }
+  return { fair, edge, orders: [...merged.values()] };
 }
 
 /** Same set of (side, price, size)? Used to skip requotes that would change nothing. */
@@ -184,6 +228,34 @@ export function rollCloseQuotes(fv: FairValueInput, yesContracts: number, noCont
   if (yesContracts > 0) out.push({ side: 'bid', price: rollCloseTicks(true, fv, MM_ROLL_FACTOR) / 100, size: yesContracts, clientId: 300 });
   if (noContracts > 0) out.push({ side: 'ask', price: rollCloseTicks(false, fv, MM_ROLL_FACTOR) / 100, size: noContracts, clientId: 301 });
   return out;
+}
+
+/**
+ * Buy-back of protection the MM is short (PM decision F8, 3 Dec 2026): a bid at >= 90% of model
+ * value for up to the MM's short size, so a user closing a protected position sells all of it at a
+ * fair price (before: the cap put the bid at mid - 3.5c, which floors at 1c on cheap protection,
+ * and only 150 deep: E2E-3 sold 150 of 396 at 1c, bought at 5-6c). Never above model value: when
+ * no 1c tick lies in [0.9 v, v] (v under ~1.1c) the highest tick at or under v is bid, and none
+ * when v is under 1c.
+ */
+export const MM_BUYBACK_FACTOR = 0.9;
+export function buyBackQuote(fv: FairValueInput, shortContracts: number, factor = MM_BUYBACK_FACTOR): QuoteOrder | null {
+  if (!(shortContracts > 0)) return null;
+  const v = yesFairValue(fv);
+  const hi = Math.min(99, Math.floor(v * 100 + 1e-9));
+  const lo = Math.max(1, Math.ceil(factor * v * 100 - 1e-9));
+  const t = lo <= hi ? lo : hi;
+  if (t < 1) return null;
+  return { side: 'bid', price: t / 100, size: shortContracts, clientId: 302 };
+}
+
+/** Add the buy-back bid: at most 4 bids, best prices kept (roll-close and buy-back first). */
+export function withBuyBack(orders: QuoteOrder[], bb: QuoteOrder | null): QuoteOrder[] {
+  if (!bb) return orders;
+  const asks = orders.filter((o) => o.side === 'ask' && o.price > bb.price);
+  const special = orders.filter((o) => o.side === 'bid' && (o.clientId === 300 || o.clientId === 301));
+  const normal = orders.filter((o) => o.side === 'bid' && o.clientId !== 300 && o.clientId !== 301 && o.price !== bb.price).sort((x, y) => y.price - x.price);
+  return [...normal.slice(0, Math.max(0, 4 - 1 - special.length)), ...asks, ...special, bb];
 }
 
 /** Add roll-close quotes to a quote set without crossing our own other side. */

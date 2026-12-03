@@ -130,6 +130,8 @@ export function simEngine(
       return books.get(id) ?? { marketId: id, bids: [], asks: [] };
     },
     async replaceQuotes(id, orders: QuoteOrder[], qopts?: { expiresAt?: number }) {
+      // Program v0.5: an expiry that is not in the future is refused (OrderExpired, 6035).
+      if (qopts?.expiresAt !== undefined && qopts.expiresAt <= now()) throw new Error('custom program error: 0x1793 (OrderExpired)');
       lastQuoteExpiry.set(id, qopts?.expiresAt ?? null);
       const bids = orders.filter((o) => o.side === 'bid').map(({ price, size }) => ({ price, size })).sort((a, b) => b.price - a.price);
       const asks = orders.filter((o) => o.side === 'ask').map(({ price, size }) => ({ price, size })).sort((a, b) => a.price - b.price);
@@ -146,7 +148,7 @@ export function simEngine(
     async listAccounts() {
       return [...accounts.values()];
     },
-    async liquidate(address) {
+    async liquidate(address, _opts?: { priority?: boolean }) {
       return sig('liquidate', { address });
     },
     async rollProtection(address, from, to) {

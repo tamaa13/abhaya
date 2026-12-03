@@ -3301,9 +3301,10 @@ export type Abhaya = {
       "name": "order",
       "docs": [
         "One resting order (64 bytes).",
-        "v0.5: `order_id` was a u64; its high half is now `expires_at`. Order ids never exceeded",
-        "u32 (enforced at insert), so every order written before v0.5 reads as expires_at = 0",
-        "(good till cancelled) with the same id, price and size."
+        "v0.5: `order_id` was a u64; its high half is now `expires_at`. Ids issued before v0.5 were",
+        "all far below 2^32, so every order written before v0.5 reads as expires_at = 0 (good till",
+        "cancelled) with the same id, price and size. Ids now wrap within 1..=u32::MAX (review 3, F1):",
+        "time priority comes from the order's position in the book, and lookups are per user."
       ],
       "serialization": "bytemuck",
       "repr": {

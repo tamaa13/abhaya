@@ -1,4 +1,12 @@
-# Abhaya program interface (v0.5, 3 Dec 2026)
+# Abhaya program interface (v0.5.1, 3 Dec 2026)
+
+**v0.5.1 (third review fixes, commit `b4575d9`; no layout, argument, event or error changes):**
+- **Order ids wrap** within 1..=u32::MAX instead of failing after 2^32 resting orders. Ids are per-market labels: time priority is the book position, and `cancel_order` by id is per user.
+- **`cancel_order(0, client_order_id)`** cancels a live order with that client id before an expired one; an expired match is cancelled only if no live one exists.
+- **`roll_protection`: series cadence rule.** The new market's series must have the same or a slower cadence than the old one, and its expiry must be at least one period of the old series later. Periods: hourly 1 h, daily 24 h, weekly 24 h (the Friday daily), demo 10 min. Otherwise `WrongMarket`.
+  - Allowed: hourly → next hourly, daily → next daily, daily → Friday weekly, weekly → next daily.
+  - Refused: daily → hourly, and anything less than one old period later. This replaces nothing; R4a and M2 still apply.
+- An evicted order that had already expired is reported with `OrderCancelled.reason` 3 (expired).
 
 **v0.5 (order time in force, wider roll window; commit `78b546b`; no account size changes, no change to existing instruction arguments):**
 - **New `place_orders_with_expiry(orders: Vec<OrderArgs>, expires_at: i64)`**: same accounts and remaining_accounts as `place_orders`.

@@ -4,10 +4,15 @@
  *
  *   <svc> down          process not running (or no state file) for > 5 min
  *   keeper stale        no keeper tick for > 5 min
- *   mm stale            no MM quote transaction for > 5 min
+ *   mm stale            no MM transaction on chain for > 5 min (block time of its latest signature)
+ *   host asleep         the watchdog's own loop stalled > 3 min (the machine slept; nothing ran)
  *   vol stale           on-chain σ older than 5 h (programs refuse risk-adding orders at 6 h)
  *   health stale        no health row for > 5 min
  *   keeper low-sol      keeper SOL below the alert threshold
+ *   mm books-expired    active books whose quotes lapsed on-chain, for > 5 min (2 Dec 18:11Z incident)
+ *   books protection-no-ask / hourly-no-ask
+ *                       read on-chain: an active protection rung (> 15 min to T) or an hourly rung
+ *                       (> 3 min to T) without a live ask for > 5 min
  */
 export interface SvcStatus {
   alive: boolean;
@@ -26,8 +31,36 @@ export interface Condition {
 export const STALE_SEC = 300;
 export const SIGMA_STALE_ALERT_SEC = 5 * 3600;
 
-export function evaluate(s: Record<string, SvcStatus>, now: number, opts: { downSince?: Record<string, number>; lowSol?: number } = {}): Condition[] {
+export interface NoAskState {
+  since: number;
+  books: string[];
+}
+
+export function evaluate(
+  s: Record<string, SvcStatus>,
+  now: number,
+  opts: {
+    downSince?: Record<string, number>;
+    lowSol?: number;
+    expiredSince?: number;
+    noAsk?: { protection?: NoAskState; hourly?: NoAskState };
+    /** On-chain fact: block time of the MM key's latest transaction (preferred over its state file). */
+    mmLastTxOnChain?: number;
+    /** The watchdog's own loop stalled for > 3 min: the host was asleep (nothing ran) since then. */
+    hostAsleepSince?: number;
+  } = {},
+): Condition[] {
   const out: Condition[] = [];
+  if (opts.hostAsleepSince !== undefined) {
+    out.push({ key: 'host asleep', svc: 'host', what: 'asleep', since: opts.hostAsleepSince, detail: 'the machine slept: no service ran (no quotes, settlements, liquidations, rolls)' });
+  }
+  // On-chain book liveness (books.ts): any active protection rung / hourly rung with no live ask
+  // for more than 5 min. Independent of whether the MM process looks healthy.
+  for (const [what, st] of Object.entries(opts.noAsk ?? {}) as Array<[string, NoAskState | undefined]>) {
+    if (st && st.books.length && now - st.since > STALE_SEC) {
+      out.push({ key: `books ${what}-no-ask`, svc: 'books', what: `${what}-no-ask`, since: st.since, detail: `${st.books.length} without a live ask where the quote rule has one (fair < 99¢), e.g. ${st.books.slice(0, 3).join('; ')}` });
+    }
+  }
   const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
   for (const [svc, st] of Object.entries(s)) {
     if (!st.alive) {
@@ -38,12 +71,16 @@ export function evaluate(s: Record<string, SvcStatus>, now: number, opts: { down
     const field: Record<string, [string, string]> = { keeper: ['lastTickAt', 'no tick'], mm: ['lastTxAt', 'no quote tx'], health: ['lastRowAt', 'no health row'] };
     const f = field[svc];
     if (f) {
-      const t = num(st.state[f[0]]) ?? num(st.state.startedAt);
+      // The MM's liveness is judged from chain (its latest signed tx), not from what it reports.
+      const t = (svc === 'mm' ? opts.mmLastTxOnChain : undefined) ?? num(st.state[f[0]]) ?? num(st.state.startedAt);
       if (t !== undefined && now - t > STALE_SEC) out.push({ key: `${svc} stale`, svc, what: 'stale', since: t, detail: f[1] });
     }
     if (svc === 'vol') {
       const minAge = Math.min(...['SOL', 'BTC'].map((a) => num(st.state[`sigmaUpdatedTs_${a}`])).filter((x): x is number => x !== undefined).map((t) => t));
       if (Number.isFinite(minAge) && now - minAge > SIGMA_STALE_ALERT_SEC) out.push({ key: 'vol stale', svc, what: 'stale', since: minAge, detail: 'σ older than 5 h on-chain' });
+    }
+    if (svc === 'mm' && opts.expiredSince !== undefined && now - opts.expiredSince > STALE_SEC) {
+      out.push({ key: 'mm books-expired', svc, what: 'books-expired', since: opts.expiredSince, detail: `${num(st.state.expiredBooks) ?? '?'} books' quotes lapsed without a refresh` });
     }
     if (svc === 'keeper') {
       const sol = num(st.state.keeperSol);

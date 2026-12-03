@@ -101,7 +101,28 @@ test('demo series is off by default and small when on', () => {
   assert.ok(off.every((m) => m.series !== 'demo-10m'));
   const demo = DEFAULT_SERIES.filter((s) => s.series === 'demo-10m').map((s) => ({ ...s, enabled: true }));
   const on = planNewMarkets({ now: NOW, assets: ['SOL'], spot, sigma, series: demo, existing: [] });
-  assert.equal(on.length, 2 * 5); // 2 expiries × 5 strikes
+  assert.equal(on.length, 4); // lean (PM, 3 Dec): next expiry only × 2 strikes out of the money per side
+  assert.equal(new Set(on.map((m) => m.expiry)).size, 1);
+});
+
+test('10-minute series: two strikes strictly out of the money on each side, so a long and a short each find one near the money', async () => {
+  const { otmLadder } = await import('../src/keeper/plan.ts');
+  const ten = 600;
+  // 3 Dec 05:13Z: SOL 70.39 (the old centred ladder had below 70.4/70.6 and above 70.8: none out of the money for a long)
+  assert.deepEqual(otmLadder(70.39, 0.736, ten, 2, { sigmaStep: 0.75 }), [
+    { side: 'below', strike: 70.2 },
+    { side: 'above', strike: 70.4 },
+    { side: 'below', strike: 70 },
+    { side: 'above', strike: 70.6 },
+  ]);
+  // on the grid: the strike at spot is neither side's
+  const on = otmLadder(70.4, 0.736, ten, 2, { sigmaStep: 0.75 });
+  assert.deepEqual(on.map((r) => `${r.side} ${r.strike}`).sort(), ['above 70.6', 'above 70.8', 'below 70', 'below 70.2']);
+  for (const spot of [58621.6, 58600, 70.05, 141.97]) {
+    const rs = otmLadder(spot, 0.6, ten, 2, { sigmaStep: 0.75 });
+    assert.equal(rs.length, 4);
+    for (const r of rs) assert.ok(r.side === 'below' ? r.strike < spot : r.strike > spot, `${spot}: ${r.side} ${r.strike}`);
+  }
 });
 
 test('settlement groups by asset+expiry after the grace period', () => {
@@ -378,4 +399,39 @@ test('roll window follows the program maximum: 1 h (v0.4) or 6 h (v0.5); rolls s
   const tgt = om({ id: 'n', strike: 64.8, expiry: T + 86400, side: 'below', series: 'protect-weekly' });
   assert.equal(planRolls([acct], [daily, tgt], T - 3600).length, 1, 'first second of the (1 h) window');
   assert.equal(planRolls([acct], [daily, tgt], T - 3601).length, 0);
+});
+
+test('deterministic roll skips (cap, collateral) back off to every 5 min, then every tick in the last 30 min before T − 5 min; "not fillable" stays every tick', async () => {
+  const { simEngine } = await import('../src/chain/sim.ts');
+  const { keeperTick, newRollStats } = await import('../src/keeper/tick.ts');
+  const T = Date.UTC(2026, 11, 3, 8) / 1000;
+  const start = T - 3600; // the 1 h window (default ROLL_WINDOW_MAX_SEC; 6 h with program v0.5 behaves the same, scaled)
+  // before T − 35 min: 25 min. Backed off: one attempt every 5 min (~6). Not fillable: every 33 s tick (~46).
+  for (const [reason, expectEarly, label] of [[3, 6, 'collateral'], [2, 46, 'not fillable']] as const) {
+    let clock = start;
+    const engine = simEngine({ now: () => clock, rollOutcome: () => ({ rolled: false, reason, estPremium: 0.96, maxPremium: 5 }) });
+    await engine.createOutcomeMarkets([
+      { asset: 'SOL', side: 'below', strike: 66.6, expiry: T, series: 'protect-daily' },
+      { asset: 'SOL', side: 'below', strike: 66.6, expiry: T + 86400, series: 'protect-weekly' },
+    ]);
+    const ms = await engine.listMarkets();
+    const old = ms.find((m) => m.kind === 'outcome' && m.expiry === T)! as OutcomeMarket;
+    Object.assign(old, { createdTs: T - 86400, openPairs: 16, holders: 2 });
+    const holder: AccountSnapshot = { address: 'u', owner: 'x', collateral: 0.014, outcomes: [{ marketId: old.id, yes: 16, no: 0, rollCap: 5 }] };
+    const wrapped = { ...engine, listMarkets: async () => ms, listAccounts: async () => [holder] };
+    const prices = { get: async (a: 'SOL' | 'BTC') => ({ price: a === 'SOL' ? 72 : 59750, conf: 0.02, publishTime: clock, source: 'sponsored' as const }) };
+    const settlement = { resolve: async () => ({ status: 'wait' as const, publishTime: clock }) };
+    const quiet = { debug() {}, info() {}, warn() {}, error() {} };
+    const rollStats = newRollStats(clock);
+    const deps = { engine: wrapped, prices, settlement, log: quiet, assets: ['SOL'] as const, series: [], rollStats, closeSuperseded: false, maxSpotAgeForListing: 1e9 };
+    let early = 0;
+    let late = 0;
+    for (; clock < T - 200; clock += 33) {
+      const before = rollStats.attempts;
+      await keeperTick(deps, clock);
+      if (rollStats.attempts > before) (T - clock > 35 * 60 ? early++ : late++);
+    }
+    assert.ok(Math.abs(early - expectEarly) <= 1, `${label}: ${early} attempts before T − 35 min (expected ~${expectEarly})`);
+    assert.ok(late >= 53 && late <= 56, `${label}: every tick in the last 30 min (${late})`);
+  }
 });

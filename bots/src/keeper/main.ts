@@ -22,7 +22,9 @@ import { DEFAULT_SERIES } from './plan.ts';
 import { sponsoredSettlement } from './settlement.ts';
 import { keeperTick, newRollStats } from './tick.ts';
 import { newSettleWatchState, nextExpiryAfter, settlePass } from './settleWatch.ts';
+import { liquidationPass } from './liquidationWatch.ts';
 import type { Market } from '../chain/engine.ts';
+import { guardSleep } from '../lib/sleepGuard.ts';
 
 const log = logger('keeper');
 svcStarted();
@@ -50,10 +52,11 @@ const engine = await makeEngine('keeper', conn, cluster, log, sendConn);
 const oracleOf = async (a: Asset) => new PublicKey(await engine.oracleAccount(a));
 const prices = process.env.PRICE_SOURCE === 'hermes' ? hermesSource() : sponsoredSource(conn, 2000, oracleOf);
 const settlement = sponsoredSettlement(conn, undefined, oracleOf);
-log.info('keeper up', { role: ROLE, sendRpc: sendConn ? 'separate (redacted)' : 'same', cluster, engine: engine.cluster, demo, tickMs: TICK_MS, series: series.filter((s) => s.enabled).map((s) => s.series) });
+log.info('keeper up', { role: ROLE, permissionlessOnly: process.env.KEEPER_PERMISSIONLESS === '1', sendRpc: sendConn ? 'separate (redacted)' : 'same', cluster, engine: engine.cluster, demo, tickMs: TICK_MS, series: series.filter((s) => s.enabled).map((s) => s.series) });
 
 // A long-running bot must survive transient RPC errors (e.g. a 429 inside web3.js confirmation).
 process.on('unhandledRejection', (e) => log.error('unhandled rejection (continuing)', { err: errMsg(e) }));
+guardSleep(log); // after a host sleep: exit, the supervisor restarts with fresh connections
 const rollStats = newRollStats(Math.floor(Date.now() / 1000));
 let lastRollStatsLog = Date.now();
 // Keeper SOL alert (PM): below 0.3 SOL, log an error and append one line to the PM inbox (hourly at most).
@@ -113,12 +116,28 @@ async function settleLoop(): Promise<void> {
 }
 if (watch) void settleLoop();
 
+// Liquidation watcher: every 15 s, priority sends, independent of the (possibly long) tick.
+const liquidating = new Set<string>();
+const LIQ_WATCH_MS = Number(process.env.LIQ_WATCH_MS ?? 15_000);
+async function liquidationLoop(): Promise<void> {
+  while (!stop) {
+    if (ROLE === 'standby') await new Promise((res) => setTimeout(res, jitterMs()));
+    try {
+      await liquidationPass({ engine, prices, log, assets: ASSETS, inflight: liquidating }, Math.floor(Date.now() / 1000));
+    } catch (e) {
+      log.warn('liquidation watcher error (continuing)', { err: errMsg(e) });
+    }
+    await new Promise((res) => setTimeout(res, LIQ_WATCH_MS));
+  }
+}
+if (process.env.LIQ_WATCH !== '0') void liquidationLoop();
+
 while (!stop) {
   if (ROLE === 'standby') await new Promise((res) => setTimeout(res, jitterMs()));
   const started = Date.now();
   try {
     await checkBalance().catch((e) => log.warn('balance check failed', { err: errMsg(e) }));
-    const r = await keeperTick({ engine, prices, settlement, log, assets: ASSETS, series, autoRoll: process.env.AUTO_ROLL !== '0', closeSuperseded: !recenterOff, rollStats, backoff, prune, ...(watch ? { settleGraceSec: SETTLE_FALLBACK_SEC, settling: settleState.inflight } : {}) }, Math.floor(started / 1000));
+    const r = await keeperTick({ engine, prices, settlement, log, assets: ASSETS, series, autoRoll: process.env.AUTO_ROLL !== '0', closeSuperseded: !recenterOff, rollStats, backoff, prune, liquidating, permissionlessOnly: process.env.KEEPER_PERMISSIONLESS === '1', ...(watch ? { settleGraceSec: SETTLE_FALLBACK_SEC, settling: settleState.inflight } : {}) }, Math.floor(started / 1000));
     svcState({ lastTickAt: Math.floor(Date.now() / 1000), lastTickMs: Date.now() - started, lastTickErrors: r.errors.length });
     if (Date.now() - lastRollStatsLog > 3600_000) {
       lastRollStatsLog = Date.now();

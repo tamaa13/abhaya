@@ -19,6 +19,7 @@ import { errMsg, logger } from '../lib/log.ts';
 import { hermesSource, sponsoredSource } from '../price/sources.ts';
 import { PublicKey } from '@solana/web3.js';
 import { mmTick, newMmState } from './tick.ts';
+import { guardSleep } from '../lib/sleepGuard.ts';
 
 const log = logger('mm');
 svcStarted();
@@ -44,11 +45,15 @@ log.info('mm up', { role: ROLE, quoteTtlSec: ifaceAtLeast('0.5') ? { perp: Numbe
 
 // A long-running bot must survive transient RPC errors (e.g. a 429 inside web3.js confirmation).
 process.on('unhandledRejection', (e) => log.error('unhandled rejection (continuing)', { err: errMsg(e) }));
+guardSleep(log); // after a host sleep: exit, the supervisor restarts with fresh connections
 let stop = false;
 process.on('SIGINT', () => (stop = true));
 process.on('SIGTERM', () => (stop = true));
 let markets: Market[] = [];
 let marketsAt = 0;
+// The program's oracle max age per asset (Config), refreshed with the market list: the MM never
+// places quotes on a price the program would refuse (SOL 90 s, BTC 120 s on 3 Dec).
+const maxPriceAge: Partial<Record<Asset, number>> = {};
 // Failover (PM): MM_ROLE=standby quotes from its OWN sub-accounts only while the primary's
 // heartbeat (its perp order ids, re-placed at least every HEARTBEAT_SEC) has been silent for
 // STALE_SEC, and steps down (cancels its quotes) when the primary is back.
@@ -56,7 +61,9 @@ const standby = ROLE === 'standby' ? newStandbyState(Math.floor(Date.now() / 100
 // Program v0.5 order expiry (PM): a dead MM's quotes stop filling on their own. Perps 180 s
 // (re-placed every 60 s anyway), outcome books 600 s: refreshing ~70 books every 2 min would need
 // ~0.6 tx/s, above the MM's send budget.
-const QUOTE_TTL = ifaceAtLeast('0.5') ? { perp: Number(process.env.MM_QUOTE_TTL_PERP_SEC ?? 180), outcome: Number(process.env.MM_QUOTE_TTL_OUTCOME_SEC ?? 600) } : null;
+const QUOTE_TTL = ifaceAtLeast('0.5')
+  ? { perp: Number(process.env.MM_QUOTE_TTL_PERP_SEC ?? 180), outcome: Number(process.env.MM_QUOTE_TTL_OUTCOME_SEC ?? 600), near: Number(process.env.MM_QUOTE_TTL_NEAR_SEC ?? 150) }
+  : null;
 async function stepDown(): Promise<void> {
   for (const id of [...state.placed.keys()]) {
     if (!state.placed.get(id)?.orders.length) continue;
@@ -70,6 +77,10 @@ while (!stop) {
     if (started - marketsAt > MARKETS_REFRESH_MS) {
       markets = (await engine.listMarkets()).filter(inScope);
       marketsAt = started;
+      for (const a of ASSETS) {
+        const v = await engine.oracleMaxAgeSec?.(a).catch(() => undefined);
+        if (v && v > 0) maxPriceAge[a] = v;
+      }
     }
     const wall = Math.floor(started / 1000);
     if (standby) {
@@ -87,11 +98,12 @@ while (!stop) {
       }
     }
     const r = await mmTick(
-      { engine, prices, log, assets: ASSETS, clock: () => Math.floor(Date.now() / 1000), minRequoteSec: MIN_REQUOTE, ...(standby ? {} : { heartbeatSec: HEARTBEAT_SEC }), ...(QUOTE_TTL ? { quoteTtlSec: QUOTE_TTL } : {}) },
+      { engine, prices, log, assets: ASSETS, clock: () => Math.floor(Date.now() / 1000), minRequoteSec: MIN_REQUOTE, maxPriceAge, ...(standby ? {} : { heartbeatSec: HEARTBEAT_SEC }), ...(QUOTE_TTL ? { quoteTtlSec: QUOTE_TTL } : {}), maxRequotesPerTick: Number(process.env.MM_MAX_REQUOTES_PER_TICK ?? 10) },
       state,
       wall,
       markets,
     );
+    svcState({ expiredBooks: r.expiredBooks ?? 0, lastTickAt: Math.floor(Date.now() / 1000) });
     if (r.requoted || r.pulled || r.errors.length) log.info('tick', { ...r, ms: Date.now() - started });
   } catch (e) {
     log.error('tick crashed', { err: errMsg(e) });

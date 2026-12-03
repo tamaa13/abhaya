@@ -1,0 +1,61 @@
+/**
+ * On-chain book liveness (PM, after the 2 Dec 18:11Z incident, when every protection rung showed
+ * no live ask for ~11 min and no alert fired). Independent of the MM's own view: it reads the
+ * books and counts LIVE asks (expired orders excluded, program v0.5).
+ *
+ *   protection  every active protection rung (in the current ladder, isActiveRung) with more than
+ *               15 min to expiry must have a live ask (users buy protection there)
+ *   hourly      every Predict hourly rung with more than 3 min to expiry must have a live ask
+ *               (the MM pulls its quotes at T − 2 min by design)
+ * Books where the quote rule allows no ask are skipped (PM, 3 Dec 13:32 false positive): the MM
+ * never asks through fair and the program caps prices at 99¢, so a near-certain YES (fair ≥ 99¢,
+ * e.g. "SOL above 67.25" with SOL at 69.5 and 25 min left) has no possible ask.
+ */
+import { isActiveRung, isProtectSeries, yesFairValue } from '@abhaya/shared';
+import { DEFAULT_OUTCOME_QUOTES } from '../mm/quotes.ts';
+import type { Asset } from '@abhaya/shared';
+import type { Market, OutcomeMarket } from '../chain/engine.ts';
+
+export interface NoAsk {
+  protection: string[];
+  hourly: string[];
+  /** Books without an ask where the rule allows none (fair ≥ 99¢): not counted. */
+  noAskPossible?: number;
+}
+
+/** No ask is possible under the MM's rule: fair value at or above the 99¢ price cap. */
+export function askImpossible(om: OutcomeMarket, spot: number, sigma: number | undefined, now: number): boolean {
+  const sg = om.sigma ?? sigma;
+  if (sg === undefined) return false;
+  return yesFairValue({ spot, strike: om.strike, sigma: sg, tauSeconds: om.expiry - now, side: om.side }) >= DEFAULT_OUTCOME_QUOTES.maxPrice;
+}
+
+export function booksWithoutAsk(
+  markets: readonly Market[],
+  liveAsks: ReadonlyMap<string, number>,
+  spot: Readonly<Partial<Record<Asset, number>>>,
+  now: number,
+  sigma: Readonly<Partial<Record<Asset, number>>> = {},
+): NoAsk {
+  const out: NoAsk = { protection: [], hourly: [] };
+  for (const m of markets) {
+    if (m.kind !== 'outcome' || m.settled) continue;
+    const om = m as OutcomeMarket;
+    const tau = om.expiry - now;
+    const asks = liveAsks.get(om.id);
+    if (asks === undefined) continue; // not read this round
+    const label = `${om.asset} ${om.side} ${om.strike} @${new Date(om.expiry * 1000).toISOString().slice(5, 16)}Z`;
+    const s0 = spot[om.asset];
+    if (asks === 0 && s0 !== undefined && askImpossible(om, s0, sigma[om.asset], now)) {
+      out.noAskPossible = (out.noAskPossible ?? 0) + 1;
+      continue;
+    }
+    if (isProtectSeries(om.series)) {
+      const s = spot[om.asset];
+      if (tau > 900 && s !== undefined && isActiveRung(om, s) && asks === 0) out.protection.push(label);
+    } else if (om.series === 'predict-hourly') {
+      if (tau > 180 && asks === 0) out.hourly.push(label);
+    }
+  }
+  return out;
+}

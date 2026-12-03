@@ -12,6 +12,18 @@ pub const SERIES_DAILY: u8 = 2;
 pub const SERIES_WEEKLY: u8 = 3;
 pub const SERIES_DEMO10M: u8 = 4;
 
+/// Roll cadence of a series (review 3, F3): a leg rolls only into the same or a slower cadence,
+/// at least one period of the old series later. Weekly markets roll at most daily (on devnet the
+/// Friday daily carries the weekly label). 0 = not rollable (perp).
+pub fn series_period_sec(series: u8) -> i64 {
+    match series {
+        SERIES_HOURLY => 3_600,
+        SERIES_DAILY | SERIES_WEEKLY => 86_400,
+        SERIES_DEMO10M => 600,
+        _ => 0,
+    }
+}
+
 pub const STATUS_ACTIVE: u8 = 0;
 pub const STATUS_PAUSED: u8 = 1;
 pub const STATUS_SETTLED: u8 = 2;
@@ -29,9 +41,10 @@ pub const CONTRACT_E6: u64 = 1_000_000;
 pub const SETTLE_LATE_SEC: i64 = 120;
 
 /// One resting order (64 bytes).
-/// v0.5: `order_id` was a u64; its high half is now `expires_at`. Order ids never exceeded
-/// u32 (enforced at insert), so every order written before v0.5 reads as expires_at = 0
-/// (good till cancelled) with the same id, price and size.
+/// v0.5: `order_id` was a u64; its high half is now `expires_at`. Ids issued before v0.5 were
+/// all far below 2^32, so every order written before v0.5 reads as expires_at = 0 (good till
+/// cancelled) with the same id, price and size. Ids now wrap within 1..=u32::MAX (review 3, F1):
+/// time priority comes from the order's position in the book, and lookups are per user.
 #[zero_copy]
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Order {

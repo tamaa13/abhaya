@@ -81,6 +81,12 @@ pub fn handle_roll_protection<'info>(ctx: Context<'info, RollProtection<'info>>,
     require!(nm.asset == om.asset && nm.side == om.side && nm.expiry_ts > om.expiry_ts, AbhayaError::WrongMarket);
     // M2: a roll keeps the same protection: same strike, at most the old size
     require!(nm.strike_e6 == om.strike_e6, AbhayaError::WrongMarket);
+    // review 3 F3: the new leg's window below depends on the new market's creation time, which
+    // the keeper chooses; on its own it doesn't stop a chain of markets listed seconds before each
+    // expiry. So a leg rolls only into the same or a slower series cadence, at least one period
+    // of the old series later: a daily leg rolls at most once a day, an hourly one once an hour.
+    let (period_old, period_new) = (series_period_sec(om.series), series_period_sec(nm.series));
+    require!(period_old > 0 && period_new >= period_old && nm.expiry_ts - om.expiry_ts >= period_old, AbhayaError::WrongMarket);
     // R4a: the new expiry must lie beyond the new leg's own roll window, so a freshly rolled leg
     // can never be rolled again in the same window (no chain of near-identical expiries)
     let new_window = ROLL_WINDOW_MAX_SEC.min((nm.expiry_ts - nm.created_ts) / 4);

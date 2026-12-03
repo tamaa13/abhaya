@@ -14,6 +14,7 @@ import type { Skipped } from "@/lib/chain/events";
 import { factsOf, programIxs } from "@/lib/chain/history";
 import { historyLines, type HistTx } from "./historyLines";
 import { beatMs, pageUse, touch, watchUse, type PageUse } from "./pageUse";
+import { closePlan, closedText } from "./closePlan";
 import { rollPlan } from "./rollPlan";
 import { mayAsk, nextAsk, readAnswer, type SettleAnswer, type SettleHelp } from "./settleHelp";
 import { recoverTerms, settleEvents, type SettleEvent, type Terms } from "@/lib/chain/settlements";
@@ -157,15 +158,40 @@ function rememberLegs(owner: string, legs: ChainAccount["legs"]) {
 }
 
 // ── reads ───────────────────────────────────────────────────────────────────────────────────────────────────────────
-/** the risk parameters and the relay's key (rarely change) */
-async function readConfig() {
-  const p = prog();
-  if (!state.relay) {
-    const r = (await (await fetch("/api/relay")).json()) as { feePayer?: string };
-    if (r.feePayer) state = { ...state, relay: new PublicKey(r.feePayer) };
+/** the risk parameters and the relay's key (rarely change). The config account is kept in this browser, so a page
+ *  opened again has its oracle addresses and its parameters at once and its first read is the price itself (E2E run 3,
+ *  F4: a cold Trade page once waited 40 s for the price behind the config, the relay's key and the market scan). One
+ *  read at a time; the relay's key is asked alongside, not before. */
+const CONFIG_KEY = "abhaya-devnet-config-v1";
+type KeptRisk = Omit<AssetRisk, "oracle" | "perpMarket"> & { oracle: string; perpMarket: string };
+let configing: Promise<void> | null = null;
+function configFromMemory() {
+  if (state.risk) return;
+  const kept = load<{ risk: Record<Asset, KeptRisk>; fees: State["fees"] } | null>(CONFIG_KEY, null);
+  if (!kept?.risk?.SOL || !kept.risk.BTC) return;
+  try {
+    const revive = (r: KeptRisk): AssetRisk => ({ ...r, oracle: new PublicKey(r.oracle), perpMarket: new PublicKey(r.perpMarket) });
+    set({ risk: { SOL: revive(kept.risk.SOL), BTC: revive(kept.risk.BTC) }, fees: kept.fees });
+  } catch {
+    /* (kept by an older page: read it again) */
   }
-  const cfg = await p.account.config.fetch(configPda());
-  set({ risk: { SOL: assetRisk(cfg, 0), BTC: assetRisk(cfg, 1) }, fees: readFees(cfg) });
+}
+function readConfig(): Promise<void> {
+  return (configing ??= (async () => {
+    try {
+      const relay = state.relay ? null : fetch("/api/relay").then((r) => r.json() as Promise<{ feePayer?: string }>).catch(() => null);
+      const cfg = await prog().account.config.fetch(configPda());
+      const risk = { SOL: assetRisk(cfg, 0), BTC: assetRisk(cfg, 1) };
+      const fees = readFees(cfg);
+      set({ risk, fees });
+      const keep = (r: AssetRisk): KeptRisk => ({ ...r, oracle: r.oracle.toBase58(), perpMarket: r.perpMarket.toBase58() });
+      save(CONFIG_KEY, { risk: { SOL: keep(risk.SOL), BTC: keep(risk.BTC) }, fees });
+      const r = await relay;
+      if (r?.feePayer) state = { ...state, relay: new PublicKey(r.feePayer) };
+    } finally {
+      configing = null;
+    }
+  })());
 }
 /** which markets exist: the scan of the program's Market accounts (the dear call: see the timings above) */
 async function scan() {
@@ -684,6 +710,8 @@ async function close(asset: Asset): Promise<Receipt> {
   if (long ? !perp.bids.length : !perp.asks.length) throw new Error("There is no order on the other side of the book right now. Try again in a moment.");
   const po = perpOrder(perp, !long, Math.abs(p.size), far, true);
   const covering = protectionOf(account(), asset);
+  // (what it will do, for the result: the legs before, the account's legs after)
+  const plan = closePlan(account(), chainVenue(Math.floor(Date.now() / 1000)), asset);
   closing.add(asset);
   let sig: string;
   try {
@@ -712,17 +740,12 @@ async function close(asset: Asset): Promise<Receipt> {
   } finally {
     closing.delete(asset);
   }
-  note("close", `${asset} ${long ? "long" : "short"} closed.`, sig);
-  // what is then free goes back to the wallet, as its own transaction (the amount is only known once the close has landed)
-  const free = summarize(account(), chainVenue(Math.floor(Date.now() / 1000))).withdrawable;
-  if (free > 0.02) {
-    try {
-      await doWithdraw(Math.floor((free - 0.01) * 100) / 100);
-    } catch {
-      /* it stays in the account, and Portfolio offers to withdraw it */
-    }
-  }
-  return { sig, text: "Position closed" };
+  // Nothing is withdrawn here (E2E run 3, F2: the close used to send a second transaction taking out what was free,
+  // without saying so, and left a cent behind): the cash stays in the margin account, and taking it out is its own
+  // step, offered with the result. What became of the protection is said (F8).
+  const text = plan ? closedText(plan, account().legs) : `${asset} ${long ? "long" : "short"} closed.`;
+  note("close", text, sig);
+  return { sig, text };
 }
 
 async function buyOutcome(o: OutcomeOrder): Promise<Receipt> {
@@ -751,6 +774,11 @@ async function doDeposit(amount: number): Promise<Receipt> {
 
 async function doWithdraw(amount: number): Promise<Receipt> {
   const { risk } = ctx();
+  // Everything, from an account that holds nothing else: the balance to the last micro-dollar, so no dust is left (F2).
+  // Otherwise the amount asked, never rounded up past what is there.
+  const a = account();
+  const all = !Object.keys(a.perps).length && !a.legs.length && !(state.user?.locked ?? 0) && amount >= a.collateral - 0.005;
+  amount = all ? Math.round(a.collateral * 1e6) / 1e6 : Math.floor(amount * 1e6 + 1e-6) / 1e6;
   const sig = await send("The withdrawal", async (c) => [await withdraw(c, amount, marginFor(risk, [], [], []))]);
   note("withdraw", `${usd(amount, true)} returned to your wallet.`, sig);
   return { sig, text: `${usd(amount, true)} back in your wallet` };
@@ -798,7 +826,13 @@ function nextBeat() {
 const touched = () => touch();
 function run() {
   followSession();
-  void slow(true).then(fast).finally(nextBeat);
+  // the price first: the beat needs the config (kept from the last visit, else read now), not the scan of every market
+  configFromMemory();
+  void (state.risk ? Promise.resolve() : readConfig())
+    .catch(() => undefined)
+    .then(fast)
+    .finally(nextBeat);
+  void slow(true);
   timers = [setInterval(() => void slow(), TOCK_MS), setInterval(followSession, 500)];
 }
 function rest() {

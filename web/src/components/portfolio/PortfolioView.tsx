@@ -4,6 +4,8 @@ import { useState, useRef } from "react";
 import { Arrow, Button, Label, Rule, Status, Switch, dirTone } from "@/components/ui";
 import { CandleLoader, Skel, SkelRows, SrStatus } from "@/components/ui/Loading";
 import { Odometer } from "@/components/ui/Odometer";
+import { closePlan } from "@/lib/client/closePlan";
+import { CloseConfirm, ClosedNote } from "@/components/trade/CloseFlow";
 import { client, protectionOf, settleState, skippedLine, summarize, useAccount, useVenue, type AccountEvent, type Leg } from "@/lib/client";
 import { cx } from "@/lib/cx";
 import { ASSETS, rollCeiling, type Asset } from "@/lib/engine/params";
@@ -22,6 +24,9 @@ export function PortfolioView() {
   const [busy, setBusy] = useState<string | null>(null);
   const [amount, setAmount] = useState("100");
   const [error, setError] = useState<string | null>(null);
+  // Close asks first (what it will do), then says what it did (E2E run 3: F2, F8)
+  const [confirming, setConfirming] = useState<Asset | null>(null);
+  const [closed, setClosed] = useState<string | null>(null);
 
   // (set at the click itself, before React re-renders the disabled button: a double click cannot send twice)
   const sending = useRef(false);
@@ -126,6 +131,11 @@ export function PortfolioView() {
 
       {/* positions */}
       <SectionHead title="Positions" />
+      {closed && (
+        <div className="mb-5">
+          <ClosedNote text={closed} onDismiss={() => setClosed(null)} />
+        </div>
+      )}
       {wait ? (
         <SkelRows rows={2} cols={["9ch", "7ch", "5ch", "5ch", "6ch", "5ch"]} row="grid h-[72px] grid-cols-6 items-center gap-x-6 border-b border-rule" label={null} />
       ) : positions.length === 0 ? (
@@ -151,7 +161,7 @@ export function PortfolioView() {
                 const cur = venue.price[p.asset];
                 const liq = s.liquidation[p.asset];
                 const covered = protectionOf(account, p.asset).length > 0;
-                return (
+                return [
                   <tr key={p.asset} className="border-b border-rule align-baseline">
                     <td className="py-4 pr-6">
                       <span className="text-[17px] font-medium tracking-[-0.02em] text-fg">
@@ -170,18 +180,29 @@ export function PortfolioView() {
                       {p.bareLiquidation !== null && covered && <span className="mt-1 block text-[13px] text-fg-2">{fmtPrice(p.asset, p.bareLiquidation)} without protection</span>}
                     </td>
                     <td className="py-4 text-right">
-                      <Button variant="line" small onClick={() => run(p.asset, () => client.close(p.asset))} disabled={busy === p.asset}>
-                        {busy === p.asset ? (
-                          <>
-                            Closing <CandleLoader label={null} size={12} className="ml-2" />
-                          </>
-                        ) : (
-                          "Close"
-                        )}
+                      <Button variant="line" small onClick={() => setConfirming(p.asset)} disabled={busy !== null || confirming === p.asset}>
+                        Close
                       </Button>
                     </td>
-                  </tr>
-                );
+                  </tr>,
+                  confirming === p.asset && (
+                    <tr key={`${p.asset}-close`} className="border-b border-rule">
+                      <td colSpan={7} className="pb-5">
+                        <CloseConfirm
+                          plan={closePlan(account, venue, p.asset)!}
+                          busy={busy === p.asset}
+                          onConfirm={() =>
+                            run(p.asset, async () => {
+                              setClosed((await client.close(p.asset)).text);
+                              setConfirming(null);
+                            })
+                          }
+                          onCancel={() => setConfirming(null)}
+                        />
+                      </td>
+                    </tr>
+                  ),
+                ];
               })}
             </tbody>
           </table>

@@ -103,12 +103,15 @@ export type Health = {
  *                      it was due. A market is settled with the first oracle price published at or after its time,
  *                      and the feeds this runs on post about once a minute, so 30 to 70 s after the time is the
  *                      ordinary case and none of the keeper's doing. A settlement is late only once such a price
- *                      has been there for 45 s (`settleableSince`: when this browser first saw the oracle's price
- *                      at or past the market's time) and the market is still not settled. Until a price exists the
- *                      keeper has missed nothing. (It was "one minute after the time", which cried wolf: 3 Dec.)
+ *                      has been there for 120 s (`settleableSince`: when this browser first saw the oracle's price
+ *                      at or past the market's time), the program's own line for a late settlement, and the market
+ *                      is still not settled. Until a price exists the keeper has missed nothing. (It was "one minute
+ *                      after the time", then 45 s after the price: both cried wolf on 3 Dec, the second on most
+ *                      10-minute expiries, since the keeper's tick and this page's 30 s read of the books it does not
+ *                      hold come on top.)
  * Nothing here blocks anything: deposits, closes and withdrawals do not depend on the keeper or the market maker.
  */
-export const SETTLE_GRACE_SEC = 45;
+export const SETTLE_GRACE_SEC = 120;
 export function health(perps: readonly { asset: Asset; bids: number; asks: number; lastFundingTs: number }[], outcomes: readonly { expiry: number; active: boolean; settleableSince?: number | null }[], nowSec: number): Health {
   const liquidityPaused = perps.filter((p) => p.bids === 0 || p.asks === 0).map((p) => p.asset);
   const late: number[] = [];

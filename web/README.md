@@ -197,7 +197,13 @@ and `ABHAYA_FEE_PAYER_SECRET`.
     minute and just after a send, and each transaction once per device; a browser with nothing kept rebuilt the test
     wallet's 12 transactions in under 8 s for 22 calls. A line this browser writes for a transaction it has just sent
     is shown until the chain's own line for it arrives.
-  - Closing is two transactions: the close, then a withdraw of what is free (the amount is only known after the close).
+  - Close asks first and says what it will do (E2E run 3, F2): the position sold to the book; each protection leg sold
+    back where someone bids for it, or kept under Contracts (still paying if the price ends past its strike) when nobody
+    does; auto-renew stopped; nothing withdrawn. It is one transaction. The result says what became of the protection
+    ("Sold 40 of 200 protection contracts; 160 kept, under Contracts", F8) and offers taking the free cash out as its
+    own step; a withdrawal of everything from an account that holds nothing else takes the balance to the last
+    micro-dollar, so no dust is left (`src/lib/client/closePlan.ts`, `src/components/trade/CloseFlow.tsx`). Checked on
+    devnet: one transaction for the close, then the withdrawal when asked. The mock client follows the same rules.
   - The ticket offers only protection rungs on the keeper's current ladder (`isActiveRung` from `@abhaya/shared`: the
     ones the market maker quotes); a rung left behind by a re-laid ladder shows in Portfolio if held, never on the ticket.
   - Program v0.5: a resting order may carry a time after which it cannot fill. Every book the app reads leaves such
@@ -227,12 +233,18 @@ and `ABHAYA_FEE_PAYER_SECRET`.
     minutes) and shares requests in flight, so visitors at the same time cost about what one does: three idle tabs
     together sent 33 calls upstream in 180 s, the same as one alone, with 66 answered from memory. A read made just
     after a transaction asks past that memory. The landing's live price is read only while it is on screen.
+  - The first price on Trade waits only for the config (the oracle's address) and one read of the oracle, never for the
+    scan of every market or the relay's key (E2E run 3, F4: a cold page once waited 40 s behind them). The config's
+    figures are kept in this browser and read again in the background, so a page opened again asks for the price at
+    once. Measured on a production build: 2.1 s on a server's very first request, 0.5 to 0.8 s for a new browser,
+    0.3 s for a browser that has been here before (it was 2.2 to 3.1 s on production, every time).
   - Upkeep banners come from accounts only (`health` in `src/lib/client/view.ts`): "Liquidity paused" when a perp book
     has had no live quote on a side for twenty seconds (a quote refresh is not a pause), "Keeper delayed since HH:MM"
-    for what the keeper has actually missed: funding three minutes overdue, or a market still open 45 s after the
-    oracle has had a price at or past its time (the feeds post about once a minute, so a settlement 30 to 70 s after
-    the time is ordinary and is not called late; until 3 Dec 2026 the banner went up a minute after the time whether
-    or not a price existed). They never block closing or withdrawing.
+    for what the keeper has actually missed: funding three minutes overdue, or a market still open 120 s after the
+    oracle has had a price at or past its time, the program's own line for a late settlement (the feeds post about
+    once a minute, so a settlement 30 to 70 s after the time is ordinary and is not called late; on 3 Dec 2026 the
+    banner went up a minute after the time whether or not a price existed, then 45 s after the price, which still
+    fired on most 10-minute expiries). They never block closing or withdrawing.
   - What became of a settled contract is read back from the chain, so it is in the history whether or not this
     browser was open when the keeper paid it out, and after the market account has been closed: the account's own
     transactions hold the program's `Claimed` event (what was paid, and the transaction the line links to), the

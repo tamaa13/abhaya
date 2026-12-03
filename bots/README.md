@@ -81,6 +81,7 @@ What happens when a piece fails, what covers it today, and what is still exposed
 |---|---|---|
 | A service crashes | `scripts/svc-run.sh` restarts it (5 s backoff, doubling to 5 min). The watchdog sends `ALERT <svc> down` after 5 min. | A crash loop is only alerted, not fixed. |
 | A service hangs (alive but idle) | Watchdog: `keeper stale` (no tick for 5 min), `mm stale` (no quote tx for 5 min), `health stale`. | No automatic kill; restart by hand (`svc.sh restart <svc>`). |
+| Some books lose their quotes while the MM looks healthy | The MM sends in priority order (perps and books in their last 15 min, then quotes about to expire or never placed, then price changes), so no book starves. The MM reports books whose quotes lapsed (`mm books-expired`). The watchdog also reads the books on-chain every 60 s and alerts when an active protection rung (> 15 min to expiry) or an hourly rung (> 3 min) has had no live ask for 5 min (`books protection-no-ask`, `books hourly-no-ask`). | See the incident below. |
 | The Mac sleeps, loses network or shuts down | Nothing on this machine. After a reboot, `svc.sh start`. With a second machine, the standby keeper and MM below cover it. The MM's quotes expire on their own (180 s perps, 600 s outcome books; program v0.5). | Until then: no settlements (they settle on return, with the program's `late` flag, at the price the sponsored account holds then), no liquidations (losses can grow into bad debt, resolved by `resolve_bankruptcy`), no rolls (protection lapses), no alerts (the watchdog runs on the same Mac). |
 | Keeper down, standby keeper on another machine | `--role standby`: the same actions 15–30 s later, so a live primary wins. Every action is idempotent on-chain, and duplicates fail in preflight (`src/lib/txErrors.ts`: logged as "already done", 60 s backoff). Live test: a standby beside the primary for 5.5 min, every duplicate failed in preflight. | A same-slot race can still land two transactions; the second fails on-chain for one fee (5,000 lamports). |
 | MM down, standby MM on another machine | `MM_ROLE=standby` quotes from its own sub-accounts once the primary's perp heartbeat (order ids re-placed at least every 60 s) has been silent for 120 s, and steps down when the primary is back. Localnet kill -9 test: took over at +120 s, stepped down 3 s after the primary restarted. | Up to ~3 min without fresh quotes. Since program v0.5 (2 Dec, 17:29Z) every quote carries `expires_at`, so a dead MM's quotes stop filling on their own: perps after 180 s, outcome books after 600 s. The keeper prunes them every 5 min (`prune_expired`). The standby quotes perps only by default (its own outcome sub-accounts cost rent). |
@@ -92,6 +93,14 @@ What happens when a piece fails, what covers it today, and what is still exposed
 | An auto-roll can't fill or costs more than the cap | The MM rests a roll-close quote at 94% of model; retried every tick until T − 5 min; `RollSkipped` shown in the web; `roll lapsed` logged; skip rate reported. | If the cap is below the new leg's cost, the protection lapses and the old leg settles normally. |
 | Program upgrade changes an interface | Both IDLs are vendored and selected by `ABHAYA_IFACE`. Tested on localnet against the exact build first; flipped and restarted at the upgrade (v0.4: keeper back 29 s after). | Brief gap during the restart. |
 
+**Incident, 2 Dec 2026, ~18:11–18:22Z: no protection on offer for ~11 minutes.**
+- **What happened:** every SOL protection rung (daily and weekly) showed no live ask. ab-web saw it from the Trade ticket; the watchdog did not alert.
+- **Cause:** the per-tick requote budget added at 18:01Z (`4eaf6f3`) served books in expiry order. The near-money hourly books change on almost every oracle update, so they used the whole budget every tick. The protection books never got their refresh, and their 600 s quotes (program v0.5 expiry) lapsed while the MM still counted them as placed.
+- **Mitigation:** at 18:20Z the budget was raised to 60 and the MM restarted.
+- **Fix:** at 18:22Z the tick began sending in priority order (`ad87125`, with a regression test that fails under the old ordering).
+- **Detection added:** `7d40b7c` (the MM reports lapsed books) and `e919b69` (the watchdog reads the books on-chain; a replay test of this incident raises one ALERT at +6 min).
+- **What the earlier checks missed:** the 18:01Z change had a test for near-expiry freshness but none for starvation, and the 18:13Z audit only looked at hourly rungs.
+
 ## RPC and credit budget (devnet)
 
 - **Reads and confirmations** go to the public `api.devnet.solana.com` (`SOLANA_RPC_URL`), with retries. They cost no Helius credits.
@@ -101,13 +110,13 @@ What happens when a piece fails, what covers it today, and what is still exposed
 - **Helius free plan:** 1M credits/month, 1 `sendTransaction`/s, shared with web and program. Standard calls cost 1 credit and `getProgramAccounts` 10 ([credits](https://www.helius.dev/docs/billing/credits), [pricing](https://www.helius.dev/pricing)).
 - **PM budget for the bots:** ~80k credits/day.
 
-| service | send pacing (`SEND_TPS`) | worst case / day | expected / day |
+| service | send pacing (`SEND_TPS`) | ceiling / day | measured (2 Dec 2026, 17:08–18:08Z, from chain) |
 |---|---|---|---|
-| mm | 0.4 tx/s | 34,560 | ~10–25k (requotes only on change; outcome ≥30 s, perp ≥10 s apart) |
-| keeper | 0.2 tx/s | 17,280 | ~300 (listing, settle, claim, close, funding, liquidations) |
-| vol | 0.05 tx/s | 4,320 | ~50 |
-| **total** | 0.65 tx/s | **56k** | **~10–25k** |
+| mm | 0.4 tx/s | 34,560 | 1,306 tx/h ≈ 31,000/day: near-money books requote on most oracle updates, expiring quotes are refreshed (program v0.5), and the hour includes three MM restarts |
+| keeper + vol (one key) | 0.2 + 0.05 tx/s | 21,600 | 33 tx/h ≈ 800/day (vol: 2 of them, σ hourly) |
+| **total** | 0.65 tx/s | **56k** | **≈ 32k/day**, within the 80k budget |
 
+The earlier estimate here (10–25k/day) predates the failover heartbeat, quote expiry, auto-roll retries, pruning and re-centring; the MM now runs close to its pacing ceiling.
 Leaving ~0.35 tx/s of the shared 1/s for ab-web's relay. Public-RPC load from the bots is kept low with batched reads (`getMultipleAccounts` prefetch), a keeper tick of 30 s and an MM tick of 20 s.
 
 ## Localnet end-to-end
@@ -185,7 +194,14 @@ node scripts/localnet/crash.ts SOL                     # admin repoints SOL to t
 - The keeper **lists that market** from 30 minutes before the window opens, even if the ladder would not list that strike. A Predict target lists its hour's whole ladder with it. The keeper and the MM never close or pull a market that an open auto-roll leg will roll into.
 - The program enforces the user's cap, contracts ≤ the old size, and a close price ≥ 90% of the expiring leg's model value. The keeper sets that close at 92% of the same model; if the program still refuses, it rolls without selling the old leg, which then settles and is claimed.
 - **The MM makes the close clear that floor** (PM decision A, 2 Dec 2026). From 2 minutes before the roll window it rests a bid (YES holders) or an ask (NO holders) on the expiring market, for exactly the opted-in size, at 94% of model (`src/lib/rollPrice.ts`, `rollCloseQuotes` in `src/mm/quotes.ts`). Without it, the MM's normal bid on an at-the-money leg 30 minutes before expiry sat at 82% of model (0.43 vs 0.522), the close found no buyer, and the first live roll was skipped: estimated premium 6.10 above the user's cap of 5.00. With it, the same leg rolled on the next attempt for a net premium of 0.90 ([`PzDukp1Z…`](https://explorer.solana.com/tx/PzDukp1ZWFz6LoiHiSFyyMmezXWHEYEA15TAfrXt48Sri81JZPK7Xw4TewNDxYxBf7HRXFppFbwfwdnyjbjFA6S?cluster=devnet), 16:36Z). The cost to the MM is at most ~6–10% of the leg's model value.
-- **Retries:** a RollSkipped is retried on every tick until T − 5 min (at most half the window). Each attempt is logged with its reason and premiums (`roll skipped …`); when the retries run out, `roll lapsed: protection did not renew` is logged. Hourly `roll stats` lines carry the counters. ab-web shows RollSkipped to the user ("Protection didn't renew: cost 6.10 above your cap 5.00").
+- **6 h window (program v0.5), first live rolls, 3 Dec 2026:** the window for daily markets opened at 03:51:33.75Z (life/4 = 4.14 h; under v0.4 it would have been 07:00Z). The keeper's own scan rolled two legs on its first attempt:
+  - Fxvcj8… 9bD3Qe → CV7TJq, 20/20 contracts, premium $1.60 (cap $8), [`4d3qSbeB…`](https://explorer.solana.com/tx/4d3qSbeBSwHsymsBdGZvaWbqfeMMaC4w8Sit4sU87sKZc19jdqmHE53MxY3mqLVZiqafCyXDUTqXqWcRAVZ8BxDL?cluster=devnet), 03:52:25Z;
+  - AdoxVn… Fs2KzH → 7TRYoK, 16/16, premium $0.16 (cap $5), [`3zN4b475…`](https://explorer.solana.com/tx/3zN4b475b9zu7HtYh6sfWKDX8D5VaXSEJF2uJ8XZCxknB13ooLnvUV3azsydWJHBW3bZTGZT5AChYc1hzhaE3A7Z?cluster=devnet), 03:52:13Z.
+
+  The opt-in moved to the new legs (on-chain roll caps $8 and $5). Three other legs skip as expected:
+  - two lack free collateral: $0.019 and $0.014 against net premiums of $0.16 and $0.96, which already include the old leg's sale;
+  - one is $9.63 against a $9.55 cap.
+- **Retries:** a RollSkipped is retried until T − 5 min (at most half the window). Skips that won't change by themselves soon (premium above the cap, not enough free collateral) back off to one attempt every 5 min, and go back to every tick in the last 30 min before T − 5 min. "Not fillable" is retried every tick. Each attempt is a landed `roll_protection` transaction (5,000 lamports, 1 Helius send), so for one such leg in a 6 h window this is ~120 attempts instead of ~655. Each attempt is logged with its reason and premiums (`roll skipped …`); when the retries run out, `roll lapsed: protection did not renew` is logged. Hourly `roll stats` lines carry the counters. ab-web shows RollSkipped to the user ("Protection didn't renew: cost 6.10 above your cap 5.00").
 
 **Auto-roll skip rate (PM: 24 h from 2 Dec 2026, 16:30Z)** from `node scripts/roll-report.ts bots/logs/keeper.log --from 2026-12-02T16:30Z`. A leg counts as skipped when it lapses.
 

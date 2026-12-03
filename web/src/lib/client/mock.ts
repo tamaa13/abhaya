@@ -7,6 +7,7 @@
 //   - "Signatures" are labelled mock. Funding is not simulated.
 // The devnet client (./chain.ts) implements the same interface against the program.
 
+import { closePlan, closedText } from "./closePlan";
 import { seriesPeriodSeconds } from "@abhaya/shared";
 import { ASSETS, LIQ_FEE, MAX_LEGS, TAKER_FEE, rollCeiling, type Asset } from "@/lib/engine/params";
 import { PROTECT_SERIES, rollWindow } from "@/lib/engine/quote";
@@ -150,6 +151,7 @@ async function close(asset: Asset): Promise<Receipt> {
   const px = v.price[asset];
   if (!p || !px) throw new Error("Nothing to close.");
   const long = p.size > 0;
+  const plan = closePlan(state, v, asset);
   const book = v.perpBook(asset);
   const levels = long ? book.bids : book.asks;
   const qty = Math.abs(p.size);
@@ -176,15 +178,13 @@ async function close(asset: Asset): Promise<Receipt> {
   legs = legs.map((l) => (covering.some((c) => c.market.id === l.market.id) ? { ...l, roll: undefined, skipped: undefined } : l));
   const perps = { ...state.perps };
   delete perps[asset];
-  let next: AccountState = { ...state, collateral: state.collateral + pnl - fee + sold, perps, legs };
-  const back = summarize(next, v).withdrawable;
-  next = { ...next, collateral: next.collateral - back, wallet: next.wallet + back };
+  // (as on devnet: nothing is withdrawn by the close; the cash stays in the account)
+  const next: AccountState = { ...state, collateral: state.collateral + pnl - fee + sold, perps, legs };
   const sig = mockSig();
   const events = [ev("close", `${asset} ${long ? "long" : "short"} closed at ${fmtPrice(asset, exit)}. Result ${usd(pnl - fee, true)} after fees.`, sig)];
   if (covering.length) events.push(ev("close", kept ? `Its protection had no buyer on the book. It stays until it ends and will not renew.` : `Its protection was sold for ${usd(sold, true)}.`, sig));
-  if (back > 0.005) events.push(ev("withdraw", `${usd(back, true)} returned to your wallet.`, sig));
   set(withEvents(next, events));
-  return { sig, text: "Position closed" };
+  return { sig, text: plan ? closedText(plan, next.legs) : `${asset} ${long ? "long" : "short"} closed.` };
 }
 
 async function buyOutcome(o: OutcomeOrder): Promise<Receipt> {

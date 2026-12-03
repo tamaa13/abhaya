@@ -655,6 +655,10 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
       return (((await getConfig(5_000)).assets as Rec[])[assetId(asset)]!.oracle as PublicKey).toBase58();
     },
 
+    async oracleMaxAgeSec(asset: Asset) {
+      return Number((await assetCfg(assetId(asset))).max_oracle_age_sec as number | bigint);
+    },
+
     async getSigma(asset) {
       return ((await assetCfg(assetId(asset))).sigma_bps as number) / 1e4;
     },
@@ -820,7 +824,7 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
       return Promise.all(accs.map((a) => toSnapshot(a.pubkey, decodeUserAccount(a.data))));
     },
 
-    async liquidate(address) {
+    async liquidate(address, lopts?: { priority?: boolean }) {
       const keeper = need(o.keeper, 'keeper');
       const target = new PublicKey(address);
       const liquidator = await ensureSub(keeper, 1, o.liquidatorUsdc ?? 20_000);
@@ -855,7 +859,7 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
                 .remainingAccounts([...remaining.values()])
                 .instruction();
         try {
-          sigs.push(await send([ix], [keeper], 1_000_000));
+          sigs.push(await send([ix], [keeper], 1_000_000, lopts?.priority === true));
         } catch (e) {
           const msg = e instanceof Error ? e.message : String(e);
           if (sigs.length && /0x1783|6019|NotLiquidatable/.test(msg)) break; // healthy again

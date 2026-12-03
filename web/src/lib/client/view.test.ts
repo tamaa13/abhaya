@@ -20,8 +20,11 @@ test("upkeep, from accounts only: liquidity paused when a perp book has no quote
   // the ordinary case: the price came 65 s after the time, and the keeper has had it for 13 s
   assert.equal(health([ok], [{ expiry: now - 78, active: true, settleableSince: now - 13 }], now).keeperDelayedSince, null);
   assert.equal(health([ok], [{ expiry: now - 110, active: true, settleableSince: now - 45 }], now).keeperDelayedSince, null);
-  // the price has been there for 46 s and the market is still open: late, since the market's time
-  assert.equal(health([ok], [{ expiry: now - 111, active: true, settleableSince: now - 46 }, { expiry: now - 5000, active: false, settleableSince: now - 4990 }], now).keeperDelayedSince, now - 111);
+  // a 10-minute contract settled 70 s after its time, seen on the next read of its book: not late (ab-program, 3 Dec)
+  assert.equal(health([ok], [{ expiry: now - 100, active: true, settleableSince: now - 90 }], now).keeperDelayedSince, null);
+  assert.equal(health([ok], [{ expiry: now - 185, active: true, settleableSince: now - 120 }], now).keeperDelayedSince, null);
+  // the price has been there for 121 s and the market is still open: late, since the market's time
+  assert.equal(health([ok], [{ expiry: now - 186, active: true, settleableSince: now - 121 }, { expiry: now - 5000, active: false, settleableSince: now - 4990 }], now).keeperDelayedSince, now - 186);
   assert.equal(health([{ ...ok, lastFundingTs: now - 3600 - 600 }], [{ expiry: now - 900, active: true, settleableSince: now - 800 }], now).keeperDelayedSince, now - 900);
 });
 

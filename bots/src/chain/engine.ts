@@ -146,6 +146,8 @@ export interface Engine {
   /** The price account the program reads for `asset` (Config.assets[a].oracle). */
   oracleAccount(asset: Asset): Promise<string>;
 
+  /** The program's oracle max age for `asset` (Config.assets[a].max_oracle_age_sec). */
+  oracleMaxAgeSec?(asset: Asset): Promise<number>;
   /** σ per asset (and series), written by the vol updater. */
   getSigma(asset: Asset): Promise<number>;
   /** σ and when the keeper last set it on-chain (null = never / unknown). */
@@ -179,7 +181,8 @@ export interface Engine {
   listAccounts(opts?: { all?: boolean }): Promise<AccountSnapshot[]>;
   /** The keeper key's SOL balance (rent float + fees), if this engine has one. */
   keeperBalance?(): Promise<number>;
-  liquidate(accountAddress: string): Promise<string>;
+  /** `priority`: skip the send pacing queue (the liquidation watcher). */
+  liquidate(accountAddress: string, opts?: { priority?: boolean }): Promise<string>;
   /** MM failover: the primary MM's resting perp order ids (its heartbeat), read fresh. */
   primaryHeartbeat?(): Promise<{ orderIds: string[] }>;
   /** v0.4: resolve a liquidated account whose cash is short (no-op otherwise; null). */

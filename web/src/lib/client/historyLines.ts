@@ -165,7 +165,9 @@ export function historyLines(txs: readonly HistTx[], ctx: HistoryCtx): HistoryOu
       else if (net > 0 && before >= 0) s = `Bought ${n} Yes on ${name(m)} ${paid(yes)}.`;
       else if (net < 0 && before > 0)
         s = protective.has(m)
-          ? `Sold ${n} of ${before} protection contracts (${name(m)}) ${paid(yes)}${after > 0 ? `; ${after} kept, under Contracts` : ""}.`
+          ? after > 0
+            ? `Sold ${n} of ${before} protection contracts (${name(m)}) ${paid(yes)}; ${after} kept, under Contracts.`
+            : `Sold its ${n} protection contracts (${name(m)}) back ${paid(yes)}.`
           : `Sold ${n} Yes on ${name(m)} ${paid(yes)}${after > 0 ? `; ${after} kept` : ""}.`;
       else if (net < 0) s = `Bought ${n} No on ${name(m)} ${paid(1 - yes)}.`;
       else s = `Sold ${n} No on ${name(m)} ${paid(1 - yes)}.`;
