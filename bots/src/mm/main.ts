@@ -49,6 +49,9 @@ process.on('SIGINT', () => (stop = true));
 process.on('SIGTERM', () => (stop = true));
 let markets: Market[] = [];
 let marketsAt = 0;
+// The program's oracle max age per asset (Config), refreshed with the market list: the MM never
+// places quotes on a price the program would refuse (SOL 90 s, BTC 120 s on 3 Dec).
+const maxPriceAge: Partial<Record<Asset, number>> = {};
 // Failover (PM): MM_ROLE=standby quotes from its OWN sub-accounts only while the primary's
 // heartbeat (its perp order ids, re-placed at least every HEARTBEAT_SEC) has been silent for
 // STALE_SEC, and steps down (cancels its quotes) when the primary is back.
@@ -72,6 +75,10 @@ while (!stop) {
     if (started - marketsAt > MARKETS_REFRESH_MS) {
       markets = (await engine.listMarkets()).filter(inScope);
       marketsAt = started;
+      for (const a of ASSETS) {
+        const v = await engine.oracleMaxAgeSec?.(a).catch(() => undefined);
+        if (v && v > 0) maxPriceAge[a] = v;
+      }
     }
     const wall = Math.floor(started / 1000);
     if (standby) {
@@ -89,7 +96,7 @@ while (!stop) {
       }
     }
     const r = await mmTick(
-      { engine, prices, log, assets: ASSETS, clock: () => Math.floor(Date.now() / 1000), minRequoteSec: MIN_REQUOTE, ...(standby ? {} : { heartbeatSec: HEARTBEAT_SEC }), ...(QUOTE_TTL ? { quoteTtlSec: QUOTE_TTL } : {}), maxRequotesPerTick: Number(process.env.MM_MAX_REQUOTES_PER_TICK ?? 10) },
+      { engine, prices, log, assets: ASSETS, clock: () => Math.floor(Date.now() / 1000), minRequoteSec: MIN_REQUOTE, maxPriceAge, ...(standby ? {} : { heartbeatSec: HEARTBEAT_SEC }), ...(QUOTE_TTL ? { quoteTtlSec: QUOTE_TTL } : {}), maxRequotesPerTick: Number(process.env.MM_MAX_REQUOTES_PER_TICK ?? 10) },
       state,
       wall,
       markets,

@@ -35,6 +35,10 @@ export interface MmDeps {
   quoteTtlSec?: { perp: number; outcome: number; near?: number };
   /** Non-urgent requotes per tick (urgent: perps and outcomes in their last 15 min). */
   maxRequotesPerTick?: number;
+  /** Refreshes of expiring/unplaced quotes allowed per tick when many are due (default 30). */
+  catchUpPerTick?: number;
+  /** Stale price: hold resting quotes this long before pulling them (default STALE_HOLD_SEC). */
+  staleHoldSec?: number;
   /** Markets requoted in parallel (default 4). */
   concurrency?: number;
 }
@@ -42,11 +46,29 @@ export interface MmDeps {
 export interface MmState {
   /** expiresAt (v0.5): when these quotes stop filling on-chain. */
   placed: Map<string, { orders: QuoteOrder[]; at: number; expiresAt?: number }>;
+  /** Last price read successfully per asset (a failed read falls back to it while within max age). */
+  lastQuote?: Map<Asset, Quote>;
+  /** Since when each asset's price has been older than the program's max age. */
+  staleSince?: Map<Asset, number>;
 }
 
 export function newMmState(): MmState {
-  return { placed: new Map() };
+  return { placed: new Map(), lastQuote: new Map(), staleSince: new Map() };
 }
+
+/**
+ * Stale price policy (PM, 3 Dec 2026, after 13 short BTC staleness episodes overnight):
+ *   fresh   price age ≤ the program's max_oracle_age_sec (SOL 90 s, BTC 120 s, read from Config):
+ *           quote normally
+ *   hold    older than that for ≤ STALE_HOLD_SEC: place nothing new (the program would refuse it
+ *           anyway) but leave resting quotes alone; they expire on their own (v0.5). Books in their
+ *           last 15 min are still pulled at once (near expiry a stale price is too far off)
+ *   pull    older than that for > STALE_HOLD_SEC: pull the asset's quotes
+ * A failed price READ (e.g. an RPC 429) is not staleness: the last good price is used while it is
+ * within the max age. Before this, one failed read pulled every BTC book (21:39Z on 2 Dec).
+ */
+export const STALE_HOLD_SEC = 300;
+export type PriceMode = 'fresh' | 'hold' | 'pull';
 
 export interface MmReport {
   requoted: number;
@@ -67,15 +89,31 @@ export async function mmTick(d: MmDeps, s: MmState, wallNow: number, markets: re
   if (now === null) return r;
 
   const quotes = new Map<Asset, Quote | null>();
+  const mode = new Map<Asset, PriceMode>();
+  s.lastQuote ??= new Map();
+  s.staleSince ??= new Map();
   for (const a of d.assets) {
+    let q: Quote | undefined;
     try {
-      const q = await d.prices.get(a);
-      quotes.set(a, wallNow - q.publishTime > maxAge[a] ? null : q);
-      if (quotes.get(a) === null) d.log.warn('stale price: pulling quotes', { asset: a, age: wallNow - q.publishTime });
+      q = await d.prices.get(a);
+      s.lastQuote.set(a, q);
     } catch (e) {
-      quotes.set(a, null);
-      r.errors.push(`price ${a}: ${errMsg(e)}`);
+      q = s.lastQuote.get(a); // a failed read is not staleness
+      r.errors.push(`price ${a}: ${errMsg(e)}${q ? ' (using the last good price)' : ''}`);
     }
+    const age = q ? wallNow - q.publishTime : Number.POSITIVE_INFINITY;
+    if (q && age <= maxAge[a]) {
+      quotes.set(a, q);
+      mode.set(a, 'fresh');
+      s.staleSince.delete(a);
+      continue;
+    }
+    quotes.set(a, null);
+    const since = s.staleSince.get(a) ?? wallNow;
+    s.staleSince.set(a, since);
+    const m: PriceMode = wallNow - since > (d.staleHoldSec ?? STALE_HOLD_SEC) ? 'pull' : 'hold';
+    mode.set(a, m);
+    d.log.warn(m === 'pull' ? 'stale price: pulling quotes' : 'stale price: holding quotes (no new placements)', { asset: a, age: Number.isFinite(age) ? age : null, staleFor: wallNow - since });
   }
   const sigma = new Map<Asset, number>();
   for (const a of d.assets) {
@@ -167,6 +205,7 @@ export async function mmTick(d: MmDeps, s: MmState, wallNow: number, markets: re
         const own = await d.engine.ownAccount(m.id);
         const inv = own.perp?.marketId === m.id ? own.perp.size : 0;
         const cfg = d.perpCfg?.[m.asset] ?? DEFAULT_PERP_QUOTES[m.asset];
+        if (!q && mode.get(m.asset) === 'hold') return; // resting quotes stay; they expire on their own
         await apply(m.id, q ? perpQuotes(q.price, q.conf, inv, cfg) : [], minReq.perp, d.heartbeatSec, d.quoteTtlSec?.perp, { urgent: true });
         return;
       }
@@ -190,8 +229,10 @@ export async function mmTick(d: MmDeps, s: MmState, wallNow: number, markets: re
         return;
       }
       const sg = om.sigma ?? sigma.get(om.asset);
+      // Stale price: hold resting quotes (they expire on their own), except near expiry.
+      if (!q && mode.get(om.asset) === 'hold' && om.expiry - now >= 900) return;
       if (!q || sg === undefined) {
-        await apply(om.id, [], 0);
+        await apply(om.id, [], 0, undefined, undefined, { urgent: om.expiry - now < 900 });
         return;
       }
       const own = await d.engine.ownAccount(om.id);
@@ -230,8 +271,12 @@ export async function mmTick(d: MmDeps, s: MmState, wallNow: number, markets: re
   actions.sort((x, y) => x.cls - y.cls || y.age - x.age || (expiryOf.get(x.id) ?? 0) - (expiryOf.get(y.id) ?? 0));
   const urgent = actions.filter((a) => a.cls === 0);
   const rest = actions.filter((a) => a.cls !== 0);
-  const go = [...urgent, ...rest.slice(0, budget)];
-  if (rest.length > budget) r.deferred = rest.length - budget;
+  // Catch-up: after a long gap (host asleep, MM restart) many books need a refresh at once. Let up
+  // to CATCH_UP refreshes through per tick so protection books come back in a tick or two.
+  const refreshes = rest.filter((a) => a.cls === 1).length;
+  const allowed = Math.max(budget, Math.min(d.catchUpPerTick ?? 30, refreshes));
+  const go = [...urgent, ...rest.slice(0, allowed)];
+  if (rest.length > allowed) r.deferred = rest.length - allowed;
   for (let i = 0; i < go.length; i += conc) await Promise.all(go.slice(i, i + conc).map(exec));
   // Health signal for the watchdog: active books whose quotes lapsed on-chain (the 18:11Z incident).
   // Books inside their last 2 min are expected to be empty and don't count.

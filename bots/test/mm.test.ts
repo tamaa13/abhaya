@@ -117,7 +117,7 @@ test('sameQuotes ignores order and clientId', () => {
   assert.ok(!sameQuotes(a, [a[0]!]));
 });
 
-test('mm tick on SimEngine: quotes perps + outcomes, skips unchanged, pulls on stale price and near expiry', async () => {
+test('mm tick on SimEngine: quotes perps + outcomes, skips unchanged, holds then pulls on a stale price, pulls near expiry', async () => {
   const { simEngine } = await import('../src/chain/sim.ts');
   const { mmTick, newMmState } = await import('../src/mm/tick.ts');
   const quiet = { debug() {}, info() {}, warn() {}, error() {} };
@@ -141,10 +141,15 @@ test('mm tick on SimEngine: quotes perps + outcomes, skips unchanged, pulls on s
   const r2 = await mmTick(deps, state, now + 1, markets);
   assert.equal(r2.requoted, 0);
   assert.equal(r2.skipped, 4);
-  // stale SOL price → SOL perp + SOL outcomes pulled, BTC stays
+  // stale SOL price → hold: resting SOL quotes stay (they expire on their own), nothing new is placed
   publish = now - 1000;
-  const r3 = await mmTick({ ...deps, prices: { get: async (a) => ({ ...(await prices.get(a)), publishTime: a === 'SOL' ? now - 1000 : now }) } }, state, now + 20, markets);
-  assert.equal(r3.pulled, 3);
+  const stale = { ...deps, prices: { get: async (a: 'SOL' | 'BTC') => ({ ...(await prices.get(a)), publishTime: a === 'SOL' ? now - 1000 : now }) } };
+  const r3 = await mmTick(stale, state, now + 20, markets);
+  assert.equal(r3.pulled, 0, 'held');
+  assert.ok((await engine.getBook('SOL-above-72-' + T)).bids.length > 0, 'resting quotes still there');
+  // still stale after 5 min → SOL perp + SOL outcomes pulled, BTC stays
+  const r3b = await mmTick(stale, state, now + 20 + 301, markets);
+  assert.equal(r3b.pulled, 3);
   // fresh again, 20 s before expiry → outcomes stay pulled, SOL perp requoted
   publish = T - 20;
   now = T - 20;
@@ -364,7 +369,7 @@ test('per-tick budget: perps and near-expiry books always requoted, the rest def
   ]);
   const prices = { get: async (a: 'SOL' | 'BTC') => ({ price: a === 'SOL' ? 72.06 : 59750, conf: 0.02, publishTime: t0, source: 'sponsored' as const }) };
   const ms = await engine.listMarkets();
-  const deps = { engine, prices, log: quiet, assets: ['SOL', 'BTC'] as const, clock: () => t0, quoteTtlSec: { perp: 180, outcome: 600 }, maxRequotesPerTick: 2, concurrency: 1 };
+  const deps = { engine, prices, log: quiet, assets: ['SOL', 'BTC'] as const, clock: () => t0, quoteTtlSec: { perp: 180, outcome: 600 }, maxRequotesPerTick: 2, catchUpPerTick: 0, concurrency: 1 };
   const r = await mmTick(deps, newMmState(), t0, ms);
   assert.equal(r.requoted, 2 + 1 + 2, 'both perps + the urgent hourly + 2 of the 5 weekly rungs');
   assert.equal(r.deferred, 3);
@@ -411,7 +416,7 @@ test('the MM reports active books whose quotes lapsed (watchdog signal); 0 while
   let wall = t0;
   const prices = { get: async (a: 'SOL' | 'BTC') => ({ price: a === 'SOL' ? 72 : 59750, conf: 0.02, publishTime: wall, source: 'sponsored' as const }) };
   const st = newMmState();
-  const deps = (b: number) => ({ engine, prices, log: quiet, assets: ['SOL'] as const, clock: () => wall, quoteTtlSec: { perp: 180, outcome: 600 }, maxRequotesPerTick: b });
+  const deps = (b: number) => ({ engine, prices, log: quiet, assets: ['SOL'] as const, clock: () => wall, quoteTtlSec: { perp: 180, outcome: 600 }, maxRequotesPerTick: b, catchUpPerTick: 0 });
   assert.equal((await mmTick(deps(10), st, wall, ms)).expiredBooks, 0);
   wall = t0 + 601;
   assert.equal((await mmTick(deps(0), st, wall, ms)).expiredBooks, 3, 'budget 0: nothing refreshed, all three lapsed');
@@ -431,4 +436,31 @@ test('regression (2 Dec 18:53Z): quote expiry counts from the send, not the tick
   // the send happens 50 s after the tick started (pacing queue)
   await mmTick({ engine, prices, log: quiet, assets: ['SOL'] as const, clock: () => t0 + 50, quoteTtlSec: { perp: 180, outcome: 600, near: 150 } }, newMmState(), t0, ms);
   assert.equal(engine.quoteExpiry(ms[0]!.id), Math.min(t0 + 50 + 150, t0 + 420 - 120), 'min(send + 150, T − 120)');
+});
+
+test('a failed price read is not staleness: the last good price is used and nothing is pulled; catch-up lets many refreshes through after a gap', async () => {
+  const { simEngine } = await import('../src/chain/sim.ts');
+  const { mmTick, newMmState } = await import('../src/mm/tick.ts');
+  const quiet = { debug() {}, info() {}, warn() {}, error() {} };
+  const t0 = Date.UTC(2026, 11, 3, 1, 0) / 1000;
+  const engine = simEngine({ now: () => t0 });
+  await engine.createOutcomeMarkets([59.2, 59.4, 59.6, 59.8, 60, 60.2].map((k) => ({ asset: 'BTC' as const, side: 'above' as const, strike: k * 1000, expiry: t0 + 3 * 3600, series: 'predict-hourly' as const })));
+  const ms = await engine.listMarkets();
+  let fail = false;
+  let wall = t0;
+  const prices = {
+    get: async (a: 'SOL' | 'BTC') => {
+      if (fail && a === 'BTC') throw new Error('failed to get info about account 4cSM2e6r…: 429 Too Many Requests');
+      return { price: a === 'SOL' ? 72 : 59700, conf: 0.02, publishTime: wall, source: 'sponsored' as const };
+    },
+  };
+  const st = newMmState();
+  const deps = { engine, prices, log: quiet, assets: ['SOL', 'BTC'] as const, clock: () => wall, quoteTtlSec: { perp: 180, outcome: 600 }, maxRequotesPerTick: 2 };
+  const r1 = await mmTick(deps, st, wall, ms);
+  assert.equal(r1.requoted, 2 + 6, 'perps + all 6 unplaced books in one tick (catch-up)');
+  fail = true;
+  wall = t0 + 30;
+  const r2 = await mmTick(deps, st, wall, ms);
+  assert.equal(r2.pulled, 0, 'one failed BTC read pulled nothing (before: every BTC book)');
+  assert.ok(r2.errors.some((e) => e.includes('using the last good price')));
 });

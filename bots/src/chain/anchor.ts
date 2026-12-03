@@ -655,6 +655,10 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
       return (((await getConfig(5_000)).assets as Rec[])[assetId(asset)]!.oracle as PublicKey).toBase58();
     },
 
+    async oracleMaxAgeSec(asset: Asset) {
+      return Number((await assetCfg(assetId(asset))).max_oracle_age_sec as number | bigint);
+    },
+
     async getSigma(asset) {
       return ((await assetCfg(assetId(asset))).sigma_bps as number) / 1e4;
     },
