@@ -17,6 +17,7 @@ import { depth, take, topOf, walk, type Level, type OutcomeMarket } from "@/lib/
 import { liquidationPrice, margin, type Portfolio } from "./margin";
 import { yesFairValue } from "./model";
 import { ASSET_INFO, BUFFER, COST_CAP, DAY_S, plainCap, protectedCap, type Asset } from "./params";
+import { payOf, type Pay } from "./money";
 
 export type Side = "long" | "short";
 
@@ -105,14 +106,22 @@ export type Quote = {
   best: Protection | null;
   /** strikes are listed but none has anything on offer (their books hold no live ask): protection cannot be bought right now */
   dry: boolean;
-  /** USDC this order takes: posted margin + buffer + fee + spread (+ protection) */
+  /** USDC this order takes: posted margin + buffer + fee + spread (+ protection), in whole cents (lib/engine/money) */
   need: { without: number; with: number };
-  /** of which from the wallet, after what is already free in the margin account */
+  /** of which from the wallet, after what is already free in the margin account: what the transaction deposits */
   deposit: { without: number; with: number };
+  /** the same, part by part, each in whole cents: what the ticket lists, summing to `need` and to `deposit` */
+  pay: { without: Pay; with: Pay };
 };
 
 const EPS = 1e-9;
 export const PROTECT_SERIES: readonly ExpirySeries[] = ["protect-daily", "protect-weekly", "demo-10m"];
+/**
+ * Whether a cost per day says anything about protection of this series: only for the daily and the weekly. A
+ * 10-minute contract's cost "per day" reads as hundreds of percent and means nothing (E2E run 3, F5); it is shown as
+ * its total and its price per contract.
+ */
+export const costPerDayMeans = (series: ExpirySeries) => series === "protect-daily" || series === "protect-weekly";
 
 /** the keeper renews protection in the last tenth of its period (at least two minutes): bots/README.md, "Auto-roll" */
 /** the keeper renews a leg inside the last min(6 h, life / 4) before it ends (program INTERFACE v0.5); life is taken as one period of its series */
@@ -158,7 +167,9 @@ export function quote(t: TicketInput, account: AccountState, v: Venue): Quote | 
    * less than what leaves the account in cash (the fee and the protection's price): the program requires the account's
    * cash to stay at zero or above, whatever the contracts it holds are worth
    */
-  const depositFor = (cost: number) => Math.max(0, posted + buffer + fee + spread + cost - freeBefore, fee + cost - Math.max(0, account.collateral));
+  // (in whole cents, by the one rule the ticket shows and the transaction deposits: lib/engine/money, E2E run 3 F1)
+  const payFor = (cost: number): Pay => payOf({ posted, cost, costs: buffer + fee + spread, free: freeBefore, cashFloor: fee + cost - Math.max(0, account.collateral) });
+  const depositFor = (cost: number) => payFor(cost).deposit;
   /** collateral after the order: what is there, plus the deposit, less the fee and the protection's cost */
   const collateralAfter = (cost: number) => account.collateral + depositFor(cost) - fee - cost;
 
@@ -305,8 +316,8 @@ export function quote(t: TicketInput, account: AccountState, v: Venue): Quote | 
   const byDefault = best && best.fillable && best.contracts > 0 && (mandatory ? best.allowed : best.reached && best.costPerDay <= COST_CAP + 1e-12) ? best : null;
   const chosen = offered.find((o) => o.market.strike === t.strike) ?? byDefault;
 
-  const needWithout = posted + buffer + fee + spread;
-  const needWith = needWithout + (chosen?.cost ?? 0);
+  const payWithout = payFor(0);
+  const payWith = payFor(chosen?.cost ?? 0);
   return {
     asset: t.asset,
     side: t.side,
@@ -329,8 +340,9 @@ export function quote(t: TicketInput, account: AccountState, v: Venue): Quote | 
     with: chosen,
     best,
     dry: options.length > 0 && offered.length === 0,
-    need: { without: needWithout, with: needWith },
-    deposit: { without: depositFor(0), with: depositFor(chosen?.cost ?? 0) },
+    need: { without: payWithout.total, with: payWith.total },
+    deposit: { without: payWithout.deposit, with: payWith.deposit },
+    pay: { without: payWithout, with: payWith },
   };
 }
 

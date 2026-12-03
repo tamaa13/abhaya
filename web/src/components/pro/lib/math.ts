@@ -10,6 +10,7 @@
 
 import type { MarginParams } from "@abhaya/shared";
 import type { Book, Level } from "@/lib/venue/sim";
+import { upCents as upCentsShared } from "@/lib/engine/money";
 
 export type Unit = "asset" | "usdc";
 export type ProSide = "long" | "short";
@@ -127,7 +128,8 @@ export type LimitTicket = {
   reason: string | null;
 };
 
-const upCents = (x: number) => Math.max(0, Math.ceil(x * 100 - 1e-9)) / 100;
+// (the one rounding rule for money that moves, shared with the quote and the transaction builders: E2E run 3, F1)
+const upCents = upCentsShared;
 
 export function limitTicket(i: LimitInput): LimitTicket {
   const notional = i.size * i.price;

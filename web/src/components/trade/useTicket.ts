@@ -68,6 +68,8 @@ export function useTicket(t: TicketState, set: { notional(v: number): void; leve
   const col = q ? (buying && w ? w : q.without) : null;
   const need = q ? (buying ? q.need.with : q.need.without) : 0;
   const deposit = q ? (buying ? q.deposit.with : q.deposit.without) : 0;
+  // what the reader pays, part by part, in whole cents: the ticket lists these and the order deposits `deposit`
+  const pay = q ? (buying ? q.pay.with : q.pay.without) : null;
 
   const levels: Level[] = [];
   if (q?.without.liquidation != null) levels.push({ price: q.without.liquidation, label: "Liq. without", strong: !protect });
@@ -148,5 +150,5 @@ export function useTicket(t: TicketState, set: { notional(v: number): void; leve
       hint: buying ? "One signature opens the position and its protection together." : protect && dry ? "No protection is on offer right now, so this opens the position without it." : tooDear ? "This opens the position without protection." : protect && w ? "At this leverage the position is not liquidated within the engine's range, so there is nothing to protect." : undefined,
     };
 
-  return { venue, account, session, summary: s, px, plain, cap, q, w, buying, tooDear, dry, col, need, deposit, levels, band, action, note, busy, held, opposite, hurt: side === "long" ? ("below" as const) : ("above" as const) };
+  return { venue, account, session, summary: s, px, plain, cap, q, w, buying, tooDear, dry, col, need, deposit, pay, levels, band, action, note, busy, held, opposite, hurt: side === "long" ? ("below" as const) : ("above" as const) };
 }

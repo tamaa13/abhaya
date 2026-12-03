@@ -20,6 +20,7 @@ import { cents, lev, pct, price as fmtPrice, size as fmtSize, usd, when } from "
 import { requestSignIn, SIGN_IN_HINT, useSession } from "@/lib/session";
 import { expiresAt, limitTicket, onTick, reduceOnlySize, restingRate, sizeOf, band, type ExpiryChoice, type ProSide, type Unit } from "./lib/math";
 import { pro, usePro } from "./lib/usePro";
+import { costPerDayMeans } from "@/lib/engine/quote";
 
 type Kind = "market" | "limit";
 const NOTHING = "Nothing filled: the book moved before the block. Nothing changed.";
@@ -307,7 +308,8 @@ export function ProTicket({ asset, pickedPrice }: { asset: Asset; /** a price cl
                   <Label>{side === "long" ? "Below" : "Above"}</Label>
                   <Label className="text-right">Contracts</Label>
                   <Label className="text-right">Cost</Label>
-                  <Label className="text-right">Per day</Label>
+                  {/* (per day only for daily and weekly protection; a 10-minute contract shows its price each: F5) */}
+                  <Label className="text-right">{q.term && !costPerDayMeans(q.term.series) ? "Each" : "Per day"}</Label>
                 </div>
                 {q.options.length === 0 && <p className="py-2 text-[13px] text-fg-3">No protection is listed for this side right now.</p>}
                 {q.options.map((o) => {
@@ -326,7 +328,7 @@ export function ProTicket({ asset, pickedPrice }: { asset: Asset; /** a price cl
                       <span>{fmtPrice(asset, o.market.strike)}</span>
                       <span className="text-right text-fg-2">{none ? "—" : o.contracts}</span>
                       <span className="text-right text-fg-2">{none ? "—" : usd(o.cost, true)}</span>
-                      <span className="text-right text-fg-3">{none ? "—" : pct(o.costPerDay, 2)}</span>
+                      <span className="text-right text-fg-3">{none ? "—" : costPerDayMeans(o.market.series) ? pct(o.costPerDay, 2) : cents(o.avgPrice)}</span>
                     </button>
                   );
                 })}

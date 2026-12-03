@@ -10,6 +10,7 @@ import * as engine from "./margin";
 import * as model from "./model";
 import { BUFFER, COST_CAP, marginParams, plainCap, protectedCap } from "./params";
 import { payoff, quote } from "./quote";
+import { payOf } from "./money";
 
 const NOW = 1_796_220_000; // 2 Dec 2026 13:20 UTC
 const SIGMA = { SOL: 0.737, BTC: 0.582 };
@@ -81,7 +82,9 @@ for (const side of ["long", "short"] as const) {
     assert.equal(w.fills.reduce((s, l) => s + l.size, 0), w.contracts);
     // a fresh account pays everything from the wallet: margin, the price-move buffer, fee, spread, protection
     assert.ok(close(q.buffer, BUFFER * q.notional));
-    assert.ok(close(q.deposit.with, q.posted + q.buffer + q.fee + q.spread + w.cost));
+    // what leaves the wallet is the sum of the parts in whole cents (lib/engine/money, E2E run 3 F1): at most 3¢ over the float sum
+    assert.equal(q.deposit.with, q.pay.with.total);
+    assert.ok(q.deposit.with >= q.posted + q.buffer + q.fee + q.spread + w.cost - 1e-9 && q.deposit.with <= q.posted + q.buffer + q.fee + q.spread + w.cost + 0.03 + 1e-9);
     // one contract fewer does not reach the room target: the count is the fewest
     const fewer = quote({ asset: "SOL", side, notional: 500, leverage: 10, expiry: w.market.expiry, strike: w.market.strike }, EMPTY_ACCOUNT, v)!.with!;
     assert.equal(fewer.contracts, w.contracts);
@@ -143,7 +146,8 @@ test("account summary: equity counts legs at min(model, bid); maintenance equity
   const w = (q.with ?? q.best)!;
   const account: AccountState = {
     ...EMPTY_ACCOUNT,
-    collateral: q.posted + q.buffer + q.spread,
+    // (what the order leaves in the account: the deposit, in whole cents, less the fee and the protection's price)
+    collateral: payOf({ posted: q.posted, cost: w.cost, costs: q.buffer + q.fee + q.spread, free: 0, cashFloor: 0 }).deposit - q.fee - w.cost,
     perps: { SOL: { asset: "SOL", size: q.size, entry: q.entry, openedAt: 0, bareLiquidation: null } },
     legs: [{ market: w.market, qty: w.contracts, cost: w.cost, openedAt: 0 }],
   };
@@ -159,7 +163,10 @@ test("10 Oct 2025: the bare 10x SOL long is liquidated at 20:59 UTC; the ticket'
   const n = night("SOL");
   assert.equal(n.price, 205.44);
   // the closed form for a bare long: equity m + q(S - S0) meets maintenance 0.05 q S, with m = (1/L + buffer) of the position
-  assert.ok(close(n.quote.without.liquidation!, (205.44 * (1 - 1 / 10 - BUFFER)) / 0.95, 1e-6), "S0 (1 - 1/L - buffer) / 0.95");
+  // (the deposit is whole cents, up to 3¢ over the float sum: the account holds that much more, and the price is at most that much lower)
+  const closed = (205.44 * (1 - 1 / 10 - BUFFER)) / 0.95;
+  const slack = 0.03 / (0.95 * n.quote.size);
+  assert.ok(n.quote.without.liquidation! <= closed + 1e-9 && n.quote.without.liquidation! >= closed - slack, "S0 (1 - 1/L - buffer) / 0.95, less the deposit's cents");
   assert.ok(n.bare.liquidated);
   assert.equal(new Date(n.bars[n.bare.liquidated!.i].t).toISOString(), "2025-10-10T20:59:00.000Z");
   assert.equal(n.low.price, 176.85);
