@@ -235,13 +235,8 @@ export function quote(t: TicketInput, account: AccountState, v: Venue): Quote | 
   const terms: Term[] = [];
   for (const m of listed) if (!terms.some((x) => x.expiry === m.expiry)) terms.push({ expiry: m.expiry, series: m.series, left: m.expiry - v.now });
   terms.sort((a, b) => a.expiry - b.expiry);
-  const term =
-    terms.find((x) => x.expiry === t.expiry) ??
-    // by default: the nearest Protect expiry that is not the ten-minute demo series and not about to be renewed
-    terms.find((x) => x.series !== "demo-10m" && x.left > rollWindow(x.series)) ??
-    terms.find((x) => x.left > rollWindow(x.series)) ??
-    terms[0] ??
-    null;
+  // the expiry: the one picked by hand; else, by default, the one whose protection costs least per day (below)
+  const explicit = terms.find((x) => x.expiry === t.expiry) ?? null;
 
   const targetRoom = 2 * P.scenarioRange;
   const target = without.liquidation === null ? null : without.liquidation - dir * targetRoom * price;
@@ -331,28 +326,44 @@ export function quote(t: TicketInput, account: AccountState, v: Venue): Quote | 
     };
   };
 
-  const options = term
-    ? listed
-        .filter((m) => m.expiry === term.expiry)
-        .sort((x, y) => dir * (y.strike - x.strike))
-        .map(priceOne)
-    : [];
-  // (a strike with nothing on offer cannot be bought and has no price: it is never the one shown or in force. Walking
-  //  its empty book costs nothing, which must not be read as "free")
-  const offered = options.filter((o) => o.available > EPS);
-  const usable = offered.filter((o) => o.allowed && o.fillable && o.contracts > 0);
   const byCost = (x: Protection, y: Protection) => x.cost - y.cost;
   // the cheapest that reaches the room target; failing that, the one that leaves the most room. Fairly priced strikes
   // first (F9): an overpriced one is only "what it would take", never the default.
   const pick = (pool: Protection[]) => pool.filter((o) => o.reached).sort(byCost)[0] ?? [...pool].sort((x, y) => (y.room ?? 0) - (x.room ?? 0))[0] ?? null;
-  const fairUsable = usable.filter(fairlyPriced);
-  const best = pick(fairUsable) ?? pick(usable) ?? offered.filter((o) => o.allowed).sort(byCost)[0] ?? offered[0] ?? null;
   // In force: the strike picked by hand; else the best one, if it reaches the target at no more than the cost cap.
   // Past the plain limit the order exists only with protection, so there the best one is in force whatever it costs
   // (as long as it makes the order admissible and can be bought): the ticket shows its price, and another strike
   // can be picked.
   const mandatory = t.leverage > plainCap(P) + 1e-9;
-  const byDefault = best && best.fillable && best.contracts > 0 && fairlyPriced(best) && (mandatory ? best.allowed : best.reached && best.costPerDay <= COST_CAP + 1e-12) ? best : null;
+  /** one expiry's strikes, priced, and the strike it would put in force by default */
+  const evaluate = (term: Term | null) => {
+    const options = term
+      ? listed
+          .filter((m) => m.expiry === term.expiry)
+          .sort((x, y) => dir * (y.strike - x.strike))
+          .map(priceOne)
+      : [];
+    // (a strike with nothing on offer cannot be bought and has no price: it is never the one shown or in force.
+    //  Walking its empty book costs nothing, which must not be read as "free")
+    const offered = options.filter((o) => o.available > EPS);
+    const usable = offered.filter((o) => o.allowed && o.fillable && o.contracts > 0);
+    const fairUsable = usable.filter(fairlyPriced);
+    const best = pick(fairUsable) ?? pick(usable) ?? offered.filter((o) => o.allowed).sort(byCost)[0] ?? offered[0] ?? null;
+    const byDefault = best && best.fillable && best.contracts > 0 && fairlyPriced(best) && (mandatory ? best.allowed : best.reached && best.costPerDay <= COST_CAP + 1e-12) ? best : null;
+    return { term, options, offered, usable, fairUsable, best, byDefault };
+  };
+  // By default, of the Protect expiries not about to be renewed (never the ten-minute demo series), the one whose
+  // default protection costs least per day, within the fair rule and the cost cap: a week's protection can cost less
+  // a day than the night's (ab-bots lists two weekly expiries, 4 Dec). When none has a default, the nearest, as
+  // before, so the ticket can still say what protection would take.
+  const ev = (() => {
+    if (explicit) return evaluate(explicit);
+    const candidates = terms.filter((x) => x.series !== "demo-10m" && x.left > rollWindow(x.series));
+    const evs = candidates.map(evaluate);
+    const cheapest = evs.filter((e) => e.byDefault).sort((x, y) => x.byDefault!.costPerDay - y.byDefault!.costPerDay || x.term!.expiry - y.term!.expiry)[0];
+    return cheapest ?? evs[0] ?? evaluate(terms.find((x) => x.left > rollWindow(x.series)) ?? terms[0] ?? null);
+  })();
+  const { term, options, offered, usable, fairUsable, best, byDefault } = ev;
   // the most leverage fairly priced protection allows this order (a strike's maxLeverage is what its margin allows)
   const fairMaxLeverage = Math.max(plainCap(P), ...offered.filter((o) => fairlyPriced(o) && o.fillable && o.contracts > 0).map((o) => Math.floor(Math.min(o.maxLeverage, protectedCap(P)) * 2 + 1e-9) / 2));
   const unfair = mandatory && !byDefault && usable.length > 0 && fairUsable.length === 0;

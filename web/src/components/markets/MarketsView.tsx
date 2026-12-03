@@ -63,14 +63,15 @@ export function MarketsView() {
       // buying No at q is selling Yes at 1 − q: the No side is the Yes bids, seen from the other end
       return { market: m, yes: book.asks, no: book.bids.map((l) => ({ price: 1 - l.price, size: l.size })) };
     };
-    // the ladders the Trade ticket picks from: the nearest daily and weekly set, the rungs on the current ladder only
-    const ladders = LADDERS
-      .map((series) => {
-        const live = venue.markets[asset].filter((m) => m.series === series && m.expiry - venue.now > 300 && (!px || isActiveRung(m, px)));
-        const expiry = live.length ? Math.min(...live.map((m) => m.expiry)) : 0;
-        return { series, expiry, rungs: live.filter((m) => m.expiry === expiry).sort((a, b) => b.strike - a.strike).map(row) };
-      })
-      .filter((l) => l.rungs.length > 0);
+    // the ladders the Trade ticket picks from: every daily and weekly expiry open now (the keeper lists two weekly
+    // ones, 4 Dec), nearest first, each its own ladder with its series, its end and the time left; the rungs on the
+    // current ladder only
+    const ladders = LADDERS.flatMap((series) => {
+      const live = venue.markets[asset].filter((m) => m.series === series && m.expiry - venue.now > 300 && (!px || isActiveRung(m, px)));
+      return [...new Set(live.map((m) => m.expiry))].map((expiry) => ({ series, expiry, rungs: live.filter((m) => m.expiry === expiry).sort((a, b) => b.strike - a.strike).map(row) }));
+    })
+      .filter((l) => l.rungs.length > 0)
+      .sort((x, y) => x.expiry - y.expiry);
     // the hourly set open now: the nearest hour that is still more than five minutes away
     const hours = venue.markets[asset].filter((m) => m.series === "predict-hourly" && m.expiry - venue.now > 300);
     const next = hours.length ? Math.min(...hours.map((m) => m.expiry)) : 0;

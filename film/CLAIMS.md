@@ -1,0 +1,43 @@
+# Claims: every line the film shows, and where it comes from
+
+Numbers are the engine's own (the 10 October page is generated from `web/src/lib/evidence/oct10.ts`, and
+`web/src/lib/evidence/oct10Page.test.ts` fails if the page and the engine disagree). Page lines refer to
+`web/content/docs/10-october-2025.md` at the commit this table was written with. Transactions are on Solana devnet.
+
+| Time | On screen | Source | Status |
+|---|---|---|---|
+| 0:00 | "Right trade." | The hook (Tama). The lines after it carry the data: liquidated at 20:59, back above the liquidation price at 21:30 (page line 44). | Kept as the hook (PM, 4 Dec). |
+| 0:03 | "Wrong wick." | The 20:59 UTC minute opened at $199.34 and fell to $193.06, under the $193.54 liquidation price (page line 134; minute table line 54). | Supported. |
+| v2 0:05 | The five voices (Laura Shin, Haseeb Qureshi, Coin Bureau, Satraj Bambra, Bloomberg Crypto) | Their own words, exact, with the seconds used: `film/CREDITS.md`. Figures they state are theirs, attributed on screen. | Exact words. |
+| v1 0:06 | "19 billion is what's reported that was liquidated" | CoinDesk, 17 Oct 2025, C19tevnK1Rk, 02:24.58–02:27.23 (whisper.cpp word timings, cut in the silence between words), Satraj Bambra. | Exact words. |
+| 0:09 | "the largest liquidation cascade ever in crypto's history" | Same, 01:50.42–01:54.40. | Exact words. |
+| 0:16 | "A 10x SOL long." | Page lines 33–37: $500 at 10x, 2.433 SOL bought at an average of $205.543 at 20:00 UTC. | Supported. |
+| 0:16 | "Liquidated at $193.54, 20:59 UTC." | Page lines 39, 42, 44. | Supported. |
+| 0:21 | "By 21:30, SOL was back above it." | Page line 44: "SOL closed back above that level at 21:30, 31 minutes later" (lib/evidence/oct10.ts `backAbove`). | Supported. |
+| 0:24 | "The price came back. The position didn't." | Page line 44: "…; the position was gone by then." | Supported. |
+| v2 0:36 | "So we put protection in the same margin account." | The product: `place_protected` puts the perp and its outcome contract in one margin account in one instruction (`program/programs/abhaya/src/instructions/trade.rs`; devnet tx 5Q4MyMdv… in the captures). | Supported. |
+| v2 1:12 | "Here it is, live on Solana devnet." | https://abhayafi.vercel.app on devnet; the captures are recorded there (CREDITS.md). | Supported. |
+| 0:26 | "Perps that don't get liquidated by a sudden wick." | The tagline (site title, `web/src/lib/siteMeta.ts`). On the evidence: the protected long was never liquidated that night (page line 42). | Tagline. |
+| 0:34 | "One margin account: the perp and its protection." | `program/docs/site/protection-and-liquidation.md` (the engine prices both in the same scenarios); `web/src/lib/engine/margin.ts` (the shared engine, one account's portfolio). | Supported. |
+| 0:34 | "Liquidation price: $193.54 → $162.39, for $1.60." | Page lines 39 and 41 (80 contracts "SOL below $195.00" for $1.60). | Supported. |
+| 0:34 | "A hedge on another venue can't move your liquidation price." | The margin check reads one account's positions only (`web/src/lib/engine/margin.ts`, `program/programs/abhaya/src/math/margin.rs`): a contract held elsewhere is not in it. | Supported (by construction). |
+| 0:58 | "Perp and protection: one Solana transaction." | Devnet tx 46jSgtCB7iT74q6HB4V93utA6vCBKmhetmAW2a1fku2gNaMcvuHrA3SMTw3JY13yZvecycDQBkH4BnszSudjUEQn (Simple: deposit, place_protected, set_auto_roll in one signature); Pro: 55dNTwvRizJcqDy2kaLbtgnP1hfYmDweCf4nCqBMt35pnLN95uh2V7XiZnaSvyewHhQXCuEbQHY7WPhwetcX5WUt. | Supported; the capture shows a fresh one. |
+| 1:15 | "Protection counts at its model value from the Pyth price, not at a bid someone can pull." | `web/src/lib/client/view.ts` line 33 (the liquidation check counts legs at model value, so a market maker pulling its bids cannot make a protected account liquidatable); `program/docs/site/proofs.md` line 20 (test `protection_opens_and_saves_the_position`, with every bid pulled). | Supported (PM's wording, 4 Dec). |
+| 1:28 | "A stop at $195.00: −$25.65, locked in." | Page line 134: fills at $195.00 in the 20:59 minute; 2.433 × (195.00 − 205.543) = −25.65, before slippage and fees. | Supported (the film must say "before slippage and fees" in its small print). |
+| 1:28 | "More margin instead: $121.99." | Page line 136. | Supported. |
+| 1:28 | "Protection: $1.60." | Page line 41. | Supported. |
+| 1:45 | "Sign in with Google or an email." | `web/src/components/shell/SignInModal.tsx` line 5. | Supported. |
+| 1:45 | "No wallet to install. Fees paid for you." | Privy's embedded wallet; the relay pays every fee (`web/src/lib/server/relay.ts` line 4). | Supported. |
+| 1:45 | "Simple, or Pro with the book." | `web/src/components/trade/TradeShell.tsx` (the Simple / Pro switch). | Supported. |
+| 1:45 | "Auto-renew, with a cap on what it costs." | set_auto_roll's max_premium_e6 (`program/client/src/idl/abhaya.json`); the keeper skips a renewal over the cap (`RollSkipped`). | Supported. |
+| 2:05 | "Same night, with protection: still open, $10.95 up at 23:40." | Page line 134 (at 23:40 SOL $194.13: perp $27.77 down, contracts $40.32, less $1.60). | Supported. |
+| 2:20 | "$1.60" / "193.54 → 162.39" | Page lines 39 and 41. | Supported. |
+| 2:20 | "16 of 17" (protection legs renewed by the keeper in 24 h) | `bots/README.md` line 211 (ab-bots 929e96a, on main 20d4c2c): 2 Dec 16:38:54Z – 3 Dec 16:30Z, 17 legs, 16 rolled, 1 lapsed (not enough free collateral), from `node scripts/roll-report.ts bots/logs/keeper.log`. | Supported. |
+| 2:30 | "Built on Solana." | The program on devnet (`program/docs/site/program-and-addresses.md`). | Supported. |
+
+## Pending for the next pass (PM, 4 Dec: "Pick the dip you want covered." re-captured cheap and typical)
+
+| Shot | On screen (production devnet, recorded 4 Dec 2026, about 03:50 WIB) | Source | Status |
+|---|---|---|---|
+| "Pick the dip you want covered." | Pro, BTC, 10x, $495: strike table; picked by hand "below 49,200": 41 contracts, $0.82, 0.36% of the position a day, "3.2× value"; liquidation 47,490 → 43,568; auto-renew on, cap $5. The v2 shot (Simple, SOL 20x, "below 63.80", $13.59 a day, 1.38%) is replaced. | `film/player/media/cap-pick-v3.mp4` (`film/capture/capture.py` shot `pickpro`); the figures as the ticket printed them during the capture. | Ready; folded in with Tama's notes. The rung carries a "3.2× value" label because devnet's 1¢ price floor is far above a far strike's model value. |
+

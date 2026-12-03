@@ -1,0 +1,511 @@
+{
+ "note": "The film's one timeline (v2), in seconds: the player (film.js) and the score (film/audio/score.py) both read it.",
+ "duration": 165.0,
+ "cues": {
+  "open": 0,
+  "pulse": 23.4,
+  "build": 27.4,
+  "hold": 37.4,
+  "warm": 44.4,
+  "lift": 116.4,
+  "resolve": 153.4,
+  "end": 165.0
+ },
+ "scenes": [
+  {
+   "id": "hook",
+   "from": 0,
+   "to": 5.0,
+   "lines": [
+    {
+     "t": 0.4,
+     "text": "Right trade."
+    },
+    {
+     "t": 2.5,
+     "text": "Wrong wick."
+    }
+   ]
+  },
+  {
+   "id": "clips",
+   "from": 5.0,
+   "to": 23.4
+  },
+  {
+   "id": "wall",
+   "from": 23.4,
+   "to": 27.4
+  },
+  {
+   "id": "night",
+   "from": 27.4,
+   "to": 37.4,
+   "lines": [
+    {
+     "t": 27.7,
+     "text": "A 10x SOL long."
+    },
+    {
+     "t": 29.9,
+     "text": "Liquidated at $193.54, 20:59 UTC."
+    },
+    {
+     "t": 33.0,
+     "text": "By 21:30, SOL was back above it."
+    }
+   ]
+  },
+  {
+   "id": "problem",
+   "from": 37.4,
+   "to": 40.4,
+   "lines": [
+    {
+     "t": 37.6,
+     "text": "The price came back. The position didn’t."
+    }
+   ]
+  },
+  {
+   "id": "answer",
+   "from": 40.4,
+   "to": 44.4,
+   "lines": [
+    {
+     "t": 40.6,
+     "text": "So we put protection in the same margin account."
+    }
+   ]
+  },
+  {
+   "id": "brand",
+   "from": 44.4,
+   "to": 50.4
+  },
+  {
+   "id": "mechanism",
+   "from": 50.4,
+   "to": 77.4,
+   "keys": {
+    "protect": 52.6,
+    "move": 58.0,
+    "moved": 61.0,
+    "venue": 63.8,
+    "pull": 69.6
+   },
+   "lines": [
+    {
+     "t": 50.8,
+     "text": "One margin account: the perp and its protection."
+    },
+    {
+     "t": 57.0,
+     "text": "Liquidation price: $193.54 → $162.39, for $1.60."
+    },
+    {
+     "t": 63.5,
+     "text": "A hedge on another venue can’t move your liquidation price."
+    },
+    {
+     "t": 69.4,
+     "text": "Protection counts at its model value from the Pyth price, not at a bid someone can pull."
+    }
+   ]
+  },
+  {
+   "id": "live",
+   "from": 77.4,
+   "to": 80.4,
+   "lines": [
+    {
+     "t": 77.6,
+     "text": "Here it is, live on Solana devnet."
+    }
+   ]
+  },
+  {
+   "id": "captures",
+   "from": 80.4,
+   "to": 116.4,
+   "shots": [
+    {
+     "t": 80.4,
+     "src": "cap-pick",
+     "caption": "Pick the dip you want covered.",
+     "zoom": [
+      [
+       0,
+       640,
+       360,
+       1
+      ],
+      [
+       1.1,
+       1016,
+       433,
+       2.3
+      ]
+     ]
+    },
+    {
+     "t": 86.4,
+     "src": "cap-history",
+     "caption": "Perp and protection: one Solana transaction.",
+     "zoom": [
+      [
+       0,
+       640,
+       360,
+       1
+      ],
+      [
+       0.9,
+       440,
+       279,
+       1.6
+      ]
+     ]
+    },
+    {
+     "t": 92.4,
+     "src": "cap-signin",
+     "caption": "Sign in with Google or an email.",
+     "zoom": [
+      [
+       0,
+       640,
+       360,
+       1
+      ],
+      [
+       0.9,
+       640,
+       360,
+       1.15
+      ]
+     ]
+    },
+    {
+     "t": 98.4,
+     "src": "cap-signin",
+     "seek": 3.0,
+     "caption": "No wallet to install. Fees paid for you.",
+     "zoom": [
+      [
+       0,
+       640,
+       360,
+       1.15
+      ],
+      [
+       0.9,
+       640,
+       155,
+       2.6
+      ]
+     ]
+    },
+    {
+     "t": 104.4,
+     "src": "cap-pro",
+     "seek": 0.4,
+     "caption": "Simple, or Pro with the book.",
+     "zoom": [
+      [
+       0,
+       1162,
+       105,
+       2.4
+      ],
+      [
+       1.9,
+       1162,
+       105,
+       2.4
+      ],
+      [
+       2.9,
+       640,
+       360,
+       1
+      ]
+     ]
+    },
+    {
+     "t": 110.4,
+     "src": "cap-renew",
+     "caption": "Auto-renew, with a cap on what it costs.",
+     "zoom": [
+      [
+       0,
+       640,
+       360,
+       1
+      ],
+      [
+       0.9,
+       1060,
+       570,
+       2.5
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "proof",
+   "from": 116.4,
+   "to": 129.4,
+   "lines": [
+    {
+     "t": 126.0,
+     "text": "Same night, with protection: still open, $10.95 up at 23:40."
+    }
+   ]
+  },
+  {
+   "id": "ways",
+   "from": 129.4,
+   "to": 143.4,
+   "keys": [
+    131.5,
+    134.5,
+    137.5
+   ],
+   "lines": [
+    {
+     "t": 129.7,
+     "text": "Same night, same long:"
+    }
+   ]
+  },
+  {
+   "id": "stats",
+   "from": 143.4,
+   "to": 153.4,
+   "keys": [
+    144.4,
+    146.4,
+    148.4
+   ]
+  },
+  {
+   "id": "end",
+   "from": 153.4,
+   "to": 165.0,
+   "keys": [
+    156.6
+   ]
+  }
+ ],
+ "clips": [
+  {
+   "id": "clip-shin",
+   "at": 5.1,
+   "dur": 5.06,
+   "caption": "“this Black Friday crash in which we saw $19 billion in liquidation occur”",
+   "who": "Laura Shin · Unchained · 12 Oct 2025"
+  },
+  {
+   "id": "clip-qureshi",
+   "at": 10.4,
+   "dur": 3.55,
+   "caption": "“Over 1.6 million crypto traders were liquidated over that time”",
+   "who": "Haseeb Qureshi, Dragonfly · The Chopping Block · 14 Oct 2025"
+  },
+  {
+   "id": "clip-turner",
+   "at": 14.2,
+   "dur": 4.24,
+   "caption": "“This was the largest liquidation event in crypto history”",
+   "who": "Coin Bureau · 12 Oct 2025"
+  },
+  {
+   "id": "clip-bambra",
+   "at": 18.7,
+   "dur": 1.65,
+   "caption": "“It was a mechanical failure.”",
+   "who": "Satraj Bambra, Round13 Capital · CoinDesk · 17 Oct 2025"
+  },
+  {
+   "id": "clip-bloomberg",
+   "at": 20.6,
+   "dur": 2.62,
+   "caption": "“Bitcoin is bouncing back, extending its recovery”",
+   "who": "Bloomberg Crypto · Bloomberg Television · 21 Oct 2025"
+  }
+ ],
+ "wall": [
+  {
+   "v": "wall-bloomberg-1"
+  },
+  {
+   "h": "Crypto’s Black Friday: Inside The $19 Billion Market Meltdown",
+   "o": "Forbes · 13 Oct 2025"
+  },
+  {
+   "v": "wall-coinbureau"
+  },
+  {
+   "h": "Crypto liquidations near $10 billion in historic drawdown following Trump’s 100% tariffs on China",
+   "o": "The Block · 10 Oct 2025"
+  },
+  {
+   "v": "wall-cnbc"
+  },
+  {
+   "h": "The biggest crypto wipeout was led not by bitcoin, but much smaller tokens",
+   "o": "CNBC · 22 Oct 2025"
+  },
+  {
+   "v": "wall-bloomberg-3"
+  },
+  {
+   "h": "Bitcoin, Ethereum, Dogecoin Down Bad Amid Record $19 Billion in Crypto Liquidations",
+   "o": "Decrypt · Oct 2025"
+  },
+  {
+   "v": "wall-bloomberg-2"
+  }
+ ],
+ "sfx": [
+  {
+   "t": 1.6,
+   "k": "hit"
+  },
+  {
+   "t": 4.95,
+   "k": "whoosh"
+  },
+  {
+   "t": 23.35,
+   "k": "whoosh"
+  },
+  {
+   "t": 27.35,
+   "k": "whoosh"
+  },
+  {
+   "t": 30.0,
+   "k": "hit"
+  },
+  {
+   "t": 33.0,
+   "k": "tick"
+  },
+  {
+   "t": 37.35,
+   "k": "whoosh"
+  },
+  {
+   "t": 40.35,
+   "k": "whoosh"
+  },
+  {
+   "t": 42.8,
+   "k": "riser",
+   "d": 1.6
+  },
+  {
+   "t": 50.35,
+   "k": "whoosh"
+  },
+  {
+   "t": 52.6,
+   "k": "click"
+  },
+  {
+   "t": 58.0,
+   "k": "tick"
+  },
+  {
+   "t": 58.5,
+   "k": "tick"
+  },
+  {
+   "t": 59.0,
+   "k": "tick"
+  },
+  {
+   "t": 59.5,
+   "k": "tick"
+  },
+  {
+   "t": 60.0,
+   "k": "tick"
+  },
+  {
+   "t": 60.5,
+   "k": "tick"
+  },
+  {
+   "t": 63.8,
+   "k": "whoosh"
+  },
+  {
+   "t": 70.6,
+   "k": "thud"
+  },
+  {
+   "t": 77.35,
+   "k": "whoosh"
+  },
+  {
+   "t": 80.35,
+   "k": "whoosh"
+  },
+  {
+   "t": 81.1,
+   "k": "click"
+  },
+  {
+   "t": 105.2,
+   "k": "click"
+  },
+  {
+   "t": 116.35,
+   "k": "whoosh"
+  },
+  {
+   "t": 124.9,
+   "k": "tick"
+  },
+  {
+   "t": 129.35,
+   "k": "whoosh"
+  },
+  {
+   "t": 131.5,
+   "k": "tick"
+  },
+  {
+   "t": 134.5,
+   "k": "tick"
+  },
+  {
+   "t": 137.5,
+   "k": "tick"
+  },
+  {
+   "t": 143.35,
+   "k": "whoosh"
+  },
+  {
+   "t": 144.4,
+   "k": "tick"
+  },
+  {
+   "t": 146.4,
+   "k": "tick"
+  },
+  {
+   "t": 148.4,
+   "k": "tick"
+  },
+  {
+   "t": 153.35,
+   "k": "whoosh"
+  }
+ ]
+}
