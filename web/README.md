@@ -171,7 +171,12 @@ and `ABHAYA_FEE_PAYER_SECRET`.
     what is on chain and the relay pays; the client asks for it 20 s after the time of a market it holds, and for one
     market it is looking at after 45 s. It has been run up to the program's answer only: at the 18:00 UTC settlement of
     2 Dec 2026 it reached the program twice (`BadOracle`: the feed had no price past the time yet) and the keeper
-    settled first, about 28 s after the time. It has not itself landed a settlement.
+    settled first, about 28 s after the time. It has not itself landed a settlement. It asks seldom
+    (`src/lib/client/settleHelp.ts`, tested): a market the account holds is asked again after a refusal at 1, 2, 4, 8
+    and then every 10 minutes; one it does not hold is asked once, and only in the quarter of an hour after its time.
+    A refusal by the program is answered as "nothing done" with the program's reason, not as a failed request. (Until
+    3 Dec 2026 every refused market was asked again every eight seconds: dozens of failed requests a minute on a page
+    with a few markets the oracle had no price for.)
   - Upkeep banners come from accounts only (`health` in `src/lib/client/view.ts`): "Liquidity paused" when a perp book
     has had no live quote on a side for twenty seconds (a quote refresh is not a pause), "Keeper delayed since HH:MM"
     when funding or a settlement is overdue. They never block closing or withdrawing.

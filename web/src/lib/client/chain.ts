@@ -11,6 +11,7 @@ import type { Program } from "@anchor-lang/core";
 import { MARKET_SIZE, PROGRAM_ID, USDC, configPda, usdcAccountOf, userPda, type Abhaya } from "@/lib/chain/program";
 import { assetRisk, bookOf, chainAccount, chainMarket, fees as readFees, programFor, readOracle, type AssetRisk, type ChainAccount, type ChainMarket, type OracleRead, liveMarket, perpStats } from "@/lib/chain/read";
 import { rollEvents, type Skipped } from "@/lib/chain/events";
+import { mayAsk, nextAsk, readAnswer, type SettleAnswer, type SettleHelp } from "./settleHelp";
 import { recoverTerms, settleEvents, settledLine, type SettleEvent, type Terms } from "@/lib/chain/settlements";
 import { ExpiredError, RefusedError, relayDeps, sendThroughRelay } from "@/lib/chain/send";
 import { assemble, deposit, faucet, initUser, marginAccounts, outcomeOrder, perpOrder, placeOrder, placeProtected, setAutoRoll, withdraw, type Ctx } from "@/lib/chain/tx";
@@ -308,23 +309,26 @@ export function chainHealth(nowSec: number): Health {
 // Settling a market and paying out a position are permissionless. The keeper normally does both within seconds. If it
 // has not, the app asks its own server to (/api/settle: the relay pays): for a market this account holds, 20 s after
 // its time, and the payout 20 s after it is settled; and for one market it is merely looking at, 45 s after its time.
-// One request per market every 30 s from this browser (8 s after a failed one); the server keeps its own short memory too.
-/** per market: not to be asked again before this time (ms) */
-const settleAsked = new Map<string, number>();
+// How often is in ./settleHelp.ts: a market the account holds is asked again more and more slowly when it is refused;
+// one it does not hold is asked once, and only while its time has just passed. The server keeps its own short memory.
+const settleAsked = new Map<string, SettleHelp>();
 const settledSeen = new Map<string, number>();
 function helpSettle() {
   const now = Date.now();
   const nowSec = Math.floor(now / 1000);
   const ask = (market: string, user: string | null): boolean => {
-    if (now < (settleAsked.get(market) ?? 0)) return false;
-    settleAsked.set(market, now + 30_000);
+    const prev = settleAsked.get(market);
+    if (!mayAsk(prev, now)) return false;
+    // (not again while this one is on its way)
+    settleAsked.set(market, { until: now + 30_000, fails: prev?.fails ?? 0 });
+    const heard = (answer: SettleAnswer) => settleAsked.set(market, nextAsk(prev, answer, !!user, Date.now()));
     void fetch("/api/settle", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(user ? { market, user } : { market }) })
-      .then((r) => {
-        // (a failed attempt, usually the oracle not having a price past the market's time yet, is tried again sooner)
-        if (!r.ok) settleAsked.set(market, Date.now() + 8_000);
-        return fast();
+      .then(async (r) => {
+        const answer = readAnswer(r.ok, r.ok ? ((await r.json().catch(() => null)) as { done?: unknown; why?: unknown } | null) : null);
+        heard(answer);
+        if (answer === "done") return fast();
       })
-      .catch(() => settleAsked.set(market, Date.now() + 8_000));
+      .catch(() => heard("failed"));
     return true;
   };
   const account = state.owner ? userPda(new PublicKey(state.owner)).toBase58() : null;
@@ -337,7 +341,9 @@ function helpSettle() {
       if (now - seen >= 20_000) ask(l.market.id, account);
     } else if (m.status === "active" && nowSec >= m.outcome.expiry + 20) ask(l.market.id, account);
   }
-  for (const m of state.markets.values()) if (m.outcome && m.status === "active" && nowSec >= m.outcome.expiry + 45 && ask(m.address.toBase58(), null)) break;
+  // a market nobody here holds: one request, and only in the quarter of an hour after its time (older ones are the
+  // keeper's to sweep; this browser is not a keeper)
+  for (const m of state.markets.values()) if (m.outcome && m.status === "active" && nowSec >= m.outcome.expiry + 45 && nowSec < m.outcome.expiry + 900 && ask(m.address.toBase58(), null)) break;
 }
 
 /** what changed in the account without this browser doing it: the keeper liquidated a perp. (A settled contract's
