@@ -160,6 +160,42 @@ function section(n: Night, first: boolean): string {
   return out.join("\n");
 }
 
+/** "Why not a stop-loss, or more margin?", on the page's own SOL long and the same price path (Tama, 3 Dec) */
+function objections(n: Night): string {
+  const a = n.asset;
+  const px = (v: number) => "$" + fmtPrice(a, v);
+  const q = n.quote;
+  const p = n.protection;
+  const at = (i: number) => utc(n.bars[i].t);
+  const signed = (v: number) => (v >= 0 ? `${money(v)} up` : `${money(-v)} down`);
+  const h = n.heldEnd;
+  const out = ["## Why not a stop-loss, or more margin?", ""];
+  // (the figures name every price they come from, so each can be checked by hand: size x (price - entry))
+  const entry = `$${q.entry.toFixed(3)}`;
+  const held = `The long with protection stayed open. At ${at(h.i)} UTC, where the record ends, ${a} was ${px(n.bars[h.i].close)}: the perp was ${signed(h.pnl)} from its ${entry}, and its ${p.contracts} contracts counted for ${money(h.legs)} (the lower of the model's value and the market maker's bid then). Less the ${money(p.cost)} they cost, it stood ${signed(h.result)} at that moment`;
+  const locked = n.stop.result >= 0 ? `${money(n.stop.result)} gained` : `a loss of ${money(-n.stop.result)}`;
+  const minute = n.stop.i !== null ? n.bars[n.stop.i] : null;
+  out.push(
+    n.stop.i !== null && minute
+      ? `**A stop-loss.** Give the same ${a} long a stop at ${px(n.stop.level)}, the strike its protection uses. The long holds ${size(a, q.size)} ${a} bought at an average of ${entry}. ${a} first traded at or under ${px(n.stop.level)} in the ${at(n.stop.i)} UTC minute (it opened at ${px(minute.open)} and fell to ${px(minute.low)}), so the stop would have sold at ${px(n.stop.fill)}: ${locked}, locked in, before slippage and fees. ${held}, against ${signed(n.stop.result)} for the stop. On-chain a stop depends on a bot sending it and on the book at that moment. Abhaya has no stop orders today; they are on the roadmap.`
+      : `**A stop-loss.** Give the same ${a} long a stop at ${px(n.stop.level)}, the strike its protection uses. ${a} never traded that low after the order, so the stop would not have fired. ${held}. On-chain a stop depends on a bot sending it and on the book at that moment. Abhaya has no stop orders today; they are on the roadmap.`,
+    "",
+  );
+  if (n.marginForSameLiq !== null && p.liquidation !== null) {
+    const m = n.marginForSameLiq;
+    const takes = q.posted + p.cost;
+    out.push(
+      `**More margin.** Without protection, the engine's own rule needs ${money(m)} of margin to put the long's liquidation price at ${px(p.liquidation)}, where protection put it. That is ${(m / takes).toFixed(1)} times the ${money(q.posted)} of margin and ${money(p.cost)} of protection the protected order takes: the same ${money(q.notional)} long at ${lev(q.notional / m)} instead of ${lev(n.leverage)}.`,
+      "",
+    );
+  }
+  out.push(
+    "**What protection does not do.** It moves the liquidation price. It does not cap the loss, and it costs again every time it is renewed. A stop costs nothing until it fires. Once Abhaya has stops, the two can be held together.",
+    "",
+  );
+  return out.join("\n");
+}
+
 /** the page, front matter and all */
 export function oct10Page(): string {
   const sol = night("SOL");
@@ -205,6 +241,7 @@ export function oct10Page(): string {
     "",
     section(sol, true),
     section(btc, false),
+    objections(sol),
     "## How the figures were made",
     "",
     `- **Prices.** ${SOURCE}. The record is \`web/src/content/oct10-2025.json\`.`,
