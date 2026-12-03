@@ -1,5 +1,5 @@
 "use client";
-// Simple or Pro, in the app's header (lib/mode.ts). Which side is lit is decided by CSS from data-mode on <html>,
+// Simple or Pro, on the Trade page's market row (lib/mode.ts; mounted by components/trade/TradeShell.tsx). Which side is lit is decided by CSS from data-mode on <html>,
 // which the head script sets before the first paint: the server cannot know the choice, and this way the control is
 // right from the first frame without the page being re-rendered. What a screen reader is told (aria-checked) follows
 // as soon as the page runs.
