@@ -23,7 +23,11 @@ export function PrivySession({ children }: { children: ReactNode }) {
     <PrivyProvider
       appId={APP_ID}
       config={{
-        loginMethods: ["email", "wallet"],
+        // (Google first: most people have an account to pick, and no code to wait for. loginMethods says which are
+        //  offered; Privy's own modal draws them in its default order, email first, unless loginMethodsAndOrder says
+        //  otherwise. Our own sign-in modal replaces Privy's soon, and this line with it.)
+        loginMethods: ["google", "email", "wallet"],
+        loginMethodsAndOrder: { primary: ["google", "email", "phantom", "solflare"], overflow: ["detected_solana_wallets"] },
         appearance: { theme: "dark", accentColor: "#ece9e1", walletChainType: "solana-only", walletList: ["phantom", "solflare", "detected_solana_wallets"], showWalletLoginFirst: false },
         externalWallets: { solana: { connectors, chain: "solana:devnet" } },
         embeddedWallets: { solana: { createOnLogin: "users-without-wallets" }, ethereum: { createOnLogin: "off" }, showWalletUIs: false },
