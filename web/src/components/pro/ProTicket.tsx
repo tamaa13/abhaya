@@ -99,7 +99,9 @@ export function ProTicket({ asset, pickedPrice }: { asset: Asset; /** a price cl
   // ── limit ────────────────────────────────────────────────────────────────────────────────────────────────────────
   const lp = onTick(Number(limitPrice) || 0, tick, side);
   const restingBacking = ps.orders.filter((o) => o.kind === "perp").reduce((t, o) => t + o.size * (venue.price[o.asset] ?? o.price) * restingRate(venue.params[o.asset]), 0);
-  const freeCash = Math.max(0, Math.min(s.free, account.collateral - restingBacking));
+  // (web's account summary does not know the account's resting orders; the program charges them in both checks: the
+  //  cash they must be backed by, and the initial margin of their worst side. Both come off what is free.)
+  const freeCash = Math.max(0, Math.min(s.free - restingBacking, account.collateral - restingBacking));
   const lt = kind === "limit" && px ? limitTicket({ side, size, price: lp, postOnly, oracle: px, book: venue.perpBook(asset), params: P, takerFee: venue.fees.taker, freeCash, buffer: BUFFER }) : null;
 
   const nowSec = Math.floor(Date.now() / 1000);
