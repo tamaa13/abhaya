@@ -475,3 +475,77 @@ test('a failed price read is not staleness: the last good price is used and noth
   assert.equal(r2.pulled, 0, 'one failed BTC read pulled nothing (before: every BTC book)');
   assert.ok(r2.errors.some((e) => e.includes('using the last good price')));
 });
+
+test('regression (3 Dec 04:46Z): protection books keep live quotes when their inventory reads fail (RPC 429) on some ticks and ticks run long', async () => {
+  const { simEngine } = await import('../src/chain/sim.ts');
+  const { mmTick, newMmState } = await import('../src/mm/tick.ts');
+  const quiet = { debug() {}, info() {}, warn() {}, error() {} };
+  const t0 = Date.UTC(2026, 11, 3, 4, 40) / 1000;
+  let wall = t0;
+  const sim = simEngine({ now: () => wall });
+  const protection = new Set<string>();
+  let tickNo = 0;
+  const engine = new Proxy(sim, {
+    get(t, k, r) {
+      const v = Reflect.get(t, k, r) as (...x: unknown[]) => unknown;
+      // every send takes 6 s (paced sends); a protection book's read fails on 3 ticks out of 4 (429)
+      if (k === 'replaceQuotes' || k === 'cancelAll') return async (...a: unknown[]) => ((wall += 6), v.apply(t, a));
+      if (k === 'ownAccount')
+        return async (id: string) => {
+          if (protection.has(id) && tickNo % 4 !== 0) {
+            wall += 7.5; // web3.js retries before giving up
+            throw new Error('failed to get info about account: 429 Too Many Requests');
+          }
+          return v.call(t, id);
+        };
+      return v;
+    },
+  });
+  await sim.createOutcomeMarkets([
+    ...[71.2, 71.4, 71.6, 71.8, 72, 72.2, 72.4, 72.6, 72.8, 73].map((k) => ({ asset: 'SOL' as const, side: 'above' as const, strike: k, expiry: t0 + 3 * 3600, series: 'predict-hourly' as const })),
+    ...[68.4, 66.6, 64.8, 61.2].map((k) => ({ asset: 'SOL' as const, side: 'below' as const, strike: k, expiry: t0 + 2 * 86400, series: 'protect-weekly' as const })),
+  ]);
+  const ms = (await sim.listMarkets()).filter((m) => m.kind === 'outcome');
+  const weekly = ms.filter((m) => m.expiry === t0 + 2 * 86400);
+  for (const m of weekly) protection.add(m.id);
+  let px = 72;
+  const prices = { get: async (a: 'SOL' | 'BTC') => ({ price: a === 'SOL' ? px : 59750, conf: 0.02, publishTime: wall, source: 'sponsored' as const }) };
+  const st = newMmState();
+  const deps = { engine, prices, log: quiet, assets: ['SOL'] as const, clock: () => wall, quoteTtlSec: { perp: 180, outcome: 600, near: 150 }, maxRequotesPerTick: 10, minRequoteSec: { perp: 10, outcome: 10 } };
+  let lapsed = 0;
+  for (; wall < t0 + 2 * 3600; tickNo++) {
+    const start = wall;
+    const r = await mmTick(deps, st, wall, ms);
+    lapsed += r.lapsed ?? 0;
+    // live throughout the tick and the pause after it (sampled every 5 s)
+    for (let x = start; x < wall + 20; x += 5) for (const m of weekly) if (x > t0 + 120) assert.ok((sim.quoteExpiry(m.id) ?? 0) > x, `weekly ${m.strike} without quotes at +${x - t0} s`);
+    px = px === 72 ? 72.06 : 72; // the hourly books change every tick
+    wall += 20; // MM_TICK_MS
+  }
+  assert.equal(lapsed, 0);
+});
+
+test('a quote decided before T − 2 min but sent after it (long tick) is pulled, not sent with an expiry in the past (OrderExpired, 6035)', async () => {
+  const { simEngine } = await import('../src/chain/sim.ts');
+  const { mmTick, newMmState } = await import('../src/mm/tick.ts');
+  const quiet = { debug() {}, info() {}, warn() {}, error() {} };
+  const t0 = Date.UTC(2026, 11, 3, 4, 40) / 1000;
+  let wall = t0;
+  const sim = simEngine({ now: () => wall });
+  const engine = new Proxy(sim, {
+    get(t, k, r) {
+      const v = Reflect.get(t, k, r) as (...x: unknown[]) => unknown;
+      if (k === 'replaceQuotes' || k === 'cancelAll') return async (...a: unknown[]) => ((wall += 6), v.apply(t, a));
+      return v;
+    },
+  });
+  // 2 min 15 s left when the tick decides: the first quote lives 15 s, the later ones would live
+  // under 10 s after their send (the tx lands ~6 s later, past the cap for the third)
+  await sim.createOutcomeMarkets([71.8, 72, 72.2].map((k) => ({ asset: 'SOL' as const, side: 'above' as const, strike: k, expiry: t0 + 135, series: 'demo-10m' as const })));
+  const ms = (await sim.listMarkets()).filter((m) => m.kind === 'outcome');
+  const prices = { get: async (a: 'SOL' | 'BTC') => ({ price: a === 'SOL' ? 72 : 59750, conf: 0.02, publishTime: wall, source: 'sponsored' as const }) };
+  const r = await mmTick({ engine, prices, log: quiet, assets: ['SOL'] as const, clock: () => wall, quoteTtlSec: { perp: 180, outcome: 600, near: 150 }, concurrency: 1 }, newMmState(), wall, ms);
+  assert.deepEqual(r.errors, []);
+  assert.equal(r.requoted, 1, 'the first one, sent before the cap');
+  assert.equal(r.pulled, 2);
+});
