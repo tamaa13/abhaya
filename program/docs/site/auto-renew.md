@@ -24,7 +24,7 @@ The keeper's `roll_protection` closes the old contracts and opens new ones in on
 |---|---|
 | When | Only inside the **window** before the old expiry: the last **6 hours**, or the last quarter of the contract's life if that is shorter (an hourly contract listed 90 minutes ahead: 22.5 minutes) |
 | Into what | The **same asset, side and strike** |
-| Which expiry | A series of the same or a slower cadence, at least one period later: hourly → next hour, daily → next day, Friday's weekly → next day. The new expiry must also lie beyond the new contract's own window, so a renewed position can't be renewed again in the same window |
+| Which expiry | A series of the same or a slower cadence, at least one period later: 10-minute → 10 minutes later, hourly → next hour, daily → next day, Friday's weekly → next day. The new expiry must also lie beyond the new contract's own window, so a renewed position can't be renewed again in the same window |
 | How much | At most as many contracts as you hold; it closes exactly as many as it reopens |
 | Selling the old | Not below **90% of its model value** |
 | Cost | The net premium must not exceed **your cap** |
