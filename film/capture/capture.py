@@ -138,6 +138,44 @@ async def pro(pg, mark, box):
     await pg.wait_for_timeout(800)
 
 
+async def pick_pro(pg, mark, box):
+    # "Pick the dip you want covered.": BTC at 10x on Pro, Protect on, the strike table with each rung's cost a day;
+    # the strike in force is the ticket's own default (fairly priced). Prints what the ticket shows, for CLAIMS.md.
+    await pg.goto(BASE + "/trade/btc?loader=0", wait_until="networkidle")
+    await pg.wait_for_timeout(4000)
+    await pg.get_by_role("radio", name="Pro", exact=True).first.click()
+    await pg.get_by_text("Reduce-only", exact=False).first.wait_for(timeout=20000)
+    await pg.wait_for_timeout(1200)
+    lev = pg.get_by_label("Leverage")
+    await lev.focus()
+    await pg.keyboard.press("Home")
+    for _ in range(18):  # (1x + 18 steps of 0.5 = 10x)
+        await pg.keyboard.press("ArrowRight")
+    await pg.wait_for_timeout(1500)
+    print("leverage:", await lev.input_value())
+    mark()
+    sw = pg.get_by_role("switch", name="Protect")
+    await (sw.first if await sw.count() else pg.get_by_text("Protect", exact=True).last).click()
+    grp = pg.get_by_role("radiogroup", name="Protection strike")
+    await grp.wait_for(timeout=15000)
+    await pg.wait_for_timeout(1800)
+    await box("strikes", grp)
+    pick = grp.get_by_role("radio").filter(has_text="49,200")
+    if await pick.count():
+        await pick.first.click()
+        await pg.wait_for_timeout(1500)
+    on = grp.locator("[aria-checked=true]")
+    print("in force:", (await on.first.inner_text()).replace("\n", " | ") if await on.count() else "none")
+    body = await pg.locator("main").inner_text()
+    k = body.find("Notional")
+    print("summary:", body[k:k + 400].replace("\n", " | "))
+    await pg.wait_for_timeout(5000)
+    mark("out")
+    await (sw.first if await sw.count() else pg.get_by_text("Protect", exact=True).last).click()
+    await pg.get_by_role("radio", name="Simple", exact=True).first.click()
+    await pg.wait_for_timeout(800)
+
+
 async def close_it(pg, mark, box):
     # (not part of the film: close the position again)
     await pg.goto(BASE + "/portfolio?loader=0", wait_until="networkidle")
@@ -149,7 +187,7 @@ async def close_it(pg, mark, box):
     print("closed:", await pg.get_by_role("status").filter(has_text="closed").count())
 
 
-SHOTS = {"signin": (signin, False), "wallet": (make_wallet, True), "ticket": (ticket, True), "history": (history, True), "renew": (renew, True), "pro": (pro, True), "close": (close_it, True)}
+SHOTS = {"pickpro": (pick_pro, True), "signin": (signin, False), "wallet": (make_wallet, True), "ticket": (ticket, True), "history": (history, True), "renew": (renew, True), "pro": (pro, True), "close": (close_it, True)}
 
 
 async def main():

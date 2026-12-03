@@ -34,3 +34,10 @@ Numbers are the engine's own (the 10 October page is generated from `web/src/lib
 | 2:20 | "$1.60" / "193.54 → 162.39" | Page lines 39 and 41. | Supported. |
 | 2:20 | "16 of 17" (protection legs renewed by the keeper in 24 h) | `bots/README.md` line 211 (ab-bots 929e96a, on main 20d4c2c): 2 Dec 16:38:54Z – 3 Dec 16:30Z, 17 legs, 16 rolled, 1 lapsed (not enough free collateral), from `node scripts/roll-report.ts bots/logs/keeper.log`. | Supported. |
 | 2:30 | "Built on Solana." | The program on devnet (`program/docs/site/program-and-addresses.md`). | Supported. |
+
+## Pending for the next pass (PM, 4 Dec: "Pick the dip you want covered." re-captured cheap and typical)
+
+| Shot | On screen (production devnet, recorded 4 Dec 2026, about 03:50 WIB) | Source | Status |
+|---|---|---|---|
+| "Pick the dip you want covered." | Pro, BTC, 10x, $495: strike table; picked by hand "below 49,200": 41 contracts, $0.82, 0.36% of the position a day, "3.2× value"; liquidation 47,490 → 43,568; auto-renew on, cap $5. The v2 shot (Simple, SOL 20x, "below 63.80", $13.59 a day, 1.38%) is replaced. | `film/player/media/cap-pick-v3.mp4` (`film/capture/capture.py` shot `pickpro`); the figures as the ticket printed them during the capture. | Ready; folded in with Tama's notes. The rung carries a "3.2× value" label because devnet's 1¢ price floor is far above a far strike's model value. |
+
