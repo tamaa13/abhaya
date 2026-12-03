@@ -1,19 +1,22 @@
 "use client";
-// The Pro ticket. Market orders are priced by the same quote() the Simple ticket uses (lib/engine/quote: the margin
-// engine, the protection ladder of active rungs, the deposit), and sent the same way: one signature, place_protected
-// + set_auto_roll; with an expiry, protection then perp as place_orders_with_expiry in one transaction. Limit orders
+// The Pro ticket. Market orders are the Simple ticket's own (components/trade/useTicket: the quote, refreshed off the
+// page's thread, the protection in force, the deposit, and the one action with what stands in its way, R2-1 included),
+// so the two screens can't drift. Pro sends the order its own way: one signature, place_protected + set_auto_roll with
+// the cap the reader set; with an expiry, protection then perp as place_orders_with_expiry in one transaction; and it
+// reports what the transaction's own events say filled. Limit orders
 // rest on the book and are backed by cash at the program's resting rate (lib/math.ts limitTicket): protection does not
 // lower what a resting order needs, so it is offered on market orders only, and the ticket says so.
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { SideSwitch } from "@/components/trade/SideSwitch";
+import { useTicket } from "@/components/trade/useTicket";
 import { Button, Choices, Label, Segmented, Switch } from "@/components/ui";
 import { CLIENT_MODE, client, summarize, useAccount, useVenue } from "@/lib/client";
 import { cx } from "@/lib/cx";
 import { BUFFER, plainCap, protectedCap, rollCeiling, type Asset } from "@/lib/engine/params";
-import { quote } from "@/lib/engine/quote";
 import { cents, lev, pct, price as fmtPrice, size as fmtSize, usd, when } from "@/lib/format";
 import { requestSignIn, SIGN_IN_HINT, useSession } from "@/lib/session";
-import { expiresAt, leverageAllowed, limitTicket, onTick, reduceOnlySize, restingRate, sizeOf, band, type ExpiryChoice, type ProSide, type Unit } from "./lib/math";
+import { expiresAt, limitTicket, onTick, reduceOnlySize, restingRate, sizeOf, band, type ExpiryChoice, type ProSide, type Unit } from "./lib/math";
 import { pro, usePro } from "./lib/usePro";
 
 type Kind = "market" | "limit";
@@ -71,15 +74,24 @@ export function ProTicket({ asset, pickedPrice }: { asset: Asset; /** a price cl
   const size = sizeOf(Number(amount) || 0, unit, px);
   const notional = size * px;
 
-  // ── market ───────────────────────────────────────────────────────────────────────────────────────────────────────
-  const q = useMemo(
-    () => (kind === "market" && !reduceOnly ? quote({ asset, side, notional, leverage, expiry: term, strike }, account, venue) : null),
-    [kind, reduceOnly, asset, side, notional, leverage, term, strike, account, venue],
+  // ── market: the shared ticket (priced only while the ticket is a market order that can grow the position) ──────────
+  const marketOn = kind === "market" && !reduceOnly;
+  const tk = useTicket(
+    { asset, side, notional: marketOn ? notional : 0, leverage, protect, strike, expiry: term },
+    {
+      notional: (v) => {
+        setUnit("usdc");
+        setAmount(String(v));
+      },
+      leverage: setLeverage,
+    },
   );
+  const q = marketOn ? tk.q : null;
+  // the protection picked (a strike too dear to pre-select is not shown as picked)
   const w = q?.with ?? null;
-  const buying = protect && !!w && w.contracts > 0;
-  const col = q ? (buying && w ? w : q.without) : null;
-  const marketDeposit = q ? (buying ? q.deposit.with : q.deposit.without) : 0;
+  const buying = marketOn && tk.buying;
+  const col = q ? tk.col : null;
+  const marketDeposit = q ? tk.deposit : 0;
   const capDefault = w ? rollCeiling(w.cost) : 5;
   const capValue = autoCap === null ? capDefault : Math.max(0, Number(autoCap) || 0);
 
@@ -182,14 +194,12 @@ export function ProTicket({ asset, pickedPrice }: { asset: Asset; /** a price cl
     if (ro.reason) action = { label: "Reduce-only", disabled: true, hint: ro.reason };
     else if (!ro.size) action = { label: "Enter a size", disabled: true };
     else action = { label: busy ? "Reducing…" : `Reduce by ${fmtSize(asset, ro.size)} ${asset}`, onClick: submit, disabled: busy, hint: "An immediate order that can only shrink the position." };
-  } else if (!q || !col) action = { label: "Enter a size", disabled: true };
-  else if (held && (held.size > 0 ? "long" : "short") !== side) action = { label: `Close your ${held.size > 0 ? "long" : "short"} first`, disabled: true, hint: "Use reduce-only, or Close in the positions table." };
-  else if (!q.perpFillable) action = { label: "Not enough on the book", disabled: true, hint: `The book has ${fmtSize(asset, q.perpAvailable)} ${asset} on offer.` };
-  else if (!leverageAllowed(leverage, plain, cap, buying)) action = { label: `Choose a protection to trade above ${lev(plain)}`, disabled: true, hint: `Pick a strike under Protect, or lower the leverage to ${lev(plain)} or less.` };
-  else if (!col.allowed) action = { label: `Lower leverage to ${lev(col.maxLeverage)}`, onClick: () => setLeverage(Math.max(1, Math.floor(col.maxLeverage * 2) / 2)) };
-  else if (buying && w && !w.fillable) action = { label: "Not enough protection on offer", disabled: true, hint: `The book has ${w.available} contracts at this strike; the position needs ${w.contracts}.` };
-  else if (account.wallet < marketDeposit - 1e-6) action = { label: "Get test USDC", onClick: () => run(async () => void (await client.faucet())), hint: `This order takes ${usd(marketDeposit, true)} from your wallet.` };
-  else action = { label: busy ? "Opening…" : buying ? `Open ${side} with protection` : protect ? `Open ${side} without protection` : `Open ${side}`, onClick: submit, disabled: busy, hint: buying ? "One signature opens the position and its protection together." : undefined };
+  } else {
+    // Every state is the shared ticket's (size, leverage, the book, R2-1, the faucet); only the final "Open …" is sent
+    // Pro's way, with its expiry, its auto-renew cap and the fills read back from the transaction.
+    const a = tk.action;
+    action = a.onClick && /^Open (long|short)/.test(a.label) ? { ...a, label: busy ? "Opening…" : a.label, onClick: submit, disabled: busy } : a;
+  }
 
   const row = (k: string, v: React.ReactNode, strong = false) => (
     <div className="flex items-baseline justify-between gap-4 py-1.5 text-[14px]">
@@ -200,7 +210,7 @@ export function ProTicket({ asset, pickedPrice }: { asset: Asset; /** a price cl
 
   return (
     <div className="grid gap-4">
-      <SideToggle value={side} onChange={setSide} />
+      <SideSwitch value={side} onChange={setSide} />
       <Segmented label="Order type" value={kind} onChange={setKind} options={[{ value: "market", label: "Market" }, { value: "limit", label: "Limit" }]} />
 
       {kind === "limit" && (
@@ -364,32 +374,6 @@ export function ProTicket({ asset, pickedPrice }: { asset: Asset; /** a price cl
           </p>
         )}
       </div>
-    </div>
-  );
-}
-
-/** Long / Short: the chosen side carries its direction colour, a faint tint and a coloured label (Agate's Pro) */
-function SideToggle({ value, onChange }: { value: ProSide; onChange: (v: ProSide) => void }) {
-  return (
-    <div role="radiogroup" aria-label="Side" className="grid h-11 grid-cols-2 border border-rule-strong">
-      {(["long", "short"] as const).map((s) => {
-        const on = s === value;
-        return (
-          <button
-            key={s}
-            type="button"
-            role="radio"
-            aria-checked={on}
-            onClick={() => onChange(s)}
-            className={cx(
-              "text-[15px] font-medium tracking-[-0.01em] transition-colors duration-200 ease-out",
-              on ? (s === "long" ? "bg-up/10 text-up" : "bg-down/10 text-down") : "text-fg-2 hover:text-fg",
-            )}
-          >
-            {s === "long" ? "Long" : "Short"}
-          </button>
-        );
-      })}
     </div>
   );
 }

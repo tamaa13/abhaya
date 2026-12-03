@@ -6,6 +6,9 @@
 //     market past its time and still active  -> settle_outcome (+ claim for `user` if it holds a position there)
 //     market settled, `user` still holds it  -> claim
 //     otherwise                              -> nothing to do (200, done: false)
+// When the program refuses the transaction (most often: its oracle has no price at or after the market's time yet),
+// that is not a failed request: the answer is 200 with done: false, why: "refused" and the program's reason, and it
+// stands for half a minute. (It used to be a 400, which the page retried every few seconds, for every such market.)
 // One attempt per market and user every 20 s, or every 4 s after a failed one (the answer of the last one is returned
 // meanwhile), and a per-caller limit.
 
@@ -44,7 +47,7 @@ export async function POST(req: Request) {
   if (hit) {
     const a = await hit.answer;
     // ("not yet" is only remembered for two seconds: the market's time may be about to pass)
-    const keep = a.status !== 200 ? 4_000 : a.body.why === "not yet" ? 2_000 : 20_000;
+    const keep = a.status !== 200 ? 4_000 : a.body.why === "not yet" ? 2_000 : a.body.why === "refused" ? 30_000 : 20_000;
     if (now - hit.at < keep) return NextResponse.json(a.body, { status: a.status });
   }
   const answer = attempt(market, user).catch((): Answer => ({ status: 502, body: { error: "The network did not answer. It will be tried again." } }));
@@ -103,5 +106,7 @@ async function attempt(market: PublicKey, user: PublicKey | null): Promise<Answe
     status: async (sig) => (await c.getSignatureStatuses([sig])).value[0],
     send: (raw) => c.sendRawTransaction(raw, { skipPreflight: false, preflightCommitment: "confirmed", maxRetries: 2 }),
   });
+  // (the program said no: nothing was done, and the caller is told why)
+  if (sent.http === 400) return { status: 200, body: { done: false, why: "refused", reason: sent.body.error, program: sent.body.program } };
   return { status: sent.http, body: { ...sent.body, done: sent.http === 200, settled: !settled, claimed: !!(user && holds) } };
 }

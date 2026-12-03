@@ -11,6 +11,8 @@ import type { Program } from "@anchor-lang/core";
 import { MARKET_SIZE, PROGRAM_ID, USDC, configPda, usdcAccountOf, userPda, type Abhaya } from "@/lib/chain/program";
 import { assetRisk, bookOf, chainAccount, chainMarket, fees as readFees, programFor, readOracle, type AssetRisk, type ChainAccount, type ChainMarket, type OracleRead, liveMarket, perpStats } from "@/lib/chain/read";
 import { rollEvents, type Skipped } from "@/lib/chain/events";
+import { rollPlan } from "./rollPlan";
+import { mayAsk, nextAsk, readAnswer, type SettleAnswer, type SettleHelp } from "./settleHelp";
 import { recoverTerms, settleEvents, settledLine, type SettleEvent, type Terms } from "@/lib/chain/settlements";
 import { ExpiredError, RefusedError, relayDeps, sendThroughRelay } from "@/lib/chain/send";
 import { assemble, deposit, faucet, initUser, marginAccounts, outcomeOrder, perpOrder, placeOrder, placeProtected, setAutoRoll, withdraw, type Ctx } from "@/lib/chain/tx";
@@ -277,6 +279,7 @@ async function fast() {
     // (the chart follows the oracle the program reads, whether or not the outside price source answers)
     for (const a of ASSETS) if (oracle[a] && oracle[a]!.publishTime !== state.oracle[a]?.publishTime) feed(a, oracle[a]!.price);
     set({ oracle, markets, user, wallet, stale: false });
+    noteSettleable(markets, oracle);
     if (state.owner && user) rememberLegs(state.owner, user.legs);
     if (before && user) diff(before, user);
     helpSettle();
@@ -299,32 +302,50 @@ export function chainHealth(nowSec: number): Health {
     // (quotes whose time has run out do not count: a book of expired quotes is a paused book)
     const m = liveMarket(raw, nowSec);
     if (m.kind === "perp") perps.push({ asset: m.asset, bids: m.bids.length, asks: m.asks.length, lastFundingTs: m.lastFundingTs });
-    else if (m.outcome) outcomes.push({ expiry: m.outcome.expiry, active: m.status === "active" });
+    else if (m.outcome) outcomes.push({ expiry: m.outcome.expiry, active: m.status === "active", settleableSince: settleable.get(m.address.toBase58()) ?? null });
   }
   return health(perps, outcomes, nowSec);
+}
+/** per outcome market: the oracle publish time (unix s) at which this browser first saw a price at or past the
+ *  market's time, which is the earliest it knows the market could have been settled (view.ts health) */
+const settleable = new Map<string, number>();
+function noteSettleable(markets: Map<string, ChainMarket>, oracle: Partial<Record<Asset, OracleRead | null>>) {
+  for (const [id, m] of markets) {
+    if (!m.outcome) continue;
+    if (m.status !== "active") {
+      settleable.delete(id);
+      continue;
+    }
+    const p = oracle[m.outcome.asset]?.publishTime;
+    if (p != null && p >= m.outcome.expiry && !settleable.has(id)) settleable.set(id, p);
+  }
+  if (settleable.size > 400) for (const id of settleable.keys()) if (!markets.has(id)) settleable.delete(id);
 }
 
 // ── settling without the keeper ─────────────────────────────────────────────────────────────────────────────────────
 // Settling a market and paying out a position are permissionless. The keeper normally does both within seconds. If it
 // has not, the app asks its own server to (/api/settle: the relay pays): for a market this account holds, 20 s after
 // its time, and the payout 20 s after it is settled; and for one market it is merely looking at, 45 s after its time.
-// One request per market every 30 s from this browser (8 s after a failed one); the server keeps its own short memory too.
-/** per market: not to be asked again before this time (ms) */
-const settleAsked = new Map<string, number>();
+// How often is in ./settleHelp.ts: a market the account holds is asked again more and more slowly when it is refused;
+// one it does not hold is asked once, and only while its time has just passed. The server keeps its own short memory.
+const settleAsked = new Map<string, SettleHelp>();
 const settledSeen = new Map<string, number>();
 function helpSettle() {
   const now = Date.now();
   const nowSec = Math.floor(now / 1000);
   const ask = (market: string, user: string | null): boolean => {
-    if (now < (settleAsked.get(market) ?? 0)) return false;
-    settleAsked.set(market, now + 30_000);
+    const prev = settleAsked.get(market);
+    if (!mayAsk(prev, now)) return false;
+    // (not again while this one is on its way)
+    settleAsked.set(market, { until: now + 30_000, fails: prev?.fails ?? 0 });
+    const heard = (answer: SettleAnswer) => settleAsked.set(market, nextAsk(prev, answer, !!user, Date.now()));
     void fetch("/api/settle", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(user ? { market, user } : { market }) })
-      .then((r) => {
-        // (a failed attempt, usually the oracle not having a price past the market's time yet, is tried again sooner)
-        if (!r.ok) settleAsked.set(market, Date.now() + 8_000);
-        return fast();
+      .then(async (r) => {
+        const answer = readAnswer(r.ok, r.ok ? ((await r.json().catch(() => null)) as { done?: unknown; why?: unknown } | null) : null);
+        heard(answer);
+        if (answer === "done") return fast();
       })
-      .catch(() => settleAsked.set(market, Date.now() + 8_000));
+      .catch(() => heard("failed"));
     return true;
   };
   const account = state.owner ? userPda(new PublicKey(state.owner)).toBase58() : null;
@@ -337,7 +358,9 @@ function helpSettle() {
       if (now - seen >= 20_000) ask(l.market.id, account);
     } else if (m.status === "active" && nowSec >= m.outcome.expiry + 20) ask(l.market.id, account);
   }
-  for (const m of state.markets.values()) if (m.outcome && m.status === "active" && nowSec >= m.outcome.expiry + 45 && ask(m.address.toBase58(), null)) break;
+  // a market nobody here holds: one request, and only in the quarter of an hour after its time (older ones are the
+  // keeper's to sweep; this browser is not a keeper)
+  for (const m of state.markets.values()) if (m.outcome && m.status === "active" && nowSec >= m.outcome.expiry + 45 && nowSec < m.outcome.expiry + 900 && ask(m.address.toBase58(), null)) break;
 }
 
 /** what changed in the account without this browser doing it: the keeper liquidated a perp. (A settled contract's
@@ -490,8 +513,11 @@ async function open(o: OpenOrder): Promise<Receipt> {
   const om = protect ? marketNow(protect.market.id) : undefined;
   if (protect && !om) throw new Error("That protection market is not listed any more. Pick another.");
   const oo = protect && om ? outcomeOrder(om, "yes", protect.contracts, protect.limit) : null;
-  // a protection leg that is new to the account is opted into auto-renew; one already held keeps whatever it is set to
-  const newLeg = !!protect && !state.user?.legs.some((l) => l.market.id === protect.market.id);
+  // Whether this order sets the leg's auto-renew (rollPlan below): a new leg is opted in; so is one left over from a
+  // position that was closed, which a new position now takes up again; one that already renews has its ceiling
+  // raised to cover the larger leg; one its owner switched off while the position was open stays off.
+  const heldLeg = protect ? state.user?.legs.find((l) => l.market.id === protect.market.id) : undefined;
+  const roll = protect ? rollPlan({ held: heldLeg ? { cost: heldLeg.cost, roll: heldLeg.roll ?? 0 } : null, hadPosition: !!state.user?.perps[o.asset], adding: protect.contracts * protect.limit }) : null;
   const sig = await send("The order", async (c) => {
     const ixs: TransactionInstruction[] = [];
     if (!state.user) ixs.push(await initUser(c));
@@ -499,7 +525,7 @@ async function open(o: OpenOrder): Promise<Receipt> {
     const margin = marginFor(risk, om ? [perp.address, om.address] : [perp.address], [o.asset], [...po.makers, ...(oo?.makers ?? [])]);
     ixs.push(oo && om ? await placeProtected(c, perp.address, om.address, po.args, oo.args, margin) : await placeOrder(c, perp.address, po.args, margin));
     // protection renews by itself from the start, within a ceiling on what one renewal may cost
-    if (newLeg && protect && om) ixs.push(await setAutoRoll(c, om.address, rollCeiling(protect.contracts * protect.limit)));
+    if (roll !== null && om) ixs.push(await setAutoRoll(c, om.address, roll));
     return ixs;
   });
   const what = `${o.side === "long" ? "Long" : "Short"} ${fmtSize(o.asset, o.size)} ${o.asset}`;

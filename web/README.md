@@ -171,10 +171,18 @@ and `ABHAYA_FEE_PAYER_SECRET`.
     what is on chain and the relay pays; the client asks for it 20 s after the time of a market it holds, and for one
     market it is looking at after 45 s. It has been run up to the program's answer only: at the 18:00 UTC settlement of
     2 Dec 2026 it reached the program twice (`BadOracle`: the feed had no price past the time yet) and the keeper
-    settled first, about 28 s after the time. It has not itself landed a settlement.
+    settled first, about 28 s after the time. It has not itself landed a settlement. It asks seldom
+    (`src/lib/client/settleHelp.ts`, tested): a market the account holds is asked again after a refusal at 1, 2, 4, 8
+    and then every 10 minutes; one it does not hold is asked once, and only in the quarter of an hour after its time.
+    A refusal by the program is answered as "nothing done" with the program's reason, not as a failed request. (Until
+    3 Dec 2026 every refused market was asked again every eight seconds: dozens of failed requests a minute on a page
+    with a few markets the oracle had no price for.)
   - Upkeep banners come from accounts only (`health` in `src/lib/client/view.ts`): "Liquidity paused" when a perp book
     has had no live quote on a side for twenty seconds (a quote refresh is not a pause), "Keeper delayed since HH:MM"
-    when funding or a settlement is overdue. They never block closing or withdrawing.
+    for what the keeper has actually missed: funding three minutes overdue, or a market still open 45 s after the
+    oracle has had a price at or past its time (the feeds post about once a minute, so a settlement 30 to 70 s after
+    the time is ordinary and is not called late; until 3 Dec 2026 the banner went up a minute after the time whether
+    or not a price existed). They never block closing or withdrawing.
   - What became of a settled contract is read back from the chain, so it is in the history whether or not this
     browser was open when the keeper paid it out, and after the market account has been closed: the account's own
     transactions hold the program's `Claimed` event (what was paid, and the transaction the line links to), the
@@ -197,6 +205,11 @@ and `ABHAYA_FEE_PAYER_SECRET`.
   - Close turns auto-renew off on the position's protection in the same transaction, before it sells it: what the
     book does not take back stays until it settles, and does not renew. Portfolio lists such a contract under
     Contracts as "Protection, its position is closed", with its renew state and, while it is still on, the switch.
+  - Opening with protection sets that protection's auto-renew by one rule (`src/lib/client/rollPlan.ts`, tested): a
+    new leg is opted in; a leg left over from a closed position, taken up by a new one, is opted in again (closing
+    had switched it off, and without this the new position's protection did not renew although the ticket said it
+    would: found by ab-program on devnet, 3 Dec 2026); a leg that already renews has its ceiling raised to cover the
+    larger leg; a leg its owner switched off while the position was open stays off.
 
 ## What is mocked today
 

@@ -16,7 +16,7 @@
 // (the candles, their two samples under the chart, and a candle's change in the readout: --up and --down, always with
 // a second sign: hollow or filled, + or −). Everything else is ink.
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { dirTone } from "@/components/ui";
 import { CLIENT_MODE } from "@/lib/client/mode";
 import { cx } from "@/lib/cx";
@@ -96,6 +96,7 @@ export function CandleChart({
   const cur = useRef<{ asset: Asset; tf: Tf | null; minutes: number }>({ asset, tf, minutes });
   const [flags, setFlags] = useState({ latest: true, start: false, axis: 56 });
   const [table, setTable] = useState(false);
+  const tableId = useId();
 
   useEffect(() => {
     cur.current = { asset, tf, minutes };
@@ -154,7 +155,8 @@ export function CandleChart({
   const rows = table ? (handle.current?.visible() ?? []) : [];
 
   return (
-    <div>
+    // (a container: what is under the plot is laid out by the chart's own width)
+    <div className="@container">
       {(!fixed || levelsMode === "toggle") && (
         <div className="mb-3 flex flex-wrap items-center justify-between gap-x-6 gap-y-1">
           {!fixed ? (
@@ -218,7 +220,7 @@ export function CandleChart({
         )}
         {/* what the plot is waiting for, or could not get: said in the plot itself, never a blank one */}
         {(series.status !== "ok" || !tf) && (
-          <div role="status" aria-live="polite" className={cx("pointer-events-none absolute left-0 flex flex-col items-center gap-2.5 px-4 text-center", empty ? "top-[38%]" : "top-[16%]")} style={{ right: flags.axis }}>
+          <div role="status" aria-live="polite" className="pointer-events-none absolute left-0 top-[34%] flex flex-col items-center gap-2.5 px-4 text-center" style={{ right: flags.axis }}>
             {series.status === "none" && tf ? (
               <>
                 <p className="bg-bg px-2 py-0.5 font-mono text-[12px] leading-snug text-fg">No {tf} candles from the price sources right now.</p>
@@ -258,40 +260,52 @@ export function CandleChart({
           </svg>
           Down (filled)
         </span>
+        {/* the same figures as a table: the chart's alternative for anyone who cannot use the picture */}
+        <button type="button" aria-expanded={table} aria-controls={tableId} onClick={() => setTable((v) => !v)} className="ulink ml-auto font-mono text-[11px] text-fg-2 hover:text-fg">
+          {table ? "Hide the table" : "Show as a table"}
+        </button>
       </div>
-      {/* (the line has its room before its words are known: one line on a wide chart, up to three on a phone) */}
-      <p className="mt-1.5 min-h-[3lh] font-mono text-[11px] leading-relaxed text-fg-3 sm:min-h-[2lh] xl:min-h-[1lh]">{tf ? chartLegend(tf, series, prices.live ?? (CLIENT_MODE === "devnet" ? "chain" : null)) : ""}</p>
-      {
-        <details className="mt-2" onToggle={(e) => setTable(e.currentTarget.open)}>
-          <summary className="slink label inline text-fg-2 hover:text-fg">Table</summary>
-          <div className="mt-3 max-h-64 overflow-auto">
-            <table className="w-full max-w-[560px] border-collapse text-left">
-              <caption className="sr-only">The candles in view, newest first</caption>
-              <thead>
-                <tr className="border-b border-rule">
-                  {["Time", "Open", "High", "Low", "Close"].map((h) => (
-                    <th key={h} className="label py-1.5 pr-4 font-normal text-fg-2">
-                      {h}
-                    </th>
+      {/* The line saying where the candles come from has its room before its words are known, and keeps it when they
+          change: as many lines as its longest wording takes at the width the chart has (it is told by the chart's own
+          width, not the screen's: the same chart sits in a wide column, a narrow one, and a phone). */}
+      <p className="mt-1.5 min-h-[4lh] font-mono text-[11px] leading-relaxed text-fg-3 @min-[420px]:min-h-[3lh] @min-[640px]:min-h-[2lh]">{tf ? chartLegend(tf, series, prices.live ?? (CLIENT_MODE === "devnet" ? "chain" : null)) : ""}</p>
+      <div id={tableId} hidden={!table} className="mt-3 max-h-64 overflow-auto">
+        {table && (
+          <table className="w-full max-w-[560px] border-collapse text-left">
+            <caption className="sr-only">
+              {asset} price, the candles in view, newest first
+            </caption>
+            <thead>
+              <tr className="border-b border-rule">
+                {["Time", "Open", "High", "Low", "Close"].map((h) => (
+                  <th key={h} scope="col" className="label py-1.5 pr-4 font-normal text-fg-2">
+                    {h}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {[...rows].reverse().map((c) => (
+                <tr key={c[0]} className="border-b border-rule">
+                  <td className="tabular whitespace-nowrap py-1.5 pr-4 font-mono text-[12px] text-fg-2">{stamp(c[0], minutes, offsetAt)}</td>
+                  {[c[1], c[2], c[3], c[4]].map((v, i) => (
+                    <td key={i} className="tabular py-1.5 pr-4 text-[13px] text-fg">
+                      {fmtPrice(asset, v)}
+                    </td>
                   ))}
                 </tr>
-              </thead>
-              <tbody>
-                {[...rows].reverse().map((c) => (
-                  <tr key={c[0]} className="border-b border-rule">
-                    <td className="tabular whitespace-nowrap py-1.5 pr-4 font-mono text-[12px] text-fg-2">{stamp(c[0], minutes, offsetAt)}</td>
-                    {[c[1], c[2], c[3], c[4]].map((v, i) => (
-                      <td key={i} className="tabular py-1.5 pr-4 text-[13px] text-fg">
-                        {fmtPrice(asset, v)}
-                      </td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </details>
-      }
+              ))}
+              {rows.length === 0 && (
+                <tr className="border-b border-rule">
+                  <td colSpan={5} className="py-1.5 font-mono text-[12px] text-fg-3">
+                    No candles to list yet.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        )}
+      </div>
     </div>
   );
 }
