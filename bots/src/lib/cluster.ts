@@ -55,23 +55,37 @@ export function sendRpcUrl(): string | undefined {
  * instead of web3.js backing off for up to 7.5 s (3 Dec: settlements landed 50 s late at 05:30Z,
  * and an MM tick skipped books, on public-RPC 429s). A quiet public RPC costs nothing extra.
  */
-export function fallbackOn429(fallbackUrl: string, onFallback: () => void, f: typeof fetch = fetch): typeof fetch {
+export function fallbackOn429(fallbackUrl: string, onFallback: (method?: string) => void, f: typeof fetch = fetch): typeof fetch {
   return (async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
     const r = await f(input, init);
     if (r.status !== 429) return r;
-    onFallback();
+    let method: string | undefined;
+    try {
+      method = typeof init?.body === 'string' ? (JSON.parse(init.body) as { method?: string }).method : undefined;
+    } catch {
+      method = undefined;
+    }
+    onFallback(method);
     return f(fallbackUrl, init);
   }) as typeof fetch;
 }
 
+/** Helius credits per call (getProgramAccounts 10, standard calls 1). */
+export const HELIUS_CREDITS: Readonly<Record<string, number>> = { getProgramAccounts: 10 };
 let fallbacks = 0;
-function countFallback(): void {
+const byMethod = new Map<string, number>();
+function countFallback(method?: string): void {
+  const m = method ?? '?';
+  byMethod.set(m, (byMethod.get(m) ?? 0) + 1);
   if (fallbacks++ === 0) {
-    // one line a minute while it happens, so the Helius credits it costs stay visible
+    // one line a minute while it happens, with the methods and the Helius credits they cost
     setTimeout(() => {
       const n = fallbacks;
+      const methods = Object.fromEntries(byMethod);
+      const credits = [...byMethod].reduce((s, [k, v]) => s + v * (HELIUS_CREDITS[k] ?? 1), 0);
       fallbacks = 0;
-      process.stdout.write(`${JSON.stringify({ ts: new Date().toISOString(), svc: process.env.SVC_NAME ?? 'bots', level: 'info', msg: 'read RPC 429s served by the send RPC (last minute)', count: n })}\n`);
+      byMethod.clear();
+      process.stdout.write(`${JSON.stringify({ ts: new Date().toISOString(), svc: process.env.SVC_NAME ?? 'bots', level: 'info', msg: 'read RPC 429s served by the send RPC (last minute)', count: n, credits, methods })}\n`);
     }, 60_000).unref?.();
   }
 }
