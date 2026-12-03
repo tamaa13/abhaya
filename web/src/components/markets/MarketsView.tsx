@@ -13,7 +13,7 @@ import { client, outcomeDeposit, protectionOf, settleState, summarize, useAccoun
 import { cx } from "@/lib/cx";
 import { ASSETS, type Asset } from "@/lib/engine/params";
 import { clock, left, pctSigned, price as fmtPrice, usd, when } from "@/lib/format";
-import { requestSignIn, useSession } from "@/lib/session";
+import { SIGN_IN_HINT, requestSignIn, useSession } from "@/lib/session";
 import { take, type Level, type OutcomeMarket } from "@/lib/venue/sim";
 
 type Pick = { id: string; pick: "yes" | "no" };
@@ -114,7 +114,7 @@ export function MarketsView() {
   };
 
   let action: { label: string; onClick?: () => void; hint?: string };
-  if (session.status !== "in") action = { label: "Sign in to buy", onClick: requestSignIn, hint: "It takes an email, nothing else." };
+  if (session.status !== "in") action = { label: "Sign in to buy", onClick: requestSignIn, hint: SIGN_IN_HINT };
   else if (!sel || !chosen) action = { label: "Pick Yes or No on a line", hint: "Each line is one contract. Tap its Yes or No price." };
   else if (!levels.length) action = { label: "No offer on that side right now", hint: "The market maker is not quoting this side. Try the other, or another line." };
   else if (buy.contracts < 1) action = { label: "Enter an amount", hint: `One contract costs ${cents(levels[0].price)}.` };

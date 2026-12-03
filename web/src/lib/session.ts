@@ -1,14 +1,19 @@
 "use client";
-// Who is signed in, and (on devnet) what signs for them.
-//   mock client     "Continue with email" starts a demo session with a placeholder address. Nothing is signed.
-//   devnet client   Privy, when NEXT_PUBLIC_PRIVY_APP_ID is set: email login makes an embedded Solana wallet that
-//                   signs without a popup; Phantom and Solflare connect too (components/shell/PrivySession.tsx
-//                   feeds this store). Beside it, and alone when there is no app id, a TEST WALLET: a devnet keypair
-//                   made in this browser and kept in its localStorage. It holds only test funds.
+// Who is signed in, and (on devnet) what signs for them. Signing in happens in one place, the sign-in modal
+// (components/shell/SignInModal.tsx), which opens whenever requestSignIn() is called.
+//   mock client     the modal starts a practice account: a placeholder address kept in this browser. Nothing is signed.
+//   devnet client   Privy, when NEXT_PUBLIC_PRIVY_APP_ID is set: Google or an email code makes an embedded Solana
+//                   wallet that signs without a popup; Phantom and Solflare sign in with a message they sign
+//                   (components/shell/SignInPrivy.tsx runs those flows on Privy's headless hooks, and
+//                   components/shell/PrivySession.tsx feeds this store with what Privy says).
+//   test wallet     a devnet keypair made in this browser and kept in its localStorage, holding only test funds. It
+//                   is for scripted end-to-end runs and is not part of the sign-in anyone sees: the modal offers it
+//                   only when the page's address carries ?testwallet=1 (testWalletOffered below).
 // Either way the owner needs no SOL: the relay pays fees.
 
 import { useSyncExternalStore } from "react";
 import { CLIENT_MODE } from "@/lib/client/mode";
+import { testWalletAllowed } from "@/lib/signin";
 
 export type Session = { status: "loading" | "out" | "in"; address: string | null; label: string | null; kind: "demo" | "test-wallet" | "privy" };
 /** signs a serialized transaction as the owner and returns it, still missing the relay's signature */
@@ -28,7 +33,7 @@ const subs = new Set<() => void>();
 function set(s: Session) {
   state = s;
   try {
-    // (a Privy session is Privy's to remember; only the demo and test-wallet sessions are kept here)
+    // (a Privy session is Privy's to remember; only the practice and test-wallet sessions are kept here)
     if (s.status === "in" && s.kind !== "privy") localStorage.setItem(KEY, JSON.stringify(s));
     else if (s.status !== "loading") localStorage.removeItem(KEY);
   } catch {}
@@ -36,9 +41,10 @@ function set(s: Session) {
 }
 
 // ── Privy (devnet): its React hooks live in components/shell/PrivySession.tsx and report here ───────────────────────
-let privy: { login: () => void; logout: () => Promise<void> | void } | null = null;
+let privy: { logout: () => Promise<void> | void } | null = null;
 let privyState: { status: Session["status"]; signer: Signer | null; label: string | null } = { status: "loading", signer: null, label: null };
-export function privyAttach(api: { login: () => void; logout: () => Promise<void> | void }) {
+/** (signing in is the modal's business; signing out is asked of Privy from here) */
+export function privyAttach(api: { logout: () => Promise<void> | void }) {
   privy = api;
 }
 /** what Privy says: signed out, still loading (or still making the wallet), or signed in with a wallet that can sign */
@@ -105,21 +111,37 @@ function load() {
 
 const B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
 
-/** devnet: sign in with a keypair made in this browser */
+/** devnet: sign in with a keypair made in this browser (scripted runs only: see testWalletOffered) */
 export async function signInTestWallet() {
+  if (CLIENT_MODE !== "devnet") return;
   const s = await testWallet(true);
   if (!s) return;
   signer = s;
   set({ status: "in", address: s.address, label: "test wallet in this browser", kind: "test-wallet" });
 }
 
-export async function signIn(email?: string) {
-  if (CLIENT_MODE === "devnet") {
-    // with Privy: its own dialog (email, or Phantom / Solflare); without: the test wallet
-    if (PRIVY && privy) privy.login();
-    else await signInTestWallet();
-    return;
-  }
+const TEST_WALLET_FLAG = "abhaya-testwallet";
+/**
+ * Whether the modal may show its test-wallet button: only on devnet, and only when this page's address carries
+ * ?testwallet=1, or did earlier in this tab (links inside the app drop the query, so the tab remembers it).
+ */
+export function testWalletOffered(): boolean {
+  if (CLIENT_MODE !== "devnet" || typeof window === "undefined") return false;
+  let remembered: string | null = null;
+  try {
+    remembered = sessionStorage.getItem(TEST_WALLET_FLAG);
+  } catch {}
+  const ok = testWalletAllowed(window.location.search, remembered);
+  if (ok && remembered !== "1")
+    try {
+      sessionStorage.setItem(TEST_WALLET_FLAG, "1");
+    } catch {}
+  return ok;
+}
+
+/** mock build: a practice account, a placeholder address kept in this browser. (On devnet this does nothing.) */
+export function signInPractice(email?: string) {
+  if (CLIENT_MODE === "devnet") return;
   // (a placeholder that looks like an address; nothing is ever sent with it)
   const address = Array.from({ length: 44 }, () => B58[Math.floor(Math.random() * 58)]).join("");
   set({ status: "in", address, label: email || "practice account", kind: "demo" });
@@ -139,7 +161,15 @@ export function signOut() {
 /** what signs for the signed-in owner on devnet; null in the mock, or when signed out */
 export const getSigner = (): Signer | null => (state.status === "in" ? signer : null);
 
-/** ask the header to open its sign-in panel (the ticket's button does, when you are signed out) */
+/** what signing in takes, in a line, for the hint under a "Sign in to …" button: true for each build */
+export const SIGN_IN_HINT =
+  CLIENT_MODE !== "devnet"
+    ? "An email is enough. The account is a practice one, kept in this browser."
+    : PRIVY
+      ? "Google or an email is enough. You get a devnet wallet and test USDC, and the fees are paid for you."
+      : "Sign-in is not set up on this build.";
+
+/** open the sign-in modal: whatever a signed-out visitor tries (the header, a ticket's button, Portfolio) calls this */
 export const SIGN_IN_EVENT = "abhaya:sign-in";
 export const requestSignIn = () => window.dispatchEvent(new Event(SIGN_IN_EVENT));
 

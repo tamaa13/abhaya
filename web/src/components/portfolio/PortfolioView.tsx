@@ -8,7 +8,7 @@ import { cx } from "@/lib/cx";
 import { ASSETS, rollCeiling, type Asset } from "@/lib/engine/params";
 import { rollWindow } from "@/lib/engine/quote";
 import { clock, left, pct, price as fmtPrice, size as fmtSize, usd, usdSigned, when } from "@/lib/format";
-import { requestSignIn, useSession } from "@/lib/session";
+import { SIGN_IN_HINT, requestSignIn, useSession } from "@/lib/session";
 
 export function PortfolioView() {
   const session = useSession();
@@ -41,7 +41,7 @@ export function PortfolioView() {
 
   if (session.status === "out")
     return (
-      <Empty title="Sign in to see your account" text="Your equity, positions and protection show up here. Signing in takes an email, nothing else.">
+      <Empty title="Sign in to see your account" text={`Your equity, positions and protection show up here. ${SIGN_IN_HINT}`}>
         <Button arrow onClick={requestSignIn}>
           Sign in
         </Button>

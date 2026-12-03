@@ -228,3 +228,25 @@ test("ticket: the deposit never leaves the account short of cash, whatever the c
   // and it is never less than what the order takes less what is free
   assert.ok(q.deposit.without >= q.need.without - summarize(held, v).free - 1e-9);
 });
+
+test("ticket: past the plain limit protection is not optional: the default strike is in force whatever it costs", () => {
+  // a venue where protection is dear: at 10x it is not pre-selected (over 1% of the position a day)
+  const v = venue(72.4);
+  const dear = { ...v, book: (m: Parameters<typeof v.book>[0]) => ({ ...v.book(m), asks: v.book(m).asks.map((l) => ({ ...l, price: Math.min(0.99, l.price * 12) })) }) };
+  const q10 = quote({ asset: "SOL", side: "long", notional: 500, leverage: 10, expiry: null, strike: null }, EMPTY_ACCOUNT, dear)!;
+  assert.ok(q10.best && q10.best.costPerDay > COST_CAP);
+  assert.equal(q10.with, null, "at the plain limit a dear protection is offered, not pre-selected");
+  // at 15x the order only exists with protection: the best strike is in force, at its real price
+  const q15 = quote({ asset: "SOL", side: "long", notional: 500, leverage: 15, expiry: null, strike: null }, EMPTY_ACCOUNT, dear)!;
+  assert.ok(q15.with, "past the plain limit a protection is in force by default");
+  assert.equal(q15.with!.allowed, true);
+  assert.ok(q15.with!.cost > 0 && q15.need.with > q15.need.without);
+  // an account with funds already free would pass the margin check at 15x without protection: the quote still puts
+  // protection in force, so what the ticket sends is the protected order
+  const rich: AccountState = { ...EMPTY_ACCOUNT, collateral: 300 };
+  const r15 = quote({ asset: "SOL", side: "long", notional: 500, leverage: 15, expiry: null, strike: null }, rich, dear)!;
+  assert.ok(r15.with && r15.with.contracts > 0);
+  // with nothing on offer there is nothing to put in force (the ticket then refuses to send above the limit)
+  const empty = { ...v, book: (m: Parameters<typeof v.book>[0]) => ({ ...v.book(m), asks: [] }) };
+  assert.equal(quote({ asset: "SOL", side: "long", notional: 500, leverage: 15, expiry: null, strike: null }, rich, empty)!.with, null);
+});

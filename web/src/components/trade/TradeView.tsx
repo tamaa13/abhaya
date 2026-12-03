@@ -9,7 +9,7 @@ import { ASSETS, ASSET_INFO, plainCap, protectedCap, type Asset } from "@/lib/en
 import { payoff, quote, type Side } from "@/lib/engine/quote";
 import { cents, left, lev, pct, pctSigned, price as fmtPrice, size as fmtSize, usd, when } from "@/lib/format";
 import { CANDLE_MINUTES, usePrices } from "@/lib/prices/store";
-import { requestSignIn, useSession } from "@/lib/session";
+import { SIGN_IN_HINT, requestSignIn, useSession } from "@/lib/session";
 import { CandleChart, type Level } from "./CandleChart";
 import { PayoffChart } from "./PayoffChart";
 
@@ -109,7 +109,7 @@ export function TradeView({ asset }: { asset: Asset }) {
 
   // the one primary action, and what stands in its way (said plainly)
   let action: { label: string; onClick?: () => void; disabled?: boolean; hint?: string };
-  if (session.status !== "in") action = { label: "Sign in to trade", onClick: requestSignIn, disabled: session.status === "loading", hint: "It takes an email, nothing else. You get a devnet wallet and test USDC." };
+  if (session.status !== "in") action = { label: "Sign in to trade", onClick: requestSignIn, disabled: session.status === "loading", hint: SIGN_IN_HINT };
   else if (!px) action = { label: "Waiting for the price", disabled: true };
   else if (!q || !col) action = { label: "Enter a size", disabled: true };
   else if (opposite) action = { label: `Close your ${held!.size > 0 ? "long" : "short"} first`, disabled: true, hint: `You have a ${asset} ${held!.size > 0 ? "long" : "short"} open. Close it in Portfolio before opening a ${side}.` };
@@ -125,11 +125,21 @@ export function TradeView({ asset }: { asset: Asset }) {
   else if (buying && w && !w.fillable) {
     const max = Math.floor((q.notional * w.available) / w.contracts);
     action = { label: `Lower the size to ${usd(max)}`, onClick: () => setAmount(String(max)), hint: `The book has ${w.available} contracts at this strike; this position needs ${w.contracts}.` };
-  } else if (account.wallet < deposit - 1e-6)
+  } else if (leverage > plain + 1e-9 && !buying)
+    // Past the plain limit an order exists only with protection. An account with funds already free would pass the
+    // program's margin check without it, and the ticket would then send the position alone while the screen showed
+    // a leverage that is "with protection only": it does not send that. (E2E run 2, R2-1.)
+    action = {
+      label: `Choose a protection to trade above ${lev(plain)}`,
+      disabled: true,
+      hint: dry ? `No protection is on offer right now. Up to ${lev(plain)} the position can be opened without it.` : `Pick a strike under Protect, or lower the leverage to ${lev(plain)} or less.`,
+    };
+  else if (account.wallet < deposit - 1e-6)
     action = { label: busy ? "Sending test USDC…" : "Get test USDC", onClick: drip, disabled: busy, hint: `This order takes ${usd(deposit, true)} from your wallet. It holds ${usd(account.wallet, true)}. The faucet adds $1,000 of test USDC.` };
   else
     action = {
-      label: busy ? "Opening…" : buying ? `Open ${side} with protection` : `Open ${side}`,
+      // (with Protect switched on and no protection in force, the button says what is sent: the position alone)
+      label: busy ? "Opening…" : buying ? `Open ${side} with protection` : protect ? `Open ${side} without protection` : `Open ${side}`,
       onClick: submit,
       disabled: busy,
       hint: buying ? "One signature opens the position and its protection together." : protect && dry ? "No protection is on offer right now, so this opens the position without it." : tooDear ? "This opens the position without protection." : protect && w ? "At this leverage the position is not liquidated within the engine's range, so there is nothing to protect." : undefined,
