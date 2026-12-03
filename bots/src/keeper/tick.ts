@@ -49,6 +49,8 @@ export interface KeeperDeps {
   alreadyDoneBackoffSec?: number;
   /** Auto-roll outcome counters (keeper main logs them hourly; the README reports the skip rate). */
   rollStats?: RollStats;
+  /** Back-off for deterministic roll skips (default ROLL_BACKOFF_SEC). */
+  rollBackoffSec?: number;
   /** Remembers (account, market) rolls already attempted, so a RollSkipped is retried at most every 5 min. */
 }
 
@@ -65,6 +67,10 @@ export interface TickReport {
   errors: string[];
 }
 
+/** Back-off for deterministic roll skips (cap, collateral), and when every-tick retries resume (T − 35 min = 30 min before T − 5 min). */
+export const ROLL_BACKOFF_SEC = 300;
+export const ROLL_EVERY_TICK_BEFORE_SEC = 35 * 60;
+
 export const ROLL_SKIP_REASON: Record<number, string> = { 1: 'premium above the cap', 2: 'not fillable', 3: 'not enough free collateral' };
 
 export interface RollLegStat {
@@ -72,6 +78,8 @@ export interface RollLegStat {
   attempts: number;
   rolled: boolean;
   done: boolean;
+  /** Deterministic skips (cap, collateral) back off: no attempt before this time (s). */
+  nextAttemptAt?: number;
   last?: { reason?: number; estPremium?: number; maxPremium?: number };
 }
 export interface RollStats {
@@ -184,13 +192,18 @@ export async function keeperTick(d: KeeperDeps, now: number): Promise<TickReport
         d.log.warn('liquidation sent', { account: c.address, asset: c.asset, equity: c.equity, maintenance: c.maintenance, health: c.healthRatio, sig });
       });
     }
-    // Every tick inside the window until T − 5 min (PM): a RollSkipped is retried, each attempt logged.
+    // Retries (PM): a RollSkipped is retried until T − 5 min, each attempt logged. Skips that won't
+    // change by themselves soon (premium above the cap, not enough free collateral) back off to one
+    // attempt every ROLL_BACKOFF_SEC, and go back to every tick in the last 30 min before T − 5 min.
+    // "Not fillable" is retried every tick (liquidity can appear). Each keeper backs off on its own,
+    // so a hot-hot standby is unaffected.
     const stats = d.rollStats;
     for (const a of d.autoRoll === false || d.permissionlessOnly ? [] : planRolls(accts(), markets, now)) {
       const k = `${a.account}:${a.from}`;
       const from = byId.get(a.from) as OutcomeMarket | undefined;
       const leg = stats?.legs.get(k) ?? { expiry: from?.expiry ?? now, attempts: 0, rolled: false, done: false };
       stats?.legs.set(k, leg);
+      if (leg.nextAttemptAt !== undefined && now < leg.nextAttemptAt && leg.expiry - now > ROLL_EVERY_TICK_BEFORE_SEC) continue;
       leg.attempts++;
       await step(`roll ${a.account}`, async () => {
         const res = await d.engine.rollProtection(a.account, a.from, a.to);
@@ -204,7 +217,10 @@ export async function keeperTick(d: KeeperDeps, now: number): Promise<TickReport
         } else {
           leg.last = { reason: res.reason, estPremium: res.estPremium, maxPremium: res.maxPremium };
           if (stats) stats.skips[String(res.reason ?? '?')] = (stats.skips[String(res.reason ?? '?')] ?? 0) + 1;
-          d.log.warn('roll skipped (retrying next tick until T − 5 min)', { ...info, reason: res.reason, reasonText: ROLL_SKIP_REASON[res.reason ?? 0] ?? 'unknown', estPremium: res.estPremium, maxPremium: res.maxPremium });
+          const deterministic = res.reason === 1 || res.reason === 3;
+          const backoff = deterministic && leg.expiry - now > ROLL_EVERY_TICK_BEFORE_SEC;
+          leg.nextAttemptAt = backoff ? now + (d.rollBackoffSec ?? ROLL_BACKOFF_SEC) : undefined;
+          d.log.warn(backoff ? 'roll skipped (next attempt in 5 min)' : 'roll skipped (retrying next tick until T − 5 min)', { ...info, reason: res.reason, reasonText: ROLL_SKIP_REASON[res.reason ?? 0] ?? 'unknown', estPremium: res.estPremium, maxPremium: res.maxPremium });
         }
       });
     }

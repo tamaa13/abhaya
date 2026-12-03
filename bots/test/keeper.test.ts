@@ -379,3 +379,38 @@ test('roll window follows the program maximum: 1 h (v0.4) or 6 h (v0.5); rolls s
   assert.equal(planRolls([acct], [daily, tgt], T - 3600).length, 1, 'first second of the (1 h) window');
   assert.equal(planRolls([acct], [daily, tgt], T - 3601).length, 0);
 });
+
+test('deterministic roll skips (cap, collateral) back off to every 5 min, then every tick in the last 30 min before T − 5 min; "not fillable" stays every tick', async () => {
+  const { simEngine } = await import('../src/chain/sim.ts');
+  const { keeperTick, newRollStats } = await import('../src/keeper/tick.ts');
+  const T = Date.UTC(2026, 11, 3, 8) / 1000;
+  const start = T - 3600; // the 1 h window (default ROLL_WINDOW_MAX_SEC; 6 h with program v0.5 behaves the same, scaled)
+  // before T − 35 min: 25 min. Backed off: one attempt every 5 min (~6). Not fillable: every 33 s tick (~46).
+  for (const [reason, expectEarly, label] of [[3, 6, 'collateral'], [2, 46, 'not fillable']] as const) {
+    let clock = start;
+    const engine = simEngine({ now: () => clock, rollOutcome: () => ({ rolled: false, reason, estPremium: 0.96, maxPremium: 5 }) });
+    await engine.createOutcomeMarkets([
+      { asset: 'SOL', side: 'below', strike: 66.6, expiry: T, series: 'protect-daily' },
+      { asset: 'SOL', side: 'below', strike: 66.6, expiry: T + 86400, series: 'protect-weekly' },
+    ]);
+    const ms = await engine.listMarkets();
+    const old = ms.find((m) => m.kind === 'outcome' && m.expiry === T)! as OutcomeMarket;
+    Object.assign(old, { createdTs: T - 86400, openPairs: 16, holders: 2 });
+    const holder: AccountSnapshot = { address: 'u', owner: 'x', collateral: 0.014, outcomes: [{ marketId: old.id, yes: 16, no: 0, rollCap: 5 }] };
+    const wrapped = { ...engine, listMarkets: async () => ms, listAccounts: async () => [holder] };
+    const prices = { get: async (a: 'SOL' | 'BTC') => ({ price: a === 'SOL' ? 72 : 59750, conf: 0.02, publishTime: clock, source: 'sponsored' as const }) };
+    const settlement = { resolve: async () => ({ status: 'wait' as const, publishTime: clock }) };
+    const quiet = { debug() {}, info() {}, warn() {}, error() {} };
+    const rollStats = newRollStats(clock);
+    const deps = { engine: wrapped, prices, log: quiet, assets: ['SOL'] as const, series: [], rollStats, closeSuperseded: false, maxSpotAgeForListing: 1e9 };
+    let early = 0;
+    let late = 0;
+    for (; clock < T - 200; clock += 33) {
+      const before = rollStats.attempts;
+      await keeperTick(deps, clock);
+      if (rollStats.attempts > before) (T - clock > 35 * 60 ? early++ : late++);
+    }
+    assert.ok(Math.abs(early - expectEarly) <= 1, `${label}: ${early} attempts before T − 35 min (expected ~${expectEarly})`);
+    assert.ok(late >= 53 && late <= 56, `${label}: every tick in the last 30 min (${late})`);
+  }
+});
