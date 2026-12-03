@@ -18,6 +18,8 @@ const USER_INSTRUCTIONS: Readonly<Record<string, { payer?: true }>> = {
   withdraw: {},
   place_order: {},
   place_orders: {},
+  // (program v0.5: the same accounts as place_orders, the batch refused once its time has passed. The owner signs.)
+  place_orders_with_expiry: {},
   place_protected: {},
   cancel_order: {},
   cancel_all: {},
