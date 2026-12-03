@@ -129,6 +129,13 @@ and `ABHAYA_FEE_PAYER_SECRET`.
   - Upkeep banners come from accounts only (`health` in `src/lib/client/view.ts`): "Liquidity paused" when a perp book
     has had no live quote on a side for twenty seconds (a quote refresh is not a pause), "Keeper delayed since HH:MM"
     when funding or a settlement is overdue. They never block closing or withdrawing.
+  - What became of a settled contract is read back from the chain, so it is in the history whether or not this
+    browser was open when the keeper paid it out, and after the market account has been closed: the account's own
+    transactions hold the program's `Claimed` event (what was paid, and the transaction the line links to), the
+    market's hold `Settled` (the price, how long after its time that price was published, the late mark). A closed
+    market's terms are in neither; its address is derived from them, so they are found again by trying the strikes
+    near the settlement price (`src/lib/chain/settlements.ts`, tested on a real devnet claim whose market was closed
+    a minute later). What the account held is said when this browser has seen it; otherwise only the payout is.
   - A renewal the keeper skipped is shown on the protection's row and once in the history ("Protection did not renew:
     it would cost $6.10, above your cap of $5.00. Trying again until 07:55."), read from the program's `RollSkipped`
     event in the keeper's transactions (`src/lib/chain/events.ts`, tested on two real devnet transactions); a renewal
