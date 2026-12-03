@@ -3,7 +3,7 @@
 
 import { NextResponse } from "next/server";
 import { PROGRAM_ID } from "@/lib/chain/program";
-import { allow, clientKey, rpcUrl } from "@/lib/server/solana";
+import { allow, clientKey, logRpc, rpcUrl } from "@/lib/server/solana";
 
 const READS = new Set([
   "getAccountInfo",
@@ -61,6 +61,7 @@ async function upstream(call: Call): Promise<Answer> {
   const method = String(call.method);
   count(tally.upstream, method);
   tally.credits += COST[method] ?? 1;
+  logRpc([method], "proxy");
   const r = await fetch(rpcUrl(), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params: call.params ?? [] }), cache: "no-store", signal: AbortSignal.timeout(15_000) });
   const j = (await r.json()) as { result?: unknown; error?: unknown };
   return { status: r.status, json: j.error !== undefined ? { error: j.error } : { result: j.result } };
