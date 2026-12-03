@@ -869,6 +869,11 @@ function subscribe(f: () => void) {
 }
 
 export const chainStatus = () => ({ stale: state.stale, ready: !!state.risk, version });
+/**
+ * What the client last read, as read (components/pro): every market with its resting orders and their makers, the
+ * signed-in owner and its account. Pro finds the owner's own orders here instead of reading the books again (RPC plan).
+ */
+export const chainRead = () => ({ markets: state.markets as ReadonlyMap<string, ChainMarket>, owner: state.owner, user: state.user, risk: state.risk, version });
 
 export const chainClient: AbhayaClient = {
   source: "devnet",
