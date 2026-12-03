@@ -263,8 +263,11 @@ function Positions({ account, venue, summary: s, signedIn }: { account: AccountS
           const p = account.perps[a]!;
           const pnl = s.pnl[a] ?? 0;
           const liq = s.liquidation[a];
+          // (a position may be covered by more than one contract: one bought with it, and one left over from an
+          //  earlier position at another strike. The card speaks for all of them.)
           const legs = protectionOf(account, a);
-          const leg = legs[0];
+          const until = legs.length ? Math.min(...legs.map((l) => l.market.expiry)) : 0;
+          const renewing = legs.filter((l) => (l.roll ?? 0) > 0).length;
           return (
             <li key={a} className="border border-rule-strong p-4">
               <div className="flex items-baseline justify-between gap-4">
@@ -286,10 +289,10 @@ function Positions({ account, venue, summary: s, signedIn }: { account: AccountS
                 </div>
               </dl>
               <p className="mt-4 text-[13px] leading-snug text-fg-2">
-                {leg ? (
+                {legs.length ? (
                   <>
-                    <span className="text-fg">Protected</span> until {when(leg.market.expiry * 1000)}
-                    {venue.now && leg.market.expiry > venue.now ? ` (${left((leg.market.expiry - venue.now) * 1000)} left)` : ""}. {leg.roll ? "It renews by itself." : "It does not renew."}
+                    <span className="text-fg">Protected</span> until {when(until * 1000)}
+                    {venue.now && until > venue.now ? ` (${left((until - venue.now) * 1000)} left)` : ""}. {renewing === legs.length ? "It renews by itself." : renewing === 0 ? "It does not renew." : "Part of it renews by itself."}
                   </>
                 ) : (
                   "No protection."

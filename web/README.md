@@ -204,6 +204,18 @@ and `ABHAYA_FEE_PAYER_SECRET`.
     A refusal by the program is answered as "nothing done" with the program's reason, not as a failed request. (Until
     3 Dec 2026 every refused market was asked again every eight seconds: dozens of failed requests a minute on a page
     with a few markets the oracle had no price for.)
+  - What an open tab costs the RPC plan (a scan of the program's accounts is 10 credits, any other call 1; measured
+    with `scripts/rpc-credits.py`, signed out, on 3 Dec 2026). Before: 3,024 credits an hour for one tab, the same
+    whether it was being used, left alone or in the background. Now the page reads on a beat that follows its use
+    (`src/lib/client/chain.ts`: 2.5 s while it is used, 10 s once untouched for 45 s, 30 s after five minutes),
+    reads nothing in the background and everything once when it comes back; the venue's four accounts are a call of
+    their own, the same from every visitor; the markets already known are re-read by address (1 credit) and the
+    scan that finds new ones runs every 5 minutes instead of every 25 s. Measured: 660 an hour left alone, about
+    1,400 while in use, 0 in the background. The proxy (`src/app/api/rpc/route.ts`) remembers answers for a time
+    that suits each call (the venue read 2.4 s, the books 15 s, the scan a minute, a confirmed transaction ten
+    minutes) and shares requests in flight, so visitors at the same time cost about what one does: three idle tabs
+    together sent 33 calls upstream in 180 s, the same as one alone, with 66 answered from memory. A read made just
+    after a transaction asks past that memory. The landing's live price is read only while it is on screen.
   - Upkeep banners come from accounts only (`health` in `src/lib/client/view.ts`): "Liquidity paused" when a perp book
     has had no live quote on a side for twenty seconds (a quote refresh is not a pause), "Keeper delayed since HH:MM"
     for what the keeper has actually missed: funding three minutes overdue, or a market still open 45 s after the

@@ -117,7 +117,8 @@ export function SkelRows({ rows, cols, row, label = "Loading", className }: { ro
       {Array.from({ length: rows }, (_, r) => (
         <div key={r} aria-hidden className={row}>
           {cols.map((w, c) => (
-            <span key={c} className="flex items-center">
+            // (a plain span: the bar sits on a line of text, so the row is as tall as a row of figures)
+            <span key={c}>
               {/* (not quite the same in every row, as figures are not) */}
               <Skel w={`calc(${w} * ${0.78 + (((r * 7 + c * 3) % 5) * 0.055)})`} wave={r} />
             </span>
