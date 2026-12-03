@@ -314,6 +314,18 @@ the engine disagree; so this README quotes no numbers from it. The landing links
 The "$19 billion liquidated" figure is CoinGlass's, linked on the landing and on that page to Decrypt's report of
 11 Oct 2025.
 
+## Icons and link previews
+
+The tab icon is the Wordmark's mark, one candle: `src/app/icon.svg` on a 16-pixel grid, ink that turns light on a
+dark tab bar (`prefers-color-scheme`); `src/app/icon.png` (32) and `public/favicon.ico` (16, 32, served without a link
+tag, for clients that ask for it by name) draw it on the paper ground for browsers that take no SVG;
+`src/app/apple-icon.png` (180) for a phone's home screen. `scripts/icons.py` draws the rasters. A shared link shows
+`src/app/opengraph-image.png` (and its twin `twitter-image.png`, 1200 x 630, 18 KB): the Wordmark, the one-liner in
+the display face, and SOL's five-minute candles on 10 Oct 2025 falling through the liquidation price without
+protection and staying above the one with protection, from the same evidence as the landing
+(`scripts/og-image.ts` writes the page, `scripts/og-image.py` photographs it). Titles and descriptions are in
+`src/lib/siteMeta.ts`; a docs page shows its own over the same image. Checked in real Chromium tabs, light and dark.
+
 ## The docs
 
 `/docs` is built from Markdown files in three folders of the repository, merged by slug, a later folder winning:

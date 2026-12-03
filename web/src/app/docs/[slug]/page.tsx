@@ -7,6 +7,7 @@ import { Toc } from "@/components/docs/Toc";
 import { Arrow } from "@/components/ui";
 import { findDoc, loadDocs } from "@/lib/docs/load";
 import { neighbours, outline, toMarkdown, type DocMeta } from "@/lib/docs/parse";
+import { preview } from "@/lib/siteMeta";
 
 type Props = { params: Promise<{ slug: string }> };
 
@@ -18,7 +19,8 @@ export function generateStaticParams() {
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const d = findDoc((await params).slug);
-  return d ? { title: d.title, description: d.description || undefined } : {};
+  // (a shared link to a page shows its own title and description, over the site's image)
+  return d ? { title: d.title, description: d.description || undefined, ...preview(`${d.title} · Abhaya`, d.description || undefined, `/docs/${d.slug}`) } : {};
 }
 
 export default async function DocPage({ params }: Props) {
