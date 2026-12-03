@@ -146,6 +146,8 @@ export interface Engine {
   /** The price account the program reads for `asset` (Config.assets[a].oracle). */
   oracleAccount(asset: Asset): Promise<string>;
 
+  /** The program's oracle max age for `asset` (Config.assets[a].max_oracle_age_sec). */
+  oracleMaxAgeSec?(asset: Asset): Promise<number>;
   /** σ per asset (and series), written by the vol updater. */
   getSigma(asset: Asset): Promise<number>;
   /** σ and when the keeper last set it on-chain (null = never / unknown). */

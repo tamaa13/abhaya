@@ -81,6 +81,7 @@ What happens when a piece fails, what covers it today, and what is still exposed
 |---|---|---|
 | A service crashes | `scripts/svc-run.sh` restarts it (5 s backoff, doubling to 5 min). The watchdog sends `ALERT <svc> down` after 5 min. | A crash loop is only alerted, not fixed. |
 | A service hangs (alive but idle) | Watchdog: `keeper stale` (no tick for 5 min), `mm stale` (no quote tx for 5 min), `health stale`. | No automatic kill; restart by hand (`svc.sh restart <svc>`). |
+| Some books lose their quotes while the MM looks healthy | The MM sends in priority order (perps and books in their last 15 min, then quotes about to expire or never placed, then price changes), so no book starves. The MM reports books whose quotes lapsed (`mm books-expired`). The watchdog also reads the books on-chain every 60 s and alerts when an active protection rung (> 15 min to expiry) or an hourly rung (> 3 min) has had no live ask for 5 min (`books protection-no-ask`, `books hourly-no-ask`). | See the incident below. |
 | The Mac sleeps, loses network or shuts down | Nothing on this machine. After a reboot, `svc.sh start`. With a second machine, the standby keeper and MM below cover it. The MM's quotes expire on their own (180 s perps, 600 s outcome books; program v0.5). | Until then: no settlements (they settle on return, with the program's `late` flag, at the price the sponsored account holds then), no liquidations (losses can grow into bad debt, resolved by `resolve_bankruptcy`), no rolls (protection lapses), no alerts (the watchdog runs on the same Mac). |
 | Keeper down, standby keeper on another machine | `--role standby`: the same actions 15–30 s later, so a live primary wins. Every action is idempotent on-chain, and duplicates fail in preflight (`src/lib/txErrors.ts`: logged as "already done", 60 s backoff). Live test: a standby beside the primary for 5.5 min, every duplicate failed in preflight. | A same-slot race can still land two transactions; the second fails on-chain for one fee (5,000 lamports). |
 | MM down, standby MM on another machine | `MM_ROLE=standby` quotes from its own sub-accounts once the primary's perp heartbeat (order ids re-placed at least every 60 s) has been silent for 120 s, and steps down when the primary is back. Localnet kill -9 test: took over at +120 s, stepped down 3 s after the primary restarted. | Up to ~3 min without fresh quotes. Since program v0.5 (2 Dec, 17:29Z) every quote carries `expires_at`, so a dead MM's quotes stop filling on their own: perps after 180 s, outcome books after 600 s. The keeper prunes them every 5 min (`prune_expired`). The standby quotes perps only by default (its own outcome sub-accounts cost rent). |
@@ -92,6 +93,14 @@ What happens when a piece fails, what covers it today, and what is still exposed
 | An auto-roll can't fill or costs more than the cap | The MM rests a roll-close quote at 94% of model; retried every tick until T − 5 min; `RollSkipped` shown in the web; `roll lapsed` logged; skip rate reported. | If the cap is below the new leg's cost, the protection lapses and the old leg settles normally. |
 | Program upgrade changes an interface | Both IDLs are vendored and selected by `ABHAYA_IFACE`. Tested on localnet against the exact build first; flipped and restarted at the upgrade (v0.4: keeper back 29 s after). | Brief gap during the restart. |
 
+**Incident, 2 Dec 2026, ~18:11–18:22Z: no protection on offer for ~11 minutes.**
+- **What happened:** every SOL protection rung (daily and weekly) showed no live ask. ab-web saw it from the Trade ticket; the watchdog did not alert.
+- **Cause:** the per-tick requote budget added at 18:01Z (`4eaf6f3`) served books in expiry order. The near-money hourly books change on almost every oracle update, so they used the whole budget every tick. The protection books never got their refresh, and their 600 s quotes (program v0.5 expiry) lapsed while the MM still counted them as placed.
+- **Mitigation:** at 18:20Z the budget was raised to 60 and the MM restarted.
+- **Fix:** at 18:22Z the tick began sending in priority order (`ad87125`, with a regression test that fails under the old ordering).
+- **Detection added:** `7d40b7c` (the MM reports lapsed books) and `e919b69` (the watchdog reads the books on-chain; a replay test of this incident raises one ALERT at +6 min).
+- **What the earlier checks missed:** the 18:01Z change had a test for near-expiry freshness but none for starvation, and the 18:13Z audit only looked at hourly rungs.
+
 ## RPC and credit budget (devnet)
 
 - **Reads and confirmations** go to the public `api.devnet.solana.com` (`SOLANA_RPC_URL`), with retries. They cost no Helius credits.
@@ -101,13 +110,13 @@ What happens when a piece fails, what covers it today, and what is still exposed
 - **Helius free plan:** 1M credits/month, 1 `sendTransaction`/s, shared with web and program. Standard calls cost 1 credit and `getProgramAccounts` 10 ([credits](https://www.helius.dev/docs/billing/credits), [pricing](https://www.helius.dev/pricing)).
 - **PM budget for the bots:** ~80k credits/day.
 
-| service | send pacing (`SEND_TPS`) | worst case / day | expected / day |
+| service | send pacing (`SEND_TPS`) | ceiling / day | measured (2 Dec 2026, 17:08–18:08Z, from chain) |
 |---|---|---|---|
-| mm | 0.4 tx/s | 34,560 | ~10–25k (requotes only on change; outcome ≥30 s, perp ≥10 s apart) |
-| keeper | 0.2 tx/s | 17,280 | ~300 (listing, settle, claim, close, funding, liquidations) |
-| vol | 0.05 tx/s | 4,320 | ~50 |
-| **total** | 0.65 tx/s | **56k** | **~10–25k** |
+| mm | 0.4 tx/s | 34,560 | 1,306 tx/h ≈ 31,000/day: near-money books requote on most oracle updates, expiring quotes are refreshed (program v0.5), and the hour includes three MM restarts |
+| keeper + vol (one key) | 0.2 + 0.05 tx/s | 21,600 | 33 tx/h ≈ 800/day (vol: 2 of them, σ hourly) |
+| **total** | 0.65 tx/s | **56k** | **≈ 32k/day**, within the 80k budget |
 
+The earlier estimate here (10–25k/day) predates the failover heartbeat, quote expiry, auto-roll retries, pruning and re-centring; the MM now runs close to its pacing ceiling.
 Leaving ~0.35 tx/s of the shared 1/s for ab-web's relay. Public-RPC load from the bots is kept low with batched reads (`getMultipleAccounts` prefetch), a keeper tick of 30 s and an MM tick of 20 s.
 
 ## Localnet end-to-end

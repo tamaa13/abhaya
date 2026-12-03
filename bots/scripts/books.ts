@@ -36,12 +36,31 @@ const outs = markets
   .filter((x) => x.kind === 'outcome' && !x.settled && x.expiry > now)
   .sort((a, b) => (a.kind === 'outcome' && b.kind === 'outcome' ? a.expiry - b.expiry || a.strike - b.strike : 0))
   .slice(0, max);
+// Predict quote quality (PM, 2 Dec 2026): per hourly rung the spread (YES ask − YES bid) and the
+// ask sum (YES ask + NO ask, where NO ask = 1 − YES bid; = 1 + spread). Targets: near the money
+// spread ≤ 10¢ and ask sum ≤ ~$1.08; spread ≤ 15¢ in the last minutes; both sides quoted.
+const hourly: Array<{ label: string; tau: number; v: number; bid?: number; ask?: number }> = [];
 for (const m of outs) {
   if (m.kind !== 'outcome') continue;
   const b = await engine.getBook(m.id);
   const v = yesFairValue({ spot: spot[m.asset], strike: m.strike, sigma: m.sigma ?? sigma[m.asset], tauSeconds: m.expiry - now, side: m.side });
   const bid = b.bids[0]?.price;
   const ask = b.asks[0]?.price;
+  if (m.series === 'predict-hourly') hourly.push({ label: `${m.asset} ${m.side} ${m.strike} @${new Date(m.expiry * 1000).toISOString().slice(11, 16)}Z`, tau: m.expiry - now, v, ...(bid !== undefined ? { bid } : {}), ...(ask !== undefined ? { ask } : {}) });
   const depth = `${b.bids.reduce((s, l) => s + l.size, 0)}/${b.asks.reduce((s, l) => s + l.size, 0)}`;
   console.log(`  ${m.asset} ${m.side} ${m.strike} @${new Date(m.expiry * 1000).toISOString().slice(5, 16)}Z | ${v.toFixed(4)} | ${bid ?? '—'} | ${ask ?? '—'} | ${ask === undefined ? '—' : (ask - v).toFixed(4)} | ${depth}`);
+}
+
+if (hourly.length) {
+  console.log('  predict hourly rungs | τ | model | bid | ask | spread | ask sum (YES ask + NO ask)');
+  for (const h of hourly) {
+    const sp = h.bid !== undefined && h.ask !== undefined ? h.ask - h.bid : null;
+    console.log(`    ${h.label} | ${Math.round(h.tau / 60)}m | ${h.v.toFixed(3)} | ${h.bid ?? '—'} | ${h.ask ?? '—'} | ${sp === null ? 'one side' : sp.toFixed(2)} | ${sp === null ? '—' : (1 + sp).toFixed(2)}`);
+  }
+  const both = hourly.filter((h) => h.bid !== undefined && h.ask !== undefined);
+  const spreads = both.map((h) => h.ask! - h.bid!);
+  const atm = [...hourly].sort((a, b) => Math.abs(a.v - 0.5) - Math.abs(b.v - 0.5))[0]!;
+  console.log(
+    `  AUDIT predict-hourly: ${hourly.length} rungs, ${both.length} with both sides, max spread ${spreads.length ? Math.max(...spreads).toFixed(2) : '—'}, max ask sum ${spreads.length ? (1 + Math.max(...spreads)).toFixed(2) : '—'}, nearest-ATM rung ${atm.label} spread ${atm.bid !== undefined && atm.ask !== undefined ? (atm.ask - atm.bid).toFixed(2) : 'one side'}`,
+  );
 }

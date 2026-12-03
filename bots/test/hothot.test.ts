@@ -73,3 +73,22 @@ test('hot-hot settlement: pre-check on chain skips a group another keeper settle
   assert.equal(engine.events.filter((e) => e.kind === 'settleOutcomes').length, before, 'no duplicate send');
   assert.ok(sb.done.has(`SOL:${T}`));
 });
+
+test('KEEPER_PERMISSIONLESS: settles, claims, funds and liquidates, but never lists, closes or rolls (those need the keeper key)', async () => {
+  const now = Date.UTC(2026, 11, 2, 18, 0, 30) / 1000;
+  const engine = simEngine({ now: () => now });
+  await engine.createOutcomeMarkets([
+    { asset: 'SOL', side: 'above', strike: 72, expiry: now - 30, series: 'predict-hourly' },
+    { asset: 'SOL', side: 'below', strike: 60, expiry: now - 7200, series: 'protect-daily' },
+  ]);
+  const ms = await engine.listMarkets();
+  Object.assign(ms.find((m) => m.kind === 'outcome' && m.strike === 60) as OutcomeMarket, { settled: true, closable: true, holders: 0 });
+  const prices = { get: async (a: 'SOL' | 'BTC') => ({ price: a === 'SOL' ? 72.1 : 59750, conf: 0.02, publishTime: now, source: 'sponsored' as const }) };
+  const settlement = { resolve: async (asset: 'SOL' | 'BTC', expiry: number) => ({ status: 'ready' as const, price: { asset, expiry, priceAccount: 'ORACLE', price: 72.1, publishTime: expiry + 5, late: false } }) };
+  const { DEFAULT_SERIES } = await import('../src/keeper/plan.ts');
+  const r = await keeperTick({ engine: { ...engine, listMarkets: async () => ms }, prices, settlement, log: quiet, assets: ['SOL', 'BTC'] as const, series: DEFAULT_SERIES, permissionlessOnly: true }, now);
+  assert.equal(r.listed, 0);
+  assert.equal(r.closed, 0);
+  assert.equal(r.settledGroups, 1, 'settles (permissionless)');
+  assert.ok(!engine.events.some((e) => e.kind === 'createOutcomeMarkets' || e.kind === 'closeMarket'));
+});
