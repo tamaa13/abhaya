@@ -11,6 +11,7 @@ import type { Program } from "@anchor-lang/core";
 import { MARKET_SIZE, PROGRAM_ID, USDC, configPda, usdcAccountOf, userPda, type Abhaya } from "@/lib/chain/program";
 import { assetRisk, bookOf, chainAccount, chainMarket, fees as readFees, programFor, readOracle, type AssetRisk, type ChainAccount, type ChainMarket, type OracleRead, liveMarket, perpStats } from "@/lib/chain/read";
 import { rollEvents, type Skipped } from "@/lib/chain/events";
+import { beatMs, pageUse, touch, watchUse, type PageUse } from "./pageUse";
 import { rollPlan } from "./rollPlan";
 import { mayAsk, nextAsk, readAnswer, type SettleAnswer, type SettleHelp } from "./settleHelp";
 import { recoverTerms, settleEvents, settledLine, type SettleEvent, type Terms } from "@/lib/chain/settlements";
@@ -39,9 +40,7 @@ export const FAUCET_AMOUNT = 1000;
 // A tab in the background reads nothing at all, and reads everything once when it is looked at again.
 const BEAT_MS = 2_500;
 const IDLE_BEAT_MS = 10_000;
-const IDLE_AFTER_MS = 45_000;
 const LEFT_BEAT_MS = 30_000;
-const LEFT_AFTER_MS = 300_000;
 const TOCK_MS = 30_000;
 const SCAN_EVERY = 10; // tocks
 const CONFIG_EVERY = 20;
@@ -696,35 +695,23 @@ function followSession() {
   void fast();
 }
 
-// The page is read while someone can see it. `touched`: when it was last used (a pointer, a key, a scroll, a send).
-let lastTouch = Date.now();
+// The page is read while someone can see it, at the pace of its use (./pageUse.ts).
 let beat: ReturnType<typeof setTimeout> | null = null;
 let lastBeat = 0;
-const hidden = () => typeof document !== "undefined" && document.hidden;
-const idle = () => Date.now() - lastTouch > IDLE_AFTER_MS;
-/** nobody has touched the page for five minutes */
-const left = () => Date.now() - lastTouch > LEFT_AFTER_MS;
+let unwatch: (() => void) | null = null;
+const left = () => pageUse() === "left";
 function nextBeat() {
   if (beat) clearTimeout(beat);
   beat = null;
-  if (!subs.size || hidden()) return;
-  beat = setTimeout(
-    () => {
-      lastBeat = Date.now();
-      void fast().finally(nextBeat);
-    },
-    left() ? LEFT_BEAT_MS : idle() ? IDLE_BEAT_MS : BEAT_MS,
-  );
-}
-function touched() {
-  const was = idle();
-  lastTouch = Date.now();
-  // (back from a quiet spell: do not wait out the slow beat that was set before)
-  if (was && subs.size && !hidden() && Date.now() - lastBeat > BEAT_MS) {
+  const wait = subs.size ? beatMs(pageUse(), BEAT_MS, IDLE_BEAT_MS, LEFT_BEAT_MS) : null;
+  if (wait === null) return;
+  beat = setTimeout(() => {
     lastBeat = Date.now();
     void fast().finally(nextBeat);
-  }
+  }, wait);
 }
+/** a transaction was just sent: the page counts as in use */
+const touched = () => touch();
 function run() {
   followSession();
   void slow(true).then(fast).finally(nextBeat);
@@ -736,28 +723,29 @@ function rest() {
   if (beat) clearTimeout(beat);
   beat = null;
 }
-const TOUCHES = ["pointerdown", "pointermove", "keydown", "wheel", "touchstart", "scroll"] as const;
-const onVisible = () => {
+function onUse(now: PageUse, was: PageUse) {
   if (!subs.size) return;
-  if (hidden()) rest();
-  else if (!timers.length) {
-    lastTouch = Date.now();
-    run();
+  if (now === "hidden") return rest();
+  // back from the background: everything once, then the beat
+  if (was === "hidden") return void (timers.length || run());
+  // back from a quiet spell: do not wait out the slow beat that was set before
+  if (now === "active" && Date.now() - lastBeat > BEAT_MS) {
+    lastBeat = Date.now();
+    void fast().finally(nextBeat);
   }
-};
+}
 function subscribe(f: () => void) {
   subs.add(f);
   if (subs.size === 1) {
-    document.addEventListener("visibilitychange", onVisible);
-    for (const t of TOUCHES) window.addEventListener(t, touched, { passive: true, capture: true });
-    if (!hidden()) run();
+    unwatch = watchUse(onUse);
+    if (pageUse() !== "hidden") run();
   }
   return () => {
     subs.delete(f);
     if (!subs.size) {
       rest();
-      document.removeEventListener("visibilitychange", onVisible);
-      for (const t of TOUCHES) window.removeEventListener(t, touched, { capture: true });
+      unwatch?.();
+      unwatch = null;
     }
   };
 }
