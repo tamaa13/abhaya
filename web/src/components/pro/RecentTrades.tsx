@@ -7,7 +7,7 @@ import type { Asset } from "@/lib/engine/params";
 import { clock, price as fmtPrice, size as fmtSize } from "@/lib/format";
 import type { Trade } from "./lib/math";
 
-export function RecentTrades({ asset, trades, available, rows = 14 }: { asset: Asset; trades: Trade[]; available: boolean; rows?: number }) {
+export function RecentTrades({ asset, trades, available, scanned = 0, rows = 14 }: { asset: Asset; trades: Trade[]; available: boolean; /** transactions read so far */ scanned?: number; rows?: number }) {
   return (
     <div className="min-w-0">
       <div className="grid grid-cols-[1fr_1fr_auto] gap-2 pb-2 text-right">
@@ -18,7 +18,7 @@ export function RecentTrades({ asset, trades, available, rows = 14 }: { asset: A
       {!available ? (
         <p className="py-2 text-[13px] text-fg-3">Trades are read from the program's fill events on devnet.</p>
       ) : trades.length === 0 ? (
-        <p className="py-2 text-[13px] text-fg-3">Loading the latest fills…</p>
+        <p className="py-2 text-[13px] text-fg-3">{scanned ? `No trades among the market's last ${scanned} transactions.` : "Loading the latest fills…"}</p>
       ) : (
         trades.slice(0, rows).map((t) => (
           <a

@@ -32,7 +32,7 @@ export function ProTradeView({ asset }: { asset: Asset }) {
   const next = lf ? lf.at + 3600 - venue.now : null;
 
   const bookPane = <OrderBook asset={asset} book={book} rows={10} mine={mine} totalIn={totalIn} onTotalIn={setTotalIn} onPick={(price) => setPicked((p) => ({ price, n: (p?.n ?? 0) + 1 }))} />;
-  const tradesPane = <RecentTrades asset={asset} trades={trades} available={CLIENT_MODE === "devnet"} />;
+  const tradesPane = <RecentTrades asset={asset} trades={trades} available={CLIENT_MODE === "devnet"} scanned={ps.scanned[asset]} />;
 
   return (
     <div className="wrap pb-20 pt-5">

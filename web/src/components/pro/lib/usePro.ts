@@ -9,7 +9,7 @@ import type { ProState } from "./proChain";
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 export const pro: typeof import("./proChain") | null = process.env.NEXT_PUBLIC_ABHAYA_CLIENT === "devnet" ? (require("./proChain") as typeof import("./proChain")) : null;
 
-export const EMPTY_PRO: ProState = { ready: false, owner: null, orders: [], fills: { SOL: [], BTC: [] }, funding: { SOL: [], BTC: [] }, units: {}, owedNow: {}, lastFunding: {}, error: null };
+export const EMPTY_PRO: ProState = { ready: false, owner: null, orders: [], fills: { SOL: [], BTC: [] }, funding: { SOL: [], BTC: [] }, units: {}, owedNow: {}, lastFunding: {}, scanned: { SOL: 0, BTC: 0 }, error: null };
 const empty = () => EMPTY_PRO;
 const noop = () => () => {};
 

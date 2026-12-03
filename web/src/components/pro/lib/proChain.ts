@@ -48,12 +48,14 @@ export type ProState = {
   units: Partial<Record<Asset, { tick: number; lotsPerUnit: number; perpMarket: string }>>;
   /** per open perp: funding and socialized loss it owes that the program has not yet taken from collateral (USDC; negative = it is owed) */
   owedNow: Partial<Record<Asset, number>>;
+  /** per perp market: how many of its transactions have been read for fills (0 = not yet) */
+  scanned: Record<Asset, number>;
   /** per perp market: the last funding rate (ppm per hour) and when it was cranked (unix s) */
   lastFunding: Partial<Record<Asset, { ratePpm: number; at: number }>>;
   error: string | null;
 };
 
-let state: ProState = { ready: false, owner: null, orders: [], fills: { SOL: [], BTC: [] }, funding: { SOL: [], BTC: [] }, units: {}, owedNow: {}, lastFunding: {}, error: null };
+let state: ProState = { ready: false, owner: null, orders: [], fills: { SOL: [], BTC: [] }, funding: { SOL: [], BTC: [] }, units: {}, owedNow: {}, lastFunding: {}, scanned: { SOL: 0, BTC: 0 }, error: null };
 let version = 0;
 const subs = new Set<() => void>();
 const set = (patch: Partial<ProState>) => {
@@ -174,9 +176,14 @@ async function pollEvents() {
   const p = prog();
   for (const a of ASSETS) {
     const key = risk[a].perpMarket;
-    const sigs = await conn().getSignaturesForAddress(key, { limit: 25 });
-    const fresh = sigs.filter((s) => !s.err && !seen.has(s.signature)).reverse();
-    if (!fresh.length) continue;
+    // the first read goes deeper (most of a perp's transactions are quote updates with no fill); newest first, at
+    // most 30 transactions read per pass
+    const sigs = await conn().getSignaturesForAddress(key, { limit: state.scanned[a] ? 25 : 100 });
+    const fresh = sigs.filter((s) => !s.err && !seen.has(s.signature)).slice(0, 30);
+    if (!fresh.length) {
+      if (!state.scanned[a]) set({ scanned: { ...state.scanned, [a]: sigs.length } });
+      continue;
+    }
     const fills = [...state.fills[a]];
     const funding = [...state.funding[a]];
     for (const s of fresh) {
@@ -196,7 +203,7 @@ async function pollEvents() {
     }
     fills.sort((x, y) => y.at - x.at);
     funding.sort((x, y) => y.at - x.at);
-    set({ fills: { ...state.fills, [a]: fills.slice(0, 60) }, funding: { ...state.funding, [a]: funding.slice(0, 48) } });
+    set({ fills: { ...state.fills, [a]: fills.slice(0, 60) }, funding: { ...state.funding, [a]: funding.slice(0, 48) }, scanned: { ...state.scanned, [a]: state.scanned[a] + fresh.length } });
   }
 }
 
