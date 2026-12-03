@@ -1,0 +1,154 @@
+// The chart's window, scale and labels, as numbers.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { GAP, clampView, decimalsOf, followsLatest, inView, niceTicks, panView, prepended, priceScale, restView, stamp, timeTicks, zoomView } from "./scale";
+import type { Candle } from "./timeframes";
+
+const LIM = { minCount: 20, maxCount: 600 };
+const M = 60_000;
+const H = 3600_000;
+const D = 24 * H;
+/** a reader at UTC+7 (Jakarta): the clock is 420 minutes ahead, so the offset is -420 */
+const WIB = () => -420;
+const UTC = () => 0;
+
+test("at rest the window holds the newest candles, with a little room to their right", () => {
+  const v = restView(300, 120);
+  assert.deepEqual(v, { right: 300 + GAP, count: 120 });
+  assert.deepEqual(inView(v, 300), [182, 299]);
+  assert.ok(followsLatest(v, 300));
+});
+
+test("dragging goes back through the history, and stops with the oldest candle a fifth of the way in", () => {
+  let v = restView(300, 120);
+  v = panView(v, 100, 300, LIM);
+  assert.equal(v.right, 202.5);
+  assert.deepEqual(inView(v, 300), [82, 202]);
+  assert.equal(followsLatest(v, 300), false);
+  v = panView(v, 10_000, 300, LIM);
+  assert.equal(v.right, 96); // 0.8 of the window: the first candle sits at 20% from the left
+  assert.deepEqual(inView(v, 300), [0, 95]);
+  // and forward again: the newest candle can be pulled in to 40% from the right, no further
+  v = panView(v, -10_000, 300, LIM);
+  assert.equal(v.right, 300 + 0.4 * 120);
+});
+
+test("a series shorter than the window does not move", () => {
+  const v = panView(restView(30, 120), 50, 30, LIM);
+  assert.deepEqual(v, { right: 30 + GAP, count: 120 });
+});
+
+test("zooming keeps the candle under the pointer where it is, within the limits", () => {
+  const v = { right: 250, count: 100 };
+  // the pointer is a quarter of the way across: over index 175
+  const z = zoomView(v, 0.5, 0.25, 300, LIM);
+  assert.equal(z.count, 50);
+  assert.equal(z.right - (1 - 0.25) * z.count, 175);
+  // out again by the same factor: back where it was
+  const back = zoomView(z, 2, 0.25, 300, LIM);
+  assert.deepEqual(back, v);
+  // never fewer than 20 candles, never more than the limit
+  assert.equal(zoomView(v, 0.01, 0.5, 300, LIM).count, 20);
+  assert.equal(zoomView(v, 100, 0.5, 300, LIM).count, 600);
+});
+
+test("older candles put in front: the window is told how many, so it stays on the same candles", () => {
+  const series: Candle[] = [];
+  for (let k = 0; k < 10; k += 1) series.push([1000 + k * M, 1, 1, 1, 1]);
+  assert.equal(prepended(1000, series), 0);
+  assert.equal(prepended(1000 + 4 * M, series), 4);
+  assert.equal(prepended(999, series), null); // that candle is gone: start over
+  assert.equal(prepended(null, series), null);
+  assert.equal(clampView({ right: 0, count: 10 }, 0, LIM).count, 20);
+});
+
+test("the scale belongs to the candles: a level far away is left outside it, a near one is taken in", () => {
+  // candles between 70 and 72; liquidation at 59.4 (far) and at 69.5 (near)
+  const far = priceScale(70, 72, 71, [59.4], false);
+  assert.deepEqual(far.inScale, [false]);
+  assert.ok(far.lo > 69.8 && far.lo < 70 && far.hi > 72 && far.hi < 72.2);
+  const near = priceScale(70, 72, 71, [69.5], false);
+  assert.deepEqual(near.inScale, [true]);
+  assert.ok(near.lo < 69.5);
+});
+
+test("asked to show the liquidation levels, the scale takes both in, with air beyond them", () => {
+  const s = priceScale(70, 72, 71, [59.41, 48.65], true);
+  assert.deepEqual(s.inScale, [true, true]);
+  assert.ok(s.lo < 48.65 && s.lo > 46.5);
+  assert.ok(s.hi > 72);
+  // a short: the levels are above
+  const up = priceScale(70, 72, 71, [79.2, 88], true);
+  assert.ok(up.hi > 88 && up.lo < 70);
+});
+
+test("a flat series still has a scale: a quarter of a percent of the price", () => {
+  const s = priceScale(71, 71, 71, [], false);
+  assert.ok(s.hi - s.lo > 71 * 0.0025 && s.hi - s.lo < 71 * 0.004);
+  assert.ok(Math.abs((s.hi + s.lo) / 2 - 71) < 1e-9);
+});
+
+test("the price labels: four to six round values, evenly spaced, with the decimals the step needs", () => {
+  const sol = niceTicks(69.84, 72.16);
+  assert.deepEqual(sol.ticks, [70, 70.5, 71, 71.5, 72]);
+  assert.equal(sol.decimals, 1);
+  const btc = niceTicks(58_210, 60_480);
+  assert.deepEqual(btc.ticks, [58_500, 59_000, 59_500, 60_000]);
+  assert.equal(btc.decimals, 0);
+  const wide = niceTicks(46.9, 72.2);
+  assert.deepEqual(wide.ticks, [50, 55, 60, 65, 70]);
+  // (no step of that family gives four to six here: three round ones, not seven with a third decimal)
+  const tight = niceTicks(70.91, 71.09);
+  assert.deepEqual(tight.ticks, [70.95, 71, 71.05]);
+  assert.equal(tight.decimals, 2);
+  assert.equal(decimalsOf(0.25), 2);
+  assert.equal(decimalsOf(2.5), 1);
+  assert.equal(decimalsOf(500), 0);
+});
+
+test("every range gets between three and seven labels (and four to six nearly always)", () => {
+  let outside = 0;
+  let total = 0;
+  for (let lo = 1; lo < 100_000; lo *= 1.37) {
+    for (const rel of [0.003, 0.0071, 0.013, 0.021, 0.034, 0.05, 0.083, 0.11, 0.19, 0.31, 0.45, 0.77]) {
+      const { ticks, step } = niceTicks(lo, lo * (1 + rel));
+      total += 1;
+      assert.ok(ticks.length >= 3 && ticks.length <= 7, `${lo} +${rel}: ${ticks.length} ticks`);
+      if (ticks.length > 6 || ticks.length < 4) outside += 1;
+      for (let k = 1; k < ticks.length; k += 1) assert.ok(Math.abs(ticks[k] - ticks[k - 1] - step) < step * 1e-6);
+      assert.ok(ticks[0] >= lo - 1e-9 && ticks[ticks.length - 1] <= lo * (1 + rel) + 1e-9);
+    }
+  }
+  assert.ok(outside / total < 0.12, `${outside} of ${total} ranges have three or seven labels`);
+});
+
+test("time labels on 15-minute candles: round hours in the reader's own time, the date where a day begins", () => {
+  // 3 Dec 2026 14:00 UTC is 21:00 in Jakarta; 60 candles to 4 Dec 04:45 UTC (11:45 in Jakarta)
+  const t0 = Date.UTC(2026, 11, 3, 14);
+  const at = (i: number) => t0 + i * 15 * M;
+  const ticks = timeTicks(at, 0, 59, 15, 12, WIB);
+  // 12 px a candle: a label needs 92 px, so every two hours at least
+  assert.deepEqual(ticks.map((t) => t.label), ["22:00", "4 Dec", "02:00", "04:00", "06:00", "08:00", "10:00"]);
+  assert.deepEqual(ticks.map((t) => t.major), [false, true, false, false, false, false, false]);
+  // the same candles read in UTC put the day's start elsewhere
+  assert.deepEqual(timeTicks(at, 0, 59, 15, 12, UTC).map((t) => t.label), ["16:00", "18:00", "20:00", "22:00", "4 Dec", "02:00", "04:00"]);
+});
+
+test("time labels on 1-minute candles are minutes; on daily candles they are dates, and months when zoomed far out", () => {
+  const m0 = Date.UTC(2026, 11, 3, 3, 7);
+  const minute = timeTicks((i) => m0 + i * M, 0, 119, 1, 6, UTC);
+  assert.deepEqual(minute.map((t) => t.label), ["03:30", "04:00", "04:30", "05:00"]);
+  const d0 = Date.UTC(2026, 10, 20);
+  const daily = timeTicks((i) => d0 + i * D, 0, 29, 1440, 8, WIB);
+  // (daily candles are UTC days: the date is the candle's own, whatever the reader's zone)
+  assert.deepEqual(daily.map((t) => t.label), ["3 Dec", "17 Dec"]);
+  const far = timeTicks((i) => Date.UTC(2025, 8, 1) + i * D, 0, 499, 1440, 1.6, UTC);
+  assert.deepEqual(far.map((t) => t.label), ["Nov", "2026", "Mar", "May", "Jul", "Sep", "Nov", "2027"]);
+  assert.deepEqual(timeTicks((i) => i, 5, 4, 1, 6, UTC), []);
+});
+
+test("a candle's time written out: date and clock under a day, the date and year for a day", () => {
+  assert.equal(stamp(Date.UTC(2026, 11, 3, 14, 30), 15, WIB), "3 Dec 21:30");
+  assert.equal(stamp(Date.UTC(2026, 11, 3, 20, 0), 240, WIB), "4 Dec 03:00");
+  assert.equal(stamp(Date.UTC(2026, 11, 3), 1440, WIB), "3 Dec 2026");
+});
