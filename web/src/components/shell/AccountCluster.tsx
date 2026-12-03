@@ -134,7 +134,7 @@ function SignIn({ onDone }: { onDone: () => void }) {
                 void signIn();
               }}
             >
-              Continue with email or a wallet
+              Continue with Google, email or a wallet
             </Button>
             <p className="text-[13px] leading-snug text-fg-2">With an email you get a Solana wallet on devnet, made for you: no extension, no seed phrase, no SOL needed for fees. Phantom and Solflare connect here too.</p>
             <button type="button" onClick={testWallet} disabled={busy} className="ulink self-start text-[13px] text-fg-2 hover:text-fg disabled:opacity-50">
