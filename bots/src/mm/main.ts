@@ -41,7 +41,7 @@ const state = newMmState();
 // A standby defaults to perps only: its own outcome sub-accounts would cost ~0.008 SOL rent each.
 const scope = (process.env.MM_SCOPE ?? (ROLE === 'standby' ? 'perps' : 'all')).trim();
 const inScope = (m: Market) => scope === 'all' || (scope === 'perps' ? m.kind === 'perp' : scope.split(',').map((x) => x.trim()).includes(m.id));
-log.info('mm up', { role: ROLE, quoteTtlSec: ifaceAtLeast('0.5') ? { perp: Number(process.env.MM_QUOTE_TTL_PERP_SEC ?? 180), outcome: Number(process.env.MM_QUOTE_TTL_OUTCOME_SEC ?? 600) } : null, sendRpc: sendConn ? 'separate (redacted)' : 'same', cluster, engine: engine.cluster, tickMs: TICK_MS, scope });
+log.info('mm up', { role: ROLE, quoteTtlSec: ifaceAtLeast('0.5') ? { perp: Number(process.env.MM_QUOTE_TTL_PERP_SEC ?? 180), outcome: Number(process.env.MM_QUOTE_TTL_OUTCOME_SEC ?? 1200) } : null, sendRpc: sendConn ? 'separate (redacted)' : 'same', cluster, engine: engine.cluster, tickMs: TICK_MS, scope });
 
 // A long-running bot must survive transient RPC errors (e.g. a 429 inside web3.js confirmation).
 process.on('unhandledRejection', (e) => log.error('unhandled rejection (continuing)', { err: errMsg(e) }));
@@ -63,7 +63,7 @@ const standby = ROLE === 'standby' ? newStandbyState(Math.floor(Date.now() / 100
 // (re-placed every 60 s anyway), outcome books 600 s: refreshing ~70 books every 2 min would need
 // ~0.6 tx/s, above the MM's send budget.
 const QUOTE_TTL = ifaceAtLeast('0.5')
-  ? { perp: Number(process.env.MM_QUOTE_TTL_PERP_SEC ?? 180), outcome: Number(process.env.MM_QUOTE_TTL_OUTCOME_SEC ?? 600), near: Number(process.env.MM_QUOTE_TTL_NEAR_SEC ?? 150) }
+  ? { perp: Number(process.env.MM_QUOTE_TTL_PERP_SEC ?? 180), outcome: Number(process.env.MM_QUOTE_TTL_OUTCOME_SEC ?? 1200), near: Number(process.env.MM_QUOTE_TTL_NEAR_SEC ?? 150) }
   : null;
 async function stepDown(): Promise<void> {
   for (const id of [...state.placed.keys()]) {

@@ -786,3 +786,32 @@ test('hourly books are re-priced at send for their whole hour, not only in the l
   const r = await mmTick({ engine: sim, prices, log: quiet, assets: ['SOL'] as const, clock: () => t0, quoteTtlSec: { perp: 180, outcome: 600, near: 150 } }, newMmState(), t0, ms);
   assert.equal(r.repricedAtSend, 3, '59 min to expiry, still priced at send');
 });
+
+test('cut (b): a Protect book whose resting quotes a fair move put on the wrong side of the model is re-priced first, ahead of older changes (quote life 1200 s)', async () => {
+  const { simEngine } = await import('../src/chain/sim.ts');
+  const { mmTick, newMmState } = await import('../src/mm/tick.ts');
+  const quiet = { debug() {}, info() {}, warn() {}, error() {} };
+  const t0 = Date.UTC(2026, 11, 3, 22, 0) / 1000;
+  let wall = t0;
+  const engine = simEngine({ now: () => wall });
+  await engine.createOutcomeMarkets([
+    { asset: 'SOL', side: 'below', strike: 68.4, expiry: t0 + 7 * 86400, series: 'protect-weekly' },
+  ]);
+  const ms = (await engine.listMarkets()).filter((m) => m.kind === 'outcome');
+  const rung = ms.find((m) => m.strike === 68.4)!;
+  let px = 72;
+  const prices = { get: async (a: 'SOL' | 'BTC') => ({ price: a === 'SOL' ? px : 59750, conf: 0.02, publishTime: wall, source: 'sponsored' as const }) };
+  const st = newMmState();
+  // budget 0: an ordinary price change is deferred; only empty or wrong-side books go (catch-up allowance)
+  const deps = (budget: number) => ({ engine, prices, log: quiet, assets: ['SOL'] as const, clock: () => wall, quoteTtlSec: { perp: 180, outcome: 1200 }, maxRequotesPerTick: budget, minRequoteSec: { perp: 10, outcome: 10 } });
+  await mmTick(deps(100), st, wall, ms);
+  const askBefore = (await engine.getBook(rung.id)).asks[0]!.price;
+  wall += 300;
+  px = 71.3; // a ~1% drop (still on the re-centred ladder): "below 68.4" is now worth more than its resting ask
+  const { yesFairValue } = await import('@abhaya/shared');
+  const fairNow = yesFairValue({ spot: 71.3, strike: 68.4, sigma: await engine.getSigma('SOL'), tauSeconds: 7 * 86400 - 300, side: 'below' });
+  assert.ok(askBefore < fairNow - 0.01, `the resting ask ${askBefore} is now under the model ${fairNow.toFixed(4)}`);
+  await mmTick(deps(0), st, wall, ms);
+  const askAfter = (await engine.getBook(rung.id)).asks[0]!.price;
+  assert.ok(askAfter > askBefore, `re-priced in this tick despite budget 1 (${askBefore} -> ${askAfter})`);
+});
