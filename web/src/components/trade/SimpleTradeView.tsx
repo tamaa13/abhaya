@@ -44,7 +44,7 @@ export function SimpleTradeView({ asset }: { asset: Asset }) {
     { notional: (v) => setAmount(String(Math.max(1, Math.floor(v / leverage)))), leverage: (v) => setLeverage(presetAtMost(v)) },
     { leverages: PRESETS },
   );
-  const { venue, px, plain, cap, q, w, buying, tooDear, dry, col, deposit, pay, action, note } = t;
+  const { venue, px, plain, cap, q, w, buying, legsCover, tooDear, dry, col, deposit, pay, action, note } = t;
   const prices = usePrices();
   const day = prices.day[asset];
   const change = day && px ? (px - day.open) / day.open : null;
@@ -66,6 +66,8 @@ export function SimpleTradeView({ asset }: { asset: Asset }) {
     ) : (
       "None is on offer right now. The position opens without it."
     )
+  ) : legsCover ? (
+    "Covered by the protection you already hold: nothing more to buy."
   ) : q?.unfair ? (
     // (F9: the strikes that would do cost more than twice their value; the button offers the leverage fair protection allows)
     `No fair protection for ${lev(leverage)} right now: the strikes on offer cost more than twice their value.`

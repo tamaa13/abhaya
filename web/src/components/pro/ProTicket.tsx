@@ -330,7 +330,7 @@ export function ProTicket({ asset, pickedPrice }: { asset: Asset; /** a price cl
                       {/* (F9: a strike asking more than twice its value says so, beside its price) */}
                       <span className="text-right text-fg-2" title={none ? undefined : `${cents(o.markup === Infinity ? 0 : o.avgPrice || 0)} each against a value of ${cents(o.fair)}`}>
                         {none ? "—" : usd(o.cost, true)}
-                        {!none && !fairlyPriced(o) && <span className="ml-1 text-fg-3">{o.markup === Infinity ? "· value 0" : `· ${Math.round(o.markup)}× value`}</span>}
+                        {!none && !fairlyPriced(o) && <span className="ml-1 text-fg-3">{o.markup === Infinity ? "· value 0" : `· ${o.markup < 10 ? o.markup.toFixed(1) : Math.round(o.markup)}× value`}</span>}
                       </span>
                       <span className="text-right text-fg-3">{none ? "—" : costPerDayMeans(o.market.series) ? pct(o.costPerDay, 2) : cents(o.avgPrice)}</span>
                     </button>
@@ -380,7 +380,7 @@ export function ProTicket({ asset, pickedPrice }: { asset: Asset; /** a price cl
             {row("Margin", fig(!q || account.loading ? null : buying && w ? `${usd(q.without.margin, true)} → ${usd(w.margin, true)}` : usd(q.without.margin, true)))}
             {row("Liquidation", !q || account.loading ? fig(null) : buying && w ? `${q.without.liquidation != null ? fmtPrice(asset, q.without.liquidation) : "—"} → ${w.liquidation != null ? fmtPrice(asset, w.liquidation) : "none in range"}` : q.without.liquidation != null ? fmtPrice(asset, q.without.liquidation) : "none in range")}
             {protect && row("Protection", fig(q && buying && w ? `${w.contracts} × ${cents(w.avgPrice)} = ${usd(w.cost, true)}` : null, "12ch"))}
-            {protect && q && buying && w && w.markup > FAIR_MULTIPLE + 1e-9 && row("Its value", `${cents(w.fair)} each: you pay ${w.markup === Infinity ? "far more" : `${Math.round(w.markup)}×`}`)}
+            {protect && q && buying && w && w.markup > FAIR_MULTIPLE + 1e-9 && row("Its value", `${cents(w.fair)} each: you pay ${w.markup === Infinity ? "far more" : `${w.markup < 10 ? w.markup.toFixed(1) : Math.round(w.markup)}×`}`)}
             {row("Fee and spread", fig(q ? usd(q.fee + q.spread, true) : null, "5ch"))}
             {row("From your wallet", fig(q && !account.loading ? usd(deposit, true) : null), true)}
           </>
