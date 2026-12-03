@@ -14,7 +14,7 @@ import { ifaceAtLeast } from '../chain/idl/select.ts';
 import type { Asset } from '@abhaya/shared';
 import type { Market } from '../chain/engine.ts';
 import { makeEngine } from '../chain/index.ts';
-import { connectGuarded } from '../lib/cluster.ts';
+import { connectGuarded, keyPath, loadKeypair } from '../lib/cluster.ts';
 import { errMsg, logger } from '../lib/log.ts';
 import { hermesSource, sponsoredSource } from '../price/sources.ts';
 import { PublicKey } from '@solana/web3.js';
@@ -108,8 +108,8 @@ while (!stop) {
     // MM key SOL (fees, sub-account rent), every 5 min, for the watchdog's 'mm low-sol' alert.
     if (Date.now() - lastSolCheck > 5 * 60_000) {
       lastSolCheck = Date.now();
-      const mmKey = engine.mmPubkey?.();
-      if (mmKey) await conn.getBalance(mmKey).then((l) => svcState({ mmSol: l / 1e9, mmSolAt: Math.floor(Date.now() / 1000) })).catch(() => undefined);
+      const mmKey = loadKeypair(keyPath('mm')).publicKey;
+      await conn.getBalance(mmKey).then((l) => svcState({ mmSol: l / 1e9, mmSolAt: Math.floor(Date.now() / 1000) })).catch(() => undefined);
     }
     if (r.requoted || r.pulled || r.errors.length) log.info('tick', { ...r, ms: Date.now() - started });
   } catch (e) {
