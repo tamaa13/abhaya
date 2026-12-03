@@ -1,0 +1,386 @@
+{
+  "program": "VfmiYzf4agsZeQeSLtCNpjyubV7Qbe6fxaiiMkdLxRK",
+  "cluster": "devnet",
+  "current": {
+    "commit": "b4575d9",
+    "sha256": "d0487996f4f0981614bcb81cd5f1993fbaf1f2ba9e7df8f2d25b8779a0933d00",
+    "so_bytes": 570072,
+    "upgrade_tx": "7W91ThzBWG6oor4EvryT98RH7PNVJkzqSvFg1bh1oKr5DjXChLYAxdy4RwrCpmCNVVwiZ1RkNXJCxug2bai3CTR"
+  },
+  "steps": [
+    {
+      "step": "init_config",
+      "sig": "5amMPzexATD1vPLFU5NUZgyyHBuUnMukfZffiEoQSAKE5wFxJEQXo5RboNxkPiKtM4FTvv6RcmQgUuFPcXDXb26L",
+      "explorer": "https://explorer.solana.com/tx/5amMPzexATD1vPLFU5NUZgyyHBuUnMukfZffiEoQSAKE5wFxJEQXo5RboNxkPiKtM4FTvv6RcmQgUuFPcXDXb26L?cluster=devnet",
+      "at": "2026-12-02T14:56:06.072Z",
+      "config": "JDi8ibwLZpBJFK6TMzXnhfmH2cQShgxauvzWh9vx2eV",
+      "usdcMint": "AbyHRoNMpVCcWisULnsWTa4w3fWHxBNoX9rEXr8pcTSu"
+    },
+    {
+      "step": "set_asset_0",
+      "sig": "4xYd4eoAqdpLiHjGiwWNzRnYBPb6vswBNCYTyehMzgejLgGCcVF6MxaBxsoxXFFGCLfwWYeZR9jGDuau2aDRHUzE",
+      "explorer": "https://explorer.solana.com/tx/4xYd4eoAqdpLiHjGiwWNzRnYBPb6vswBNCYTyehMzgejLgGCcVF6MxaBxsoxXFFGCLfwWYeZR9jGDuau2aDRHUzE?cluster=devnet",
+      "at": "2026-12-02T14:56:06.818Z"
+    },
+    {
+      "step": "init_perp_0",
+      "sig": "nm8prC8UjfAqrtji393FBhPrpi8ZQ5uhuW4eLk5EfergxdjundqPmGxcBPVYTbx9Jwfb5LzBhiKNYEuSAkLnSxy",
+      "explorer": "https://explorer.solana.com/tx/nm8prC8UjfAqrtji393FBhPrpi8ZQ5uhuW4eLk5EfergxdjundqPmGxcBPVYTbx9Jwfb5LzBhiKNYEuSAkLnSxy?cluster=devnet",
+      "at": "2026-12-02T14:56:07.849Z",
+      "market": "4ViMxYgAJFiwMZMa4U7oeRkU4TafxCZ6NoZHxT9PcMrx"
+    },
+    {
+      "step": "set_asset_1",
+      "sig": "3t5caVcJVgAwdNBdn2YRvUGAs8bneUQZpbyifz62suQJPcesC8BXrqgxt8mmWuboK26w3uhmdYto3aUjrDRN2EFJ",
+      "explorer": "https://explorer.solana.com/tx/3t5caVcJVgAwdNBdn2YRvUGAs8bneUQZpbyifz62suQJPcesC8BXrqgxt8mmWuboK26w3uhmdYto3aUjrDRN2EFJ?cluster=devnet",
+      "at": "2026-12-02T14:56:08.764Z"
+    },
+    {
+      "step": "init_perp_1",
+      "sig": "4f5AhvCJJLichVrTom16ZB37HoJDPGKiYRYh5NPhkQUUnP18JwM3vnQFfcEgyEbG9MaVHB93JSEhmPQuzQR2AQmU",
+      "explorer": "https://explorer.solana.com/tx/4f5AhvCJJLichVrTom16ZB37HoJDPGKiYRYh5NPhkQUUnP18JwM3vnQFfcEgyEbG9MaVHB93JSEhmPQuzQR2AQmU?cluster=devnet",
+      "at": "2026-12-02T14:56:09.725Z",
+      "market": "2CW1kY8SvDwaXc3bMz4JH6tQc7e6LLLxt3Mb98vsQ6Sb"
+    },
+    {
+      "step": "set_keeper",
+      "sig": "7drydvU44d34XRn9k595PYz1PKjjqasHEXVvbBBNceLYtdTBk6wcGuppqTPxt9iqpWWSZmzH5afkW2BU8jxDmA5",
+      "explorer": "https://explorer.solana.com/tx/7drydvU44d34XRn9k595PYz1PKjjqasHEXVvbBBNceLYtdTBk6wcGuppqTPxt9iqpWWSZmzH5afkW2BU8jxDmA5?cluster=devnet",
+      "at": "2026-12-02T14:56:10.728Z",
+      "keeper": "FgUUbMqLRokuyZbHjTyHyBNADuSRd8KSLQrarkFzoXNJ"
+    },
+    {
+      "step": "smoke_init_user",
+      "sig": "51FAT6jfQDgiigaXDRB3KLHtQM3rR8F7R7HkrsiKMEsrPyh5dgYeavjHnxv9XdmbefLpvswmkQG3CQY7PbuufUvC",
+      "explorer": "https://explorer.solana.com/tx/51FAT6jfQDgiigaXDRB3KLHtQM3rR8F7R7HkrsiKMEsrPyh5dgYeavjHnxv9XdmbefLpvswmkQG3CQY7PbuufUvC?cluster=devnet",
+      "at": "2026-12-02T14:56:19.092Z",
+      "owner": "AnyJiuzz8Yqh5xPFBxNMzjL4hXmJE9XgrgzNmAyrxC9a",
+      "user": "Cy49aDrBgEwYs8jjgR648y2EgaZa9QrCKWNMLqvb7Wgc"
+    },
+    {
+      "step": "smoke_faucet_1000_usdc",
+      "sig": "2Tad6CVtchHU7RfsXrJkBsFsVGetcrqZB3ZP7SiXhft6q89fNJdHjdEcNKgs35QQX3UsUEHVfZRwgqspsqDS5uqi",
+      "explorer": "https://explorer.solana.com/tx/2Tad6CVtchHU7RfsXrJkBsFsVGetcrqZB3ZP7SiXhft6q89fNJdHjdEcNKgs35QQX3UsUEHVfZRwgqspsqDS5uqi?cluster=devnet",
+      "at": "2026-12-02T14:56:20.021Z"
+    },
+    {
+      "step": "smoke_deposit_500_usdc",
+      "sig": "4e3aXM7pdwbKbQ5MMu3yZxjegnJGjvGfRctZgWFSY6vYRNuN3jZabhW537n8CA2ZvW2e584rQqs2w4GdTCqZ8Uwc",
+      "explorer": "https://explorer.solana.com/tx/4e3aXM7pdwbKbQ5MMu3yZxjegnJGjvGfRctZgWFSY6vYRNuN3jZabhW537n8CA2ZvW2e584rQqs2w4GdTCqZ8Uwc?cluster=devnet",
+      "at": "2026-12-02T14:56:20.951Z"
+    },
+    {
+      "step": "smoke_place_postonly_bid",
+      "sig": "5N16u9jKSz77mY5kd3oEgqArU1zsdQwCQR2xkZKDvCE2Auq7MM3wK4SJaAr3sFtxiNa4oYWhB4MMbTUu5aCEyTaz",
+      "explorer": "https://explorer.solana.com/tx/5N16u9jKSz77mY5kd3oEgqArU1zsdQwCQR2xkZKDvCE2Auq7MM3wK4SJaAr3sFtxiNa4oYWhB4MMbTUu5aCEyTaz?cluster=devnet",
+      "at": "2026-12-02T14:56:21.921Z",
+      "priceTicks": 36216
+    },
+    {
+      "step": "smoke_cancel_all",
+      "sig": "6MXVvGejKU9VJ57AqbPLHH94aLNSS4Tc36p3dXtgLUNB1knqoGQgNUNWnGW1SbNXVrTgbuo9QUsE6A2efwCwEiC",
+      "explorer": "https://explorer.solana.com/tx/6MXVvGejKU9VJ57AqbPLHH94aLNSS4Tc36p3dXtgLUNB1knqoGQgNUNWnGW1SbNXVrTgbuo9QUsE6A2efwCwEiC?cluster=devnet",
+      "at": "2026-12-02T14:56:22.973Z"
+    },
+    {
+      "step": "smoke_maker_init_user",
+      "sig": "4BLiGCLdG8WrEe5XLMuT1mdcg8BFX1FQT8cuRTwr9kVe5D7ZJZ8h2Z2CmkqWuiKGA5zmSP1EWmsA8UM62e1vSxQb",
+      "explorer": "https://explorer.solana.com/tx/4BLiGCLdG8WrEe5XLMuT1mdcg8BFX1FQT8cuRTwr9kVe5D7ZJZ8h2Z2CmkqWuiKGA5zmSP1EWmsA8UM62e1vSxQb?cluster=devnet",
+      "at": "2026-12-02T14:56:24.017Z",
+      "user": "5w6xLHhqmFVT4GDuy54Gbou7YmAz3xhkW2ZMZA5Cc43U"
+    },
+    {
+      "step": "smoke_maker_ask",
+      "sig": "22F9QmfRx8ZBXrxjJj2yP6bYiz1BjVBffjbK62yLAQqFPA4pKD6Wyu9C3w8VjQV7AzovQrsxV7UEvhFUEGfFF1gi",
+      "explorer": "https://explorer.solana.com/tx/22F9QmfRx8ZBXrxjJj2yP6bYiz1BjVBffjbK62yLAQqFPA4pKD6Wyu9C3w8VjQV7AzovQrsxV7UEvhFUEGfFF1gi?cluster=devnet",
+      "at": "2026-12-02T14:56:26.859Z",
+      "priceTicks": 72576
+    },
+    {
+      "step": "smoke_open_0.01_sol_long",
+      "sig": "4Vn1EYGBKXku5scAt5ebdH8viSaPi6KdR7x2CBu3bW85XHiz2bzCdGJJJSbu35toee5VKTxcnomzNh53FHA8Umxa",
+      "explorer": "https://explorer.solana.com/tx/4Vn1EYGBKXku5scAt5ebdH8viSaPi6KdR7x2CBu3bW85XHiz2bzCdGJJJSbu35toee5VKTxcnomzNh53FHA8Umxa?cluster=devnet",
+      "at": "2026-12-02T14:56:27.737Z"
+    },
+    {
+      "step": "smoke_maker_bid",
+      "sig": "cE6d7BaedX55DVbsTNzQMvrqvU7fdbEVeXCQV9GwGeaUuXgkDpE9QQboacSoJjtAZxsmmff34QiKxp5xN81ZUmc",
+      "explorer": "https://explorer.solana.com/tx/cE6d7BaedX55DVbsTNzQMvrqvU7fdbEVeXCQV9GwGeaUuXgkDpE9QQboacSoJjtAZxsmmff34QiKxp5xN81ZUmc?cluster=devnet",
+      "at": "2026-12-02T14:56:28.664Z",
+      "priceTicks": 72287
+    },
+    {
+      "step": "smoke_close_reduce_only",
+      "sig": "5t69nb9GSE5R7nxy4KQCkGEmw9YvvALbd7JA3p2Rf4qc8hLkz6aiaAHnb37mGzjRefRyRWnfo9WJzUdR37Ywcb7d",
+      "explorer": "https://explorer.solana.com/tx/5t69nb9GSE5R7nxy4KQCkGEmw9YvvALbd7JA3p2Rf4qc8hLkz6aiaAHnb37mGzjRefRyRWnfo9WJzUdR37Ywcb7d?cluster=devnet",
+      "at": "2026-12-02T14:56:29.755Z"
+    },
+    {
+      "step": "smoke_withdraw_100_usdc",
+      "sig": "31VfWD9WfX5Pj8v8K8CVdnBU9p2VaT9ujsk6HhwnZfx1phyjmm6VvtherGeJis9vZpqWDuNeDhmDZ9SwzmkgjU95",
+      "explorer": "https://explorer.solana.com/tx/31VfWD9WfX5Pj8v8K8CVdnBU9p2VaT9ujsk6HhwnZfx1phyjmm6VvtherGeJis9vZpqWDuNeDhmDZ9SwzmkgjU95?cluster=devnet",
+      "at": "2026-12-02T14:56:31.583Z"
+    },
+    {
+      "step": "smoke_init_user",
+      "sig": "3ybYAN4sSe9zfJi6qiX1TW6rkcTjHF8BjSNCMNjLw9RiuibYcVh9bw8e3nsPWKeAYHTxRpXPfWzEsjuCy58uwVJp",
+      "explorer": "https://explorer.solana.com/tx/3ybYAN4sSe9zfJi6qiX1TW6rkcTjHF8BjSNCMNjLw9RiuibYcVh9bw8e3nsPWKeAYHTxRpXPfWzEsjuCy58uwVJp?cluster=devnet",
+      "at": "2026-12-02T15:32:05.236Z",
+      "owner": "BepcT2pDvMFiEM5aE2ftzsULEeGYehX7wrEwUD996EBs",
+      "user": "CNkqVR2tfap6tLbhHuTiZGJNRhHuQGLkL3k9pKRys4cr"
+    },
+    {
+      "step": "smoke_faucet_1000_usdc",
+      "sig": "2zpDFuuw31DDeneUVT1MA13TrbTnBMiF4Ys1fDYqcuNDGZxpq9eDXr14LzPLYG99Ud6nE1TSDrjEpjti6DZw5Tbt",
+      "explorer": "https://explorer.solana.com/tx/2zpDFuuw31DDeneUVT1MA13TrbTnBMiF4Ys1fDYqcuNDGZxpq9eDXr14LzPLYG99Ud6nE1TSDrjEpjti6DZw5Tbt?cluster=devnet",
+      "at": "2026-12-02T15:32:07.156Z"
+    },
+    {
+      "step": "smoke_deposit_500_usdc",
+      "sig": "upJ6WNBpdBzBKYX9JtY2zQGhcnRDrJtfE4MpC9ENdiq3ctbnS7iPECgq4KfWcGMeKWvP6vDif1GCSwcHNSviwyc",
+      "explorer": "https://explorer.solana.com/tx/upJ6WNBpdBzBKYX9JtY2zQGhcnRDrJtfE4MpC9ENdiq3ctbnS7iPECgq4KfWcGMeKWvP6vDif1GCSwcHNSviwyc?cluster=devnet",
+      "at": "2026-12-02T15:32:09.801Z"
+    },
+    {
+      "step": "smoke_place_postonly_bid",
+      "sig": "2dbKauGb2cgKc9JcN35mjmwya4Lpiwx4CAD74B8DHKVhc8XemoUXTrwDzzZiY3AZB2YRAxQTpr3YeyRUm5vtKbKD",
+      "explorer": "https://explorer.solana.com/tx/2dbKauGb2cgKc9JcN35mjmwya4Lpiwx4CAD74B8DHKVhc8XemoUXTrwDzzZiY3AZB2YRAxQTpr3YeyRUm5vtKbKD?cluster=devnet",
+      "at": "2026-12-02T15:32:12.487Z",
+      "priceTicks": 35977
+    },
+    {
+      "step": "smoke_cancel_all",
+      "sig": "5UAY4zekctv6DMCGt57xtzDDm4vHD75CLeqU9ghBHz8XSPS9Er547h9XyukjZqhrBnCdgu1jFqgz5cPF36tRRMSt",
+      "explorer": "https://explorer.solana.com/tx/5UAY4zekctv6DMCGt57xtzDDm4vHD75CLeqU9ghBHz8XSPS9Er547h9XyukjZqhrBnCdgu1jFqgz5cPF36tRRMSt?cluster=devnet",
+      "at": "2026-12-02T15:32:14.508Z"
+    },
+    {
+      "step": "smoke_open_0.01_sol_long",
+      "sig": "2Fj9xavKbVxXNrRFERaWv4JWs85JFe81vkXamgfWAWKfMJ4LR6yCMc8MUUNFPKkKeoMFm9kGupdur4mzTcA5y2Vn",
+      "explorer": "https://explorer.solana.com/tx/2Fj9xavKbVxXNrRFERaWv4JWs85JFe81vkXamgfWAWKfMJ4LR6yCMc8MUUNFPKkKeoMFm9kGupdur4mzTcA5y2Vn?cluster=devnet",
+      "at": "2026-12-02T15:32:16.825Z",
+      "priceTicks": 71992
+    },
+    {
+      "step": "smoke_close_reduce_only",
+      "sig": "3YBaMFedfg11JT6G12w6Qc4GuHtstDTWMXYGupE7mV5LBP5nmCxeeYSAcoMmTncWyFxJS9qdaHVWUCAuYtbXaYcr",
+      "explorer": "https://explorer.solana.com/tx/3YBaMFedfg11JT6G12w6Qc4GuHtstDTWMXYGupE7mV5LBP5nmCxeeYSAcoMmTncWyFxJS9qdaHVWUCAuYtbXaYcr?cluster=devnet",
+      "at": "2026-12-02T15:32:18.927Z",
+      "priceTicks": 71919
+    },
+    {
+      "step": "smoke_withdraw_100_usdc",
+      "sig": "31A6XEFuNYjCUcwkqybZRuU3VJufvTnchSiSFzRFMJEyGTjs9WtVkDwc9egt7LRsu81gdrUZhJrTbkJnZZHZYHJW",
+      "explorer": "https://explorer.solana.com/tx/31A6XEFuNYjCUcwkqybZRuU3VJufvTnchSiSFzRFMJEyGTjs9WtVkDwc9egt7LRsu81gdrUZhJrTbkJnZZHZYHJW?cluster=devnet",
+      "at": "2026-12-02T15:32:21.565Z"
+    },
+    {
+      "step": "roll_user_init",
+      "sig": "3DGCfqpVW7LW7jcpX3qMXauTgQZQJ8ckQ1ph6i6JesNJZtZXbBDqvkpahF4VwfzZkR4tz4wTnJ7KXdLT85T4Adoq",
+      "explorer": "https://explorer.solana.com/tx/3DGCfqpVW7LW7jcpX3qMXauTgQZQJ8ckQ1ph6i6JesNJZtZXbBDqvkpahF4VwfzZkR4tz4wTnJ7KXdLT85T4Adoq?cluster=devnet",
+      "at": "2026-12-02T15:43:20.303Z",
+      "owner": "6TQqdVjpezpBeo24keWDVVJ7PcZ6Yu4EH9TnYJK1Mo2q",
+      "user": "55KJZL68hLwXcEs2RpgAzmYWY9Gn9KKF9SUUFZ8k3etq"
+    },
+    {
+      "step": "roll_user_deposit_100",
+      "sig": "4EpHz7vQXTvvTTYjmzwdMGwGrRHJ3tLi16pawcD3Sf6XL86wKkXWqGcTWY8yHJJoV1naV8aqkfzcYKf6SEuHJj6J",
+      "explorer": "https://explorer.solana.com/tx/4EpHz7vQXTvvTTYjmzwdMGwGrRHJ3tLi16pawcD3Sf6XL86wKkXWqGcTWY8yHJJoV1naV8aqkfzcYKf6SEuHJj6J?cluster=devnet",
+      "at": "2026-12-02T15:43:24.768Z"
+    },
+    {
+      "step": "roll_user_buy_protection",
+      "sig": "NBvrqyjAe4PXeoLpwojDoNik1v1cVs2KUkUfh1HMCv42AADP2c4TxcJDSiz4TpVLxaJ1UicmYaXy85tMeJxp49c",
+      "explorer": "https://explorer.solana.com/tx/NBvrqyjAe4PXeoLpwojDoNik1v1cVs2KUkUfh1HMCv42AADP2c4TxcJDSiz4TpVLxaJ1UicmYaXy85tMeJxp49c?cluster=devnet",
+      "at": "2026-12-02T15:43:27.511Z",
+      "market": "HJy2kfUVzB7VyEpc4bDMmZZ4uCh6srabED3wkiTvBaNi",
+      "priceTicks": 41,
+      "contracts": 10
+    },
+    {
+      "step": "roll_user_set_auto_roll",
+      "sig": "4QoN2KgHbtyAK1dCH83eKNmKpGEmMbG6U3G4fNv3VjUdySj5EbKPx6RHongWcPaCJhnyS1EJK2koBv6pP5z9x5to",
+      "explorer": "https://explorer.solana.com/tx/4QoN2KgHbtyAK1dCH83eKNmKpGEmMbG6U3G4fNv3VjUdySj5EbKPx6RHongWcPaCJhnyS1EJK2koBv6pP5z9x5to?cluster=devnet",
+      "at": "2026-12-02T15:43:28.769Z",
+      "capE6": 5000000
+    },
+    {
+      "step": "roll_protection",
+      "sig": "5UhnNoFeZzF57LyYDfHGfm8FuCANUDBTgN1B1zMg9zX9GVzXUrtVDJKuxPQ43c1gcaegnyy19VjeYdwyYtmYSWiM",
+      "explorer": "https://explorer.solana.com/tx/5UhnNoFeZzF57LyYDfHGfm8FuCANUDBTgN1B1zMg9zX9GVzXUrtVDJKuxPQ43c1gcaegnyy19VjeYdwyYtmYSWiM?cluster=devnet",
+      "at": "2026-12-02T15:44:26.695Z",
+      "user": "55KJZL68hLwXcEs2RpgAzmYWY9Gn9KKF9SUUFZ8k3etq",
+      "old": "HJy2kfUVzB7VyEpc4bDMmZZ4uCh6srabED3wkiTvBaNi",
+      "new": "FmemcdL1baWdxnyTc3MV4fyvEfcoEu3Eb8zVd1FRVUxE"
+    },
+    {
+      "step": "close_refused_open_interest",
+      "sig": "2eDQxEsPWMEJNVutm5dpy7p83hxFCZV5Fz9zjgtepdQMuSuG8zdN4sKdSTdXBaaRzLZVHMU9VqDCZwEbjvr7F3FZ",
+      "explorer": "https://explorer.solana.com/tx/2eDQxEsPWMEJNVutm5dpy7p83hxFCZV5Fz9zjgtepdQMuSuG8zdN4sKdSTdXBaaRzLZVHMU9VqDCZwEbjvr7F3FZ?cluster=devnet",
+      "at": "2026-12-02T15:50:24.326Z",
+      "market": "1kwkpPR39GLaNfUDT4gxNifFha8e87RwC9AWMkwrWzY",
+      "outcome": "refused: MarketHasHolders"
+    },
+    {
+      "step": "close_refused_resting_orders",
+      "sig": "3MQ6s2YVNUrSrKMxZ3YyxLiZevx5fWreNSmqy43U1L6nwEw3ZPaLZvkuLPQ41nnZUGKZzKxqLjrVq8WhEMPUQ5km",
+      "explorer": "https://explorer.solana.com/tx/3MQ6s2YVNUrSrKMxZ3YyxLiZevx5fWreNSmqy43U1L6nwEw3ZPaLZvkuLPQ41nnZUGKZzKxqLjrVq8WhEMPUQ5km?cluster=devnet",
+      "at": "2026-12-02T15:50:25.275Z",
+      "market": "YMVX3hbkXpyXCewPccAB3dakYDhkhixLpzR3nBrut1U",
+      "outcome": "refused: MarketHasHolders"
+    },
+    {
+      "step": "close_demo_list_empty_market",
+      "sig": "5Vse8DCRoozWMALwsP1T72ZHuVP8XydZg2RVeZGemrrntzZ6ZF14iUmo4vK1EDTL3Hp7g1LxpSfLWvNjE661prXZ",
+      "explorer": "https://explorer.solana.com/tx/5Vse8DCRoozWMALwsP1T72ZHuVP8XydZg2RVeZGemrrntzZ6ZF14iUmo4vK1EDTL3Hp7g1LxpSfLWvNjE661prXZ?cluster=devnet",
+      "at": "2026-12-02T15:50:26.142Z",
+      "market": "5wk9BZzYYBJtY47wGCCyNfyQ1YuZVszbECgkmeDFo96V"
+    },
+    {
+      "step": "close_empty_market",
+      "sig": "k3YGoviXtvrTeqR8UnR8tH64RhdwgHzDMYySY1rGw2ri4KFjZyEgQknuYcZxV4uSGt6i14xVCVxDE4hGyJHM4ZW",
+      "explorer": "https://explorer.solana.com/tx/k3YGoviXtvrTeqR8UnR8tH64RhdwgHzDMYySY1rGw2ri4KFjZyEgQknuYcZxV4uSGt6i14xVCVxDE4hGyJHM4ZW?cluster=devnet",
+      "at": "2026-12-02T15:50:27.219Z",
+      "market": "5wk9BZzYYBJtY47wGCCyNfyQ1YuZVszbECgkmeDFo96V",
+      "outcome": "closed"
+    },
+    {
+      "step": "c1_refused_bid_u32max_ticks",
+      "sig": "5yvab56bM1RfgGqYoaiAMe1WYg6eXY2hnhVwXB6wM4saGwwGybCxgJtw7QqsqEX3gyAUvRB4yUHjXg26o9mT2stp",
+      "explorer": "https://explorer.solana.com/tx/5yvab56bM1RfgGqYoaiAMe1WYg6eXY2hnhVwXB6wM4saGwwGybCxgJtw7QqsqEX3gyAUvRB4yUHjXg26o9mT2stp?cluster=devnet",
+      "at": "2026-12-02T16:19:23.538Z",
+      "priceTicks": 4294967295,
+      "outcome": "refused: badPrice"
+    },
+    {
+      "step": "c1_refused_bid_10pct_above_oracle",
+      "sig": "2XiKgJKfxHvxGShHHtHb4MLCmtdQvMUk8XbsZjDozVCuFCut583Q3sGZ5PPwHt6MuMkYewvjA5jzskbMAfhMydkz",
+      "explorer": "https://explorer.solana.com/tx/2XiKgJKfxHvxGShHHtHb4MLCmtdQvMUk8XbsZjDozVCuFCut583Q3sGZ5PPwHt6MuMkYewvjA5jzskbMAfhMydkz?cluster=devnet",
+      "at": "2026-12-02T16:19:25.445Z",
+      "priceTicks": 79326,
+      "outcome": "refused: badPrice"
+    },
+    {
+      "step": "fund_insurance_team_mock_usdc",
+      "sig": "C4e3zbf1E7daY2M4uxFmBj84JVas8kTmYht4zAiATELnbRseSLwZrB6uvTht3s3xYF9eKEDbZ2ak8BjRbujTSpj",
+      "explorer": "https://explorer.solana.com/tx/C4e3zbf1E7daY2M4uxFmBj84JVas8kTmYht4zAiATELnbRseSLwZrB6uvTht3s3xYF9eKEDbZ2ak8BjRbujTSpj?cluster=devnet",
+      "at": "2026-12-02T16:21:22.919Z",
+      "usdc": 50000,
+      "insuranceBeforeE6": "0",
+      "insuranceAfterE6": "50000000000"
+    },
+    {
+      "step": "proof_place_protected_one_signature",
+      "sig": "2gxmyQ8AA2MW2kdJd5mpSZAf2P9GikQuiY4aDc1Bahkw2XF2SnseQ6ras7VysR1n5PA1gdzj1BvAwW3QpT36NFKZ",
+      "explorer": "https://explorer.solana.com/tx/2gxmyQ8AA2MW2kdJd5mpSZAf2P9GikQuiY4aDc1Bahkw2XF2SnseQ6ras7VysR1n5PA1gdzj1BvAwW3QpT36NFKZ?cluster=devnet",
+      "at": "2026-12-02T16:31:19.033Z",
+      "owner": "MJZbrntNkk1xgRKirFiARdYpPFq6MGdy16n78jERwa7",
+      "market": "2dtbsWmWap66jHL4mrjFEqgpGehGnwLN8nwjs89yBkoX",
+      "perpLots": 15000,
+      "contracts": 69,
+      "imWithoutE6": "107868420",
+      "imWithE6": "68697102",
+      "depositUsdc": 100
+    },
+    {
+      "step": "r2_refused_unbacked_resting_bid_0.02btc",
+      "sig": "5mBboqdihijXUxUcWtbDGq1ZBrhZMDs6REWn1ijH8EV81d7WAGswuxqN7E74BTqwyDMiNRUYwQVyeDpnsWzBXZFp",
+      "explorer": "https://explorer.solana.com/tx/5mBboqdihijXUxUcWtbDGq1ZBrhZMDs6REWn1ijH8EV81d7WAGswuxqN7E74BTqwyDMiNRUYwQVyeDpnsWzBXZFp?cluster=devnet",
+      "at": "2026-12-02T17:04:37.384Z",
+      "btcBidTicks": 592832,
+      "lots": 200,
+      "outcome": "refused: insufficientCollateral"
+    },
+    {
+      "step": "r2_accepted_cash_backed_bid_0.001btc",
+      "sig": "W1hgQVU6okmkZ2oCtUfssgnZWCrVCaoa7p4MFLv8x4TLRRnzjRVmXBrLsaLedgkxbU5RZrVf6PNUunqArpAComi",
+      "explorer": "https://explorer.solana.com/tx/W1hgQVU6okmkZ2oCtUfssgnZWCrVCaoa7p4MFLv8x4TLRRnzjRVmXBrLsaLedgkxbU5RZrVf6PNUunqArpAComi?cluster=devnet",
+      "at": "2026-12-02T17:04:39.978Z",
+      "btcBidTicks": 592832,
+      "lots": 10,
+      "outcome": "accepted"
+    },
+    {
+      "step": "e2e_f10_out_of_band_limit",
+      "sig": "N6CrrWjgNiYm2y8W3ki7EFVY9y8PfRYSBxYR8cYq6y6cMMPfKnk2op1vRr8TKFuy4AxkcQ1NcqfnL1QtaPqJYRR",
+      "explorer": "https://explorer.solana.com/tx/N6CrrWjgNiYm2y8W3ki7EFVY9y8PfRYSBxYR8cYq6y6cMMPfKnk2op1vRr8TKFuy4AxkcQ1NcqfnL1QtaPqJYRR?cluster=devnet",
+      "at": "2026-12-02T17:09:26.764Z",
+      "expected": "BadPrice",
+      "got": "badPrice"
+    },
+    {
+      "step": "e2e_f10_over_withdraw",
+      "sig": "248QRqPRWmxf7mKWM6FDXFSHmbCMatP7P79Lp8npreJX6rBYLNEFNUd33kwC3Tr5zjcTDPoPJdWwWMkAaiiCh3G4",
+      "explorer": "https://explorer.solana.com/tx/248QRqPRWmxf7mKWM6FDXFSHmbCMatP7P79Lp8npreJX6rBYLNEFNUd33kwC3Tr5zjcTDPoPJdWwWMkAaiiCh3G4?cluster=devnet",
+      "at": "2026-12-02T17:09:29.358Z",
+      "expected": "InsufficientMargin",
+      "got": "insufficientMargin"
+    },
+    {
+      "step": "e2e_f10_ninth_leg",
+      "sig": "4wo2b4DCQo2iqW1ZjWYQ7x5KBBSMsBopAEHXxhQ464bxCZ89CujtCzN1EL4T63aYZgE7kQawxugQ3u1PF8Wfq7Qy",
+      "explorer": "https://explorer.solana.com/tx/4wo2b4DCQo2iqW1ZjWYQ7x5KBBSMsBopAEHXxhQ464bxCZ89CujtCzN1EL4T63aYZgE7kQawxugQ3u1PF8Wfq7Qy?cluster=devnet",
+      "at": "2026-12-02T17:09:43.435Z",
+      "expected": "LegSlotsFull",
+      "got": "legSlotsFull"
+    },
+    {
+      "step": "v05_expiring_ask_placed",
+      "sig": "2tPMQx43vnRB1CZN4SD5MphT23MtteS9biFuuUT7ZYjTSnVbhXaUUMwyqfGEHuE6JZEce6Ar4aapKCraMgegf7E2",
+      "explorer": "https://explorer.solana.com/tx/2tPMQx43vnRB1CZN4SD5MphT23MtteS9biFuuUT7ZYjTSnVbhXaUUMwyqfGEHuE6JZEce6Ar4aapKCraMgegf7E2?cluster=devnet",
+      "at": "2026-12-02T17:31:49.627Z",
+      "priceTicks": 72255,
+      "lots": 10,
+      "expiresAt": 1796232704
+    },
+    {
+      "step": "v05_expired_ask_cancelled_not_filled",
+      "sig": "4axoerERw8jg6y278KAP8KwKrWFCie3CZWxxQdAXYDpSN9HiLEqvTugpY5rYRFqf4rkUvbqkVev1XytdaN6QR2DP",
+      "explorer": "https://explorer.solana.com/tx/4axoerERw8jg6y278KAP8KwKrWFCie3CZWxxQdAXYDpSN9HiLEqvTugpY5rYRFqf4rkUvbqkVev1XytdaN6QR2DP?cluster=devnet",
+      "at": "2026-12-02T17:31:49.628Z",
+      "fills": 0,
+      "cancelReason": 3,
+      "ok": true
+    },
+    {
+      "step": "roll_user_init",
+      "sig": "4TYazqmjfHWnTxGaWhBXiYbX1mfBCVHHn6zrF49XavvZCftU7WKH7Aqz7sY1xvVVyPKBw84ZRzLJkhwcryntTE2P",
+      "explorer": "https://explorer.solana.com/tx/4TYazqmjfHWnTxGaWhBXiYbX1mfBCVHHn6zrF49XavvZCftU7WKH7Aqz7sY1xvVVyPKBw84ZRzLJkhwcryntTE2P?cluster=devnet",
+      "at": "2026-12-02T17:32:50.065Z",
+      "owner": "Hrr3fNw55jC4EPAF9fxmLfcGSbZ23HKFkP5WQjzJdCFb",
+      "user": "Fxvcj8ZRE77QTyr3nKTE9QAvbxHjWBeMvS2B7P8CVDuT"
+    },
+    {
+      "step": "roll_user_deposit_100",
+      "sig": "4eyLvy5JBVHTmuYJJwB47VGqMZo6G4oRYixax5H8rwjPb3ZFt79UHD5guTWau9ds8zx7SGKC3yt93o3DyBDZPFot",
+      "explorer": "https://explorer.solana.com/tx/4eyLvy5JBVHTmuYJJwB47VGqMZo6G4oRYixax5H8rwjPb3ZFt79UHD5guTWau9ds8zx7SGKC3yt93o3DyBDZPFot?cluster=devnet",
+      "at": "2026-12-02T17:32:52.927Z"
+    },
+    {
+      "step": "roll_user_buy_protection",
+      "sig": "ttTQpBqjfQaM56euptaxDJa1vaakCSqoxKjJxxggYNP6LFGk4MNnznfTQvnjJy8rkD4UgJAwWCrXMUFzhHZgERg",
+      "explorer": "https://explorer.solana.com/tx/ttTQpBqjfQaM56euptaxDJa1vaakCSqoxKjJxxggYNP6LFGk4MNnznfTQvnjJy8rkD4UgJAwWCrXMUFzhHZgERg?cluster=devnet",
+      "at": "2026-12-02T17:32:54.299Z",
+      "market": "9bD3QeNLnhT9gRAqyss8mx3uKqVNCJThbF1uoiapFY4u",
+      "priceTicks": 7,
+      "contracts": 20
+    },
+    {
+      "step": "roll_user_set_auto_roll",
+      "sig": "31wNnT1MmbXfUK7qn3QjGQScrMFycSGqd6KMYVsZEYwwkKvbtgunvzH5T4DDqk61imLrJLWn3QXKBjGu94MWT4D",
+      "explorer": "https://explorer.solana.com/tx/31wNnT1MmbXfUK7qn3QjGQScrMFycSGqd6KMYVsZEYwwkKvbtgunvzH5T4DDqk61imLrJLWn3QXKBjGu94MWT4D?cluster=devnet",
+      "at": "2026-12-02T17:32:55.465Z",
+      "capE6": 8000000
+    },
+    {
+      "step": "relay_fee_payer_topup_1_sol",
+      "sig": "5SdsW64Xwi9oKMqd6kPVvNbETUJEhoN8gNuKkXiHL3zmF3fjXEDMXsEqUYK35x5xxQdLQh7r77Vf8YYYFTG7GFR7",
+      "explorer": "https://explorer.solana.com/tx/5SdsW64Xwi9oKMqd6kPVvNbETUJEhoN8gNuKkXiHL3zmF3fjXEDMXsEqUYK35x5xxQdLQh7r77Vf8YYYFTG7GFR7?cluster=devnet",
+      "to": "BY9KfSQvm2EUqJJFotW5F8qKEy2rsMbsCfBdCtkyech6",
+      "sol": 1.0,
+      "relay_after": 1.439806,
+      "deployer_after": 3.485749728,
+      "at": "2026-12-03T02:14Z"
+    }
+  ]
+}

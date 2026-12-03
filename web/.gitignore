@@ -1,0 +1,5 @@
+.shots/
+next-env.d.ts
+tsconfig.tsbuildinfo
+.scratch/
+.next-*/

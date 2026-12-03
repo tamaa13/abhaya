@@ -1,0 +1,16 @@
+{
+  "name": "abhaya-program-scripts",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "bootstrap:devnet": "node scripts/devnet/bootstrap.ts",
+    "smoke:devnet": "node scripts/devnet/smoke.ts",
+    "verify": "node --experimental-strip-types --no-warnings scripts/verify.ts",
+    "inspect": "node --experimental-strip-types --no-warnings scripts/devnet/inspect_user.ts"
+  },
+  "dependencies": {
+    "@anchor-lang/core": "1.2.2",
+    "@solana/web3.js": "^1.98.4",
+    "bn.js": "^5.2.3"
+  }
+}
