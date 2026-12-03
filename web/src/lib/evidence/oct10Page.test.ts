@@ -33,3 +33,18 @@ test("its words follow the engine, and avoid the words the product never uses", 
   }
   assert.doesNotMatch(page, /\bbets?\b|binary option|\bdemo\b/i);
 });
+
+test("the stop-loss and more-margin section says what the engine says, in plain words", () => {
+  const page = oct10Page();
+  const head = page.indexOf("## Why not a stop-loss, or more margin?");
+  assert.ok(head > 0);
+  const part = page.slice(head, page.indexOf("## How the figures were made"));
+  const n = night("SOL");
+  assert.ok(n.stop.i !== null && n.marginForSameLiq !== null);
+  // the stop fires in the first minute that reaches it, and no earlier minute after the order did
+  assert.ok(n.bars[n.stop.i].low <= n.stop.level);
+  for (let i = n.open + 1; i < n.stop.i; i += 1) assert.ok(n.bars[i].low > n.stop.level);
+  assert.ok(part.includes(`a stop at $${n.stop.level.toFixed(2)}`));
+  assert.ok(part.includes(`$${n.marginForSameLiq.toFixed(2)} of margin`));
+  assert.ok(!part.includes("—"), "no em dash in the prose");
+});

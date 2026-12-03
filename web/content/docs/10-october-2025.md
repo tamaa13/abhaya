@@ -129,6 +129,14 @@ The same 12-hour term, priced the same way.
 
 At $108,000 no number of contracts the order allows moves liquidation far enough; the ticket buys none.
 
+## Why not a stop-loss, or more margin?
+
+**A stop-loss.** Give the same SOL long a stop at $195.00, the strike its protection uses. SOL first traded at or under $195.00 at 20:59 UTC, and the stop would have sold there: a loss of $25.65, locked in, before slippage and fees. The long with protection stayed open. At 23:40 UTC, where the record ends, its perp was $27.77 down and its 80 contracts counted for $40.32 (the lower of the model's value and the market maker's bid then). Less the $1.60 they cost, it stood $10.95 up at that moment, against $25.65 down for the stop. On-chain a stop depends on a bot sending it and on the book at that moment. Abhaya has no stop orders today; they are on the roadmap.
+
+**More margin.** Without protection, the engine's own rule needs $121.99 of margin to put the long's liquidation price at $162.39, where protection put it. That is 2.4 times the $49.98 of margin and $1.60 of protection the protected order takes: the same $499.84 long at 4x instead of 10x.
+
+**What protection does not do.** It moves the liquidation price. It does not cap the loss, and it costs again every time it is renewed. A stop costs nothing until it fires. Once Abhaya has stops, the two can be held together.
+
 ## How the figures were made
 
 - **Prices.** Coinbase Exchange public candles (USD) (coinbase), 1-minute candles, fetched 2026-12-02T14:01:18.076Z. The record is `web/src/content/oct10-2025.json`.

@@ -58,6 +58,15 @@ export type Night = {
   /** every strike listed that evening, priced by the same rule, and how each would have fared */
   alternatives: { protection: Protection; fate: Fate }[];
   low: { i: number; price: number };
+  /** the objection "why not a stop-loss": a stop at the protection's strike, the bar it would have fired in (the first
+   *  whose low reaches it) and the result it locks in at that price, before slippage and fees */
+  stop: { level: number; i: number | null; result: number };
+  /** the long with protection at the end of the record: its perp result, what its contracts count for then (the lower
+   *  of model value and the book's bid, as the engine counts them), and the two less what the contracts cost */
+  heldEnd: { i: number; pnl: number; legs: number; result: number };
+  /** "why not more margin": the margin the long alone would post for the protected liquidation price, by the engine's
+   *  own rule (null when there is no protected liquidation price to match) */
+  marginForSameLiq: number | null;
 };
 
 export function night(asset: Asset = "SOL"): Night {
@@ -104,6 +113,32 @@ export function night(asset: Asset = "SOL"): Night {
   let low = { i: open, price: bars[open].low };
   for (let i = open; i < bars.length; i += 1) if (bars[i].low < low.price) low = { i, price: bars[i].low };
 
+  // a stop at the strike the protection uses: it fires in the first minute whose low reaches it (a long's stop)
+  const level = protection.market.strike;
+  let stopAt: number | null = null;
+  for (let i = open + 1; i < bars.length && stopAt === null; i += 1) if (bars[i].low <= level) stopAt = i;
+  // the long with protection where the record ends: the same perp, and what its contracts count for then
+  const end = bars.length - 1;
+  const vEnd = venueAt(bars[end].close, bars[end].t);
+  const bareEnd = summarize(bareAccount, vEnd);
+  const legsEnd = summarize(withLegs(protection), vEnd).equity - bareEnd.equity;
+  const pnlEnd = bareEnd.pnl[asset] ?? 0;
+  // the collateral at which the long alone is liquidated where the protected one is (liquidation falls as collateral
+  // rises: halve the interval until it is a hundredth of a cent wide)
+  let marginForSameLiq: number | null = null;
+  if (protection.liquidation !== null) {
+    const liqAt = (c: number) => summarize({ ...bareAccount, collateral: c }, v0).liquidation[asset] ?? null;
+    let lo = bareAccount.collateral;
+    let hi = bareAccount.collateral + q.notional;
+    for (let k = 0; k < 80 && hi - lo > 1e-4; k += 1) {
+      const mid = (lo + hi) / 2;
+      const l = liqAt(mid);
+      if (l === null || l <= protection.liquidation) hi = mid;
+      else lo = mid;
+    }
+    marginForSameLiq = q.posted + (hi - bareAccount.collateral);
+  }
+
   return {
     asset,
     bars,
@@ -118,6 +153,9 @@ export function night(asset: Asset = "SOL"): Night {
     covered: run(withLegs(protection), protection.liquidation),
     alternatives: q.options.map((p) => ({ protection: p, fate: run(withLegs(p), p.liquidation) })),
     low,
+    stop: { level, i: stopAt, result: q.size * (level - q.entry) },
+    heldEnd: { i: end, pnl: pnlEnd, legs: legsEnd, result: pnlEnd + legsEnd - protection.cost },
+    marginForSameLiq,
   };
 }
 
