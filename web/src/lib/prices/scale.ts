@@ -101,6 +101,17 @@ export function priceScale(low: number, high: number, ref: number, levels: reado
   return { lo: lo - air, hi: hi + air, inScale };
 }
 
+/**
+ * How far a level that lies beyond the plot is from the price now, to say beside its name at the plot's edge:
+ * "16.3% below", or just "16.3%" where there is no room for the word (the arrow beside it already says which way).
+ * The distance is a share of the price now, as the ticket's "room before liquidation" is.
+ */
+export function edgeNote(level: number, price: number): { long: string; short: string } | null {
+  if (!(price > 0) || !Number.isFinite(level) || level === price) return null;
+  const share = `${((Math.abs(level - price) / price) * 100).toFixed(1)}%`;
+  return { long: `${share} ${level < price ? "below" : "above"}`, short: share };
+}
+
 /** how many decimals a step needs to be written exactly: 5 → 0, 0.5 → 1, 0.25 → 2 */
 export function decimalsOf(step: number): number {
   for (let d = 0; d <= 8; d += 1) if (Math.abs(step * 10 ** d - Math.round(step * 10 ** d)) < 1e-7) return d;

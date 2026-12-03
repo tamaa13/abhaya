@@ -9,9 +9,10 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { SideSwitch } from "@/components/trade/SideSwitch";
-import { useTicket } from "@/components/trade/useTicket";
+import { useTicket, type TicketOrder } from "@/components/trade/useTicket";
 import { Button, Choices, Label, Segmented, Switch } from "@/components/ui";
 import { CLIENT_MODE, client, summarize, useAccount, useVenue } from "@/lib/client";
+import { rollPlan } from "@/lib/client/rollPlan";
 import { cx } from "@/lib/cx";
 import { BUFFER, plainCap, protectedCap, rollCeiling, type Asset } from "@/lib/engine/params";
 import { cents, lev, pct, price as fmtPrice, size as fmtSize, usd, when } from "@/lib/format";
@@ -20,6 +21,7 @@ import { expiresAt, limitTicket, onTick, reduceOnlySize, restingRate, sizeOf, ba
 import { pro, usePro } from "./lib/usePro";
 
 type Kind = "market" | "limit";
+const NOTHING = "Nothing filled: the book moved before the block. Nothing changed.";
 const EXPIRY: { value: ExpiryChoice; label: string }[] = [
   { value: "none", label: "None" },
   { value: "1m", label: "1 min" },
@@ -85,6 +87,8 @@ export function ProTicket({ asset, pickedPrice }: { asset: Asset; /** a price cl
       },
       leverage: setLeverage,
     },
+    // (pressing "Open …" sends it Pro's way: sendMarket below, called at the click, after this render has run)
+    pro ? { send: (o) => sendMarket(o) } : undefined,
   );
   const q = marketOn ? tk.q : null;
   // the protection picked (a strike too dear to pre-select is not shown as picked)
@@ -92,8 +96,18 @@ export function ProTicket({ asset, pickedPrice }: { asset: Asset; /** a price cl
   const buying = marketOn && tk.buying;
   const col = q ? tk.col : null;
   const marketDeposit = q ? tk.deposit : 0;
-  const capDefault = w ? rollCeiling(w.cost) : 5;
+  // Auto-renew follows the Simple ticket's rule (lib/client/rollPlan): a new leg, or one left from a closed position,
+  // is opted in; one that renews gets a ceiling that covers the larger leg; one its owner switched off while the
+  // position is open stays off. A ceiling typed here is the reader's own choice, and it is set as typed.
+  const heldLeg = buying && w ? account.legs.find((l) => l.market.id === w.market.id) : undefined;
+  const heldRoll = heldLeg?.roll ?? 0;
+  const adding = buying && w ? w.contracts * (w.limit ?? 0.99) : 0;
+  const plan = buying && w ? rollPlan({ held: heldLeg ? { cost: heldLeg.cost, roll: heldRoll } : null, hadPosition: !!held, adding }) : null;
+  const capDefault = plan ?? (heldRoll > 0 ? heldRoll : rollCeiling((heldLeg?.cost ?? 0) + adding));
   const capValue = autoCap === null ? capDefault : Math.max(0, Number(autoCap) || 0);
+  const keptOff = !!heldLeg && heldRoll <= 0 && !!held && autoCap === null;
+  /** the ceiling this order sets (null: no instruction) */
+  const rollToSet = !buying || !auto ? null : autoCap !== null ? (Math.abs(capValue - heldRoll) > 0.005 ? capValue : null) : plan;
 
   // ── reduce-only ──────────────────────────────────────────────────────────────────────────────────────────────────
   const ro = reduceOnly && kind === "market" ? reduceOnlySize(held?.size ?? 0, side, size) : null;
@@ -121,18 +135,20 @@ export function ProTicket({ asset, pickedPrice }: { asset: Asset; /** a price cl
 
   const done = (sig: string, text: string) => setNote({ tone: "ok", text, sig: sig.startsWith("mock") ? undefined : sig });
   const lotsPer = ps.units[asset]?.lotsPerUnit ?? (asset === "SOL" ? 1000 : 10000);
-  /** what an order did, in words, from its own transaction's events */
-  const said = (o: { sig: string; filledLots: number; restedLots: number; value: number }, verb: string) => {
+  /** what an order did, in words, from its own transaction's events (null: nothing filled, and the note says so) */
+  const said = (o: { sig: string; filledLots: number; restedLots: number; value: number }, verb: string): string | null => {
     const filled = o.filledLots / lotsPer;
     const rested = o.restedLots / lotsPer;
     if (!filled && !rested) {
-      setNote({ tone: "bad", text: "Nothing filled: the book moved before the block. Nothing changed.", sig: o.sig });
-      return;
+      setNote({ tone: "bad", text: NOTHING, sig: o.sig });
+      return null;
     }
     const parts = [];
     if (filled) parts.push(`${verb} ${fmtSize(asset, filled)} ${asset} at ${fmtPrice(asset, o.value / filled)} on average`);
     if (rested) parts.push(`${fmtSize(asset, rested)} ${asset} resting`);
-    done(o.sig, parts.join("; ") + ".");
+    const text = parts.join("; ");
+    done(o.sig, text + ".");
+    return text;
   };
   /** an immediate order's limit: the book's level it was priced at, with 0.3% of room, never past the band */
   const slip = (limit: number) => {
@@ -153,6 +169,19 @@ export function ProTicket({ asset, pickedPrice }: { asset: Asset; /** a price cl
       setBusy(false);
     }
   };
+  /** the market order, sent Pro's way (useTicket's `send`): its expiry, the auto-renew set above, its fills read back */
+  const sendMarket = async (o: TicketOrder): Promise<{ text: string }> => {
+    setNote(null);
+    try {
+      const r = await pro!.placeMarket({ asset, side, size: o.size, limit: slip(o.limit), reduceOnly: false, deposit: o.deposit, protect: o.protect, autoRoll: rollToSet, expiresAt: expiresAt(expiry, Math.floor(Date.now() / 1000)) });
+      const text = said(r, o.protect ? `${side === "long" ? "Bought" : "Sold"} (with protection, one signature)` : side === "long" ? "Bought" : "Sold");
+      if (text === null) throw new Error(NOTHING);
+      return { text };
+    } catch (e) {
+      if (!(e instanceof Error && e.message === NOTHING)) setNote({ tone: "bad", text: e instanceof Error ? e.message : "The order did not go through." });
+      throw e;
+    }
+  };
   const submit = () =>
     run(async () => {
       const exp = expiresAt(expiry, Math.floor(Date.now() / 1000));
@@ -163,19 +192,10 @@ export function ProTicket({ asset, pickedPrice }: { asset: Asset; /** a price cl
         else said(o, side === "long" ? "Bought" : "Sold");
       } else if (ro) {
         if (pro) {
-          const o = await pro.placeMarket({ asset, side, size: ro.size, limit: roLimit, reduceOnly: true, deposit: 0, protect: null, autoRoll: 0, expiresAt: exp });
+          const o = await pro.placeMarket({ asset, side, size: ro.size, limit: roLimit, reduceOnly: true, deposit: 0, protect: null, autoRoll: null, expiresAt: exp });
           said(o, `Reduced the ${held!.size > 0 ? "long" : "short"} by`);
         } else {
           const r = await client.close(asset);
-          done(r.sig, r.text);
-        }
-      } else if (q) {
-        const protectArg = buying && w ? { market: w.market, contracts: w.contracts, limit: w.limit ?? 0.99 } : null;
-        if (pro) {
-          const o = await pro.placeMarket({ asset, side, size: q.size, limit: slip(q.perpLimit ?? q.price), reduceOnly: false, deposit: marketDeposit, protect: protectArg, autoRoll: buying && auto ? capValue : 0, expiresAt: exp });
-          said(o, protectArg ? `${side === "long" ? "Bought" : "Sold"} (with protection, one signature)` : side === "long" ? "Bought" : "Sold");
-        } else {
-          const r = await client.open({ asset, side, size: q.size, limit: q.perpLimit ?? q.price, deposit: marketDeposit, protect: protectArg });
           done(r.sig, r.text);
         }
       }
@@ -194,12 +214,10 @@ export function ProTicket({ asset, pickedPrice }: { asset: Asset; /** a price cl
     if (ro.reason) action = { label: "Reduce-only", disabled: true, hint: ro.reason };
     else if (!ro.size) action = { label: "Enter a size", disabled: true };
     else action = { label: busy ? "Reducing…" : `Reduce by ${fmtSize(asset, ro.size)} ${asset}`, onClick: submit, disabled: busy, hint: "An immediate order that can only shrink the position." };
-  } else {
-    // Every state is the shared ticket's (size, leverage, the book, R2-1, the faucet); only the final "Open …" is sent
-    // Pro's way, with its expiry, its auto-renew cap and the fills read back from the transaction.
-    const a = tk.action;
-    action = a.onClick && /^Open (long|short)/.test(a.label) ? { ...a, label: busy ? "Opening…" : a.label, onClick: submit, disabled: busy } : a;
-  }
+  } else action = tk.action; // the shared ticket's, every state of it; its "Open …" sends through sendMarket
+
+  // (the simulated build sends market orders through the shared ticket's client.open, whose note is the ticket's own)
+  const shown: { tone: "ok" | "bad"; text: string; sig?: string } | null = note ?? (!pro && tk.note ? { tone: tk.note.tone, text: tk.note.text } : null);
 
   const row = (k: string, v: React.ReactNode, strong = false) => (
     <div className="flex items-baseline justify-between gap-4 py-1.5 text-[14px]">
@@ -321,6 +339,8 @@ export function ProTicket({ asset, pickedPrice }: { asset: Asset; /** a price cl
                       </span>
                     </label>
                   )}
+                  {auto && keptOff && <p className="text-[12px] leading-snug text-fg-3">You switched auto-renew off for this protection while the position was open, so adding to it keeps it off. Type a cost above to switch it on.</p>}
+                  {auto && !keptOff && autoCap === null && plan === null && heldRoll > 0 && <p className="text-[12px] leading-snug text-fg-3">It already renews, at no more than {usd(heldRoll, true)} a renewal.</p>}
                 </div>
               )}
             </>
@@ -362,12 +382,12 @@ export function ProTicket({ asset, pickedPrice }: { asset: Asset; /** a price cl
           {action.label}
         </Button>
         {action.hint && <p className="text-[13px] leading-snug text-fg-2">{action.hint}</p>}
-        {note && (
-          <p role="status" className={cx("text-[13px] leading-snug", note.tone === "bad" ? "text-fg" : "text-fg-2")}>
-            <span className="label mr-2">{note.tone === "bad" ? "Not sent" : "Done"}</span>
-            {note.text}{" "}
-            {note.sig && (
-              <a className="ulink" href={`https://explorer.solana.com/tx/${note.sig}?cluster=devnet`} target="_blank" rel="noreferrer">
+        {shown && (
+          <p role="status" className={cx("text-[13px] leading-snug", shown.tone === "bad" ? "text-fg" : "text-fg-2")}>
+            <span className="label mr-2">{shown.tone === "bad" ? "Not sent" : "Done"}</span>
+            {shown.text}{" "}
+            {shown.sig && (
+              <a className="ulink" href={`https://explorer.solana.com/tx/${shown.sig}?cluster=devnet`} target="_blank" rel="noreferrer">
                 View transaction
               </a>
             )}
