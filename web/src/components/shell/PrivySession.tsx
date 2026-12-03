@@ -1,8 +1,9 @@
 "use client";
-// Privy on devnet: email login makes an embedded Solana wallet that signs without a popup; Phantom and Solflare
-// connect as external wallets (they show their own approval). This component only holds Privy's provider and reports
-// what its hooks say into lib/session, which the rest of the app reads. It is loaded in devnet mode with an app id
-// configured, and never in the mock build (components/shell/Providers.tsx).
+// Privy on devnet: Google or an email code makes an embedded Solana wallet that signs without a popup; Phantom and
+// Solflare connect as external wallets (they show their own approval). This component only holds Privy's provider and
+// reports what its hooks say into lib/session, which the rest of the app reads. Signing in itself is our own modal on
+// Privy's headless hooks (SignInModal.tsx, SignInPrivy.tsx): Privy's dialog is never opened. It is loaded in devnet
+// mode with an app id configured, and never in the mock build (components/shell/Providers.tsx).
 
 import { PrivyProvider, usePrivy } from "@privy-io/react-auth";
 import { toSolanaWalletConnectors, useSignTransaction, useWallets } from "@privy-io/react-auth/solana";
@@ -23,11 +24,8 @@ export function PrivySession({ children }: { children: ReactNode }) {
     <PrivyProvider
       appId={APP_ID}
       config={{
-        // (Google first: most people have an account to pick, and no code to wait for. loginMethods says which are
-        //  offered; Privy's own modal draws them in its default order, email first, unless loginMethodsAndOrder says
-        //  otherwise. Our own sign-in modal replaces Privy's soon, and this line with it.)
+        // (which ways in exist; our own modal offers them, Google first)
         loginMethods: ["google", "email", "wallet"],
-        loginMethodsAndOrder: { primary: ["google", "email", "phantom", "solflare"], overflow: ["detected_solana_wallets"] },
         appearance: { theme: "dark", accentColor: "#ece9e1", walletChainType: "solana-only", walletList: ["phantom", "solflare", "detected_solana_wallets"], showWalletLoginFirst: false },
         externalWallets: { solana: { connectors, chain: "solana:devnet" } },
         embeddedWallets: { solana: { createOnLogin: "users-without-wallets" }, ethereum: { createOnLogin: "off" }, showWalletUIs: false },
@@ -41,13 +39,13 @@ export function PrivySession({ children }: { children: ReactNode }) {
 }
 
 function Bridge() {
-  const { ready, authenticated, user, login, logout } = usePrivy();
+  const { ready, authenticated, user, logout } = usePrivy();
   const { wallets, ready: walletsReady } = useWallets();
   const { signTransaction } = useSignTransaction();
 
   useEffect(() => {
-    privyAttach({ login: () => login(), logout });
-  }, [login, logout]);
+    privyAttach({ logout });
+  }, [logout]);
 
   useEffect(() => {
     if (!ready) return privyReport("loading");
@@ -57,7 +55,7 @@ function Bridge() {
     // (signed in, but the embedded wallet is still being made: stay "loading" until it can sign)
     if (!walletsReady || !wallet) return privyReport("loading");
     privyReport("in", {
-      label: user?.email?.address ?? `${wallet.standardWallet.name} ${shortAddr(wallet.address)}`,
+      label: user?.email?.address ?? user?.google?.email ?? `${wallet.standardWallet.name} ${shortAddr(wallet.address)}`,
       signer: {
         address: wallet.address,
         // sign only: the relay adds its signature as fee payer and sends

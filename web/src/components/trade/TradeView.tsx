@@ -9,7 +9,7 @@ import { ASSETS, ASSET_INFO, plainCap, protectedCap, type Asset } from "@/lib/en
 import { payoff, quote, type Side } from "@/lib/engine/quote";
 import { cents, left, lev, pct, pctSigned, price as fmtPrice, size as fmtSize, usd, when } from "@/lib/format";
 import { CANDLE_MINUTES, usePrices } from "@/lib/prices/store";
-import { requestSignIn, useSession } from "@/lib/session";
+import { SIGN_IN_HINT, requestSignIn, useSession } from "@/lib/session";
 import { CandleChart, type Level } from "./CandleChart";
 import { PayoffChart } from "./PayoffChart";
 
@@ -109,7 +109,7 @@ export function TradeView({ asset }: { asset: Asset }) {
 
   // the one primary action, and what stands in its way (said plainly)
   let action: { label: string; onClick?: () => void; disabled?: boolean; hint?: string };
-  if (session.status !== "in") action = { label: "Sign in to trade", onClick: requestSignIn, disabled: session.status === "loading", hint: "It takes an email, nothing else. You get a devnet wallet and test USDC." };
+  if (session.status !== "in") action = { label: "Sign in to trade", onClick: requestSignIn, disabled: session.status === "loading", hint: SIGN_IN_HINT };
   else if (!px) action = { label: "Waiting for the price", disabled: true };
   else if (!q || !col) action = { label: "Enter a size", disabled: true };
   else if (opposite) action = { label: `Close your ${held!.size > 0 ? "long" : "short"} first`, disabled: true, hint: `You have a ${asset} ${held!.size > 0 ? "long" : "short"} open. Close it in Portfolio before opening a ${side}.` };
