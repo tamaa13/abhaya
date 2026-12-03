@@ -67,9 +67,9 @@ export function candleSources(get: Get, now: () => number = Date.now): { exchang
       return rows.map((c) => [c[0] * 1000, c[3], c[2], c[1], c[4]] as Candle).sort((x, y) => x[0] - y[0]);
     };
     if (tf !== "4h") return page(before);
-    // two pages of hours make 150 four-hour candles
+    // two pages of hours make 150 four-hour candles; if the second cannot be read, the first alone still makes 75
     const newer = await page(before);
-    const older = newer.length ? await page(newer[0][0]) : [];
+    const older = newer.length ? await page(newer[0][0]).catch(() => [] as Candle[]) : [];
     const hours = [...older, ...newer];
     const out = aggregate(hours, 240);
     // (a 4-hour candle is whole only when its first hour is there: the oldest one may be cut short)
@@ -121,3 +121,61 @@ export function usable(raw: readonly Candle[], tf: Tf, before: number | null, no
   if (before === null && (candles.length < 60 || now - candles[candles.length - 1][0] > 2 * step + 20 * 60_000)) throw new Error(`only ${candles.length} recent candles`);
   return candles;
 }
+
+/** how long a source that failed is set aside before it is asked again */
+export const SET_ASIDE_MS = 45_000;
+
+/**
+ * Which sources to ask, in which order, given which of them are set aside after a failure. The tiers in order, each
+ * without its set-aside sources; then, so that a size never goes dark because the one source that has it failed
+ * once, the set-aside ones after all, tier by tier. Each inner list is asked together (the first good answer wins);
+ * the next list only if every source of the one before failed.
+ */
+export function askOrder<S>(tiers: readonly (readonly S[])[], setAside: (s: S) => boolean): S[][] {
+  const awake = tiers.map((t) => t.filter((s) => !setAside(s))).filter((t) => t.length > 0);
+  const asleep = tiers.map((t) => t.filter((s) => setAside(s))).filter((t) => t.length > 0);
+  return [...awake, ...asleep];
+}
+
+/**
+ * The first good answer from groups of sources. A group is asked together. The next group is asked as soon as the
+ * one before it has failed altogether, and also once it has gone `hedgeMs` without an answer: a source that hangs
+ * must not hold the others back (an upstream that takes its full timeout would otherwise cost that long before
+ * anyone else is even asked). Whoever answers first wins; null when every source of every group failed.
+ */
+export function firstAnswer<S, T>(groups: readonly (readonly S[])[], ask: (s: S) => Promise<T>, hedgeMs: number): Promise<T | null> {
+  return new Promise((resolve) => {
+    let next = 0;
+    let failed = 0;
+    let done = false;
+    const finish = (v: T | null) => {
+      if (done) return;
+      done = true;
+      resolve(v);
+    };
+    const launch = () => {
+      if (done || next >= groups.length) return;
+      const group = groups[next];
+      next += 1;
+      const hedge = setTimeout(launch, hedgeMs);
+      Promise.any(group.map(ask)).then(
+        (v) => {
+          clearTimeout(hedge);
+          finish(v);
+        },
+        () => {
+          clearTimeout(hedge);
+          failed += 1;
+          if (failed === groups.length) finish(null);
+          else launch();
+        },
+      );
+    };
+    if (!groups.length) finish(null);
+    else launch();
+  });
+}
+
+/** what the route says of an answer, so the page can tell it is the one it asked for */
+export type Asked = { asset: HistoryAsset; tf: Tf; before: number | null };
+export const sameAsk = (a: Partial<Asked> | null | undefined, b: Asked): boolean => !!a && a.asset === b.asset && a.tf === b.tf && (a.before ?? null) === b.before;

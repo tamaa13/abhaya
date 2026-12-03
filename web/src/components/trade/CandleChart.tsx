@@ -9,6 +9,9 @@
 //   crosshair    the line that follows the pointer, the readout row and the axis tags (on by default)
 //   levelsMode   "toggle": a switch widens the scale to both liquidation levels; "always": it always holds both
 //   explore      going back through the history and zooming (on by default)
+// Whatever the set-up, the plot is never silently empty. While a size's candles are being read it says "Loading 1h
+// candles" (over the previous candles, dimmed, when there were some); when no source has them it says so, reads them
+// again by itself (after 2 s, 5 s, 15 s, then every 30 s: lib/prices/store.ts) and has a Retry button.
 // No colour is named here: every tone is a token, and the canvas reads the same tokens. Direction alone is coloured
 // (the candles, their two samples under the chart, and a candle's change in the readout: --up and --down, always with
 // a second sign: hollow or filled, + or −). Everything else is ink.
@@ -21,7 +24,7 @@ import type { Asset } from "@/lib/engine/params";
 import { pctSigned, price as fmtPrice } from "@/lib/format";
 import { chartLegend } from "@/lib/prices/legend";
 import { stamp } from "@/lib/prices/scale";
-import { loadOlder, usePrices, useSeries, type Candle } from "@/lib/prices/store";
+import { loadOlder, retrySeries, usePrices, useSeries, type Candle } from "@/lib/prices/store";
 import { DEFAULT_TF, TIMEFRAMES, isTf, minutesOf, wordOf, type Tf } from "@/lib/prices/timeframes";
 import { createChart, type ChartHandle, type Level } from "./chartCanvas";
 
@@ -213,11 +216,23 @@ export function CandleChart({
             <span ref={(n) => void (cells.current.p = n)} />
           </div>
         )}
-        {empty && (
-          <div className="absolute inset-0 flex items-end border-b border-rule pb-3">
-            <span className="label text-fg-3">Reading the price…</span>
+        {/* what the plot is waiting for, or could not get: said in the plot itself, never a blank one */}
+        {(series.status !== "ok" || !tf) && (
+          <div role="status" aria-live="polite" className={cx("pointer-events-none absolute left-0 flex flex-col items-center gap-2.5 px-4 text-center", empty ? "top-[38%]" : "top-[16%]")} style={{ right: flags.axis }}>
+            {series.status === "none" && tf ? (
+              <>
+                <p className="bg-bg px-2 py-0.5 font-mono text-[12px] leading-snug text-fg">No {tf} candles from the price sources right now.</p>
+                <p className="bg-bg px-2 font-mono text-[11px] leading-snug text-fg-2">Trying again by itself.</p>
+                <button type="button" onClick={() => retrySeries(asset, tf)} className="pointer-events-auto inline-flex h-8 items-center border border-rule-strong bg-raised px-3 font-mono text-[12px] text-fg transition-colors duration-200 ease-out hover:border-fg">
+                  Retry
+                </button>
+              </>
+            ) : (
+              <p className="bg-bg px-2 py-0.5 font-mono text-[12px] leading-snug text-fg-2">Loading {tf ? `${tf} ` : ""}candles</p>
+            )}
           </div>
         )}
+        {empty && <div aria-hidden className="pointer-events-none absolute bottom-[26px] left-0 border-b border-rule" style={{ right: flags.axis }} />}
         {edge && <p className="pointer-events-none absolute left-0 top-[46%] max-w-[18ch] font-mono text-[11px] leading-snug text-fg-3">{edge}</p>}
         {explore && !flags.latest && !empty && (
           <button type="button" onClick={() => handle.current?.reset()} className="absolute bottom-[34px] inline-flex h-7 items-center gap-1.5 border border-rule-strong bg-raised px-2.5 font-mono text-[11px] text-fg transition-colors duration-200 ease-out hover:border-fg" style={{ right: flags.axis + 8 }}>

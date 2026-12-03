@@ -9,6 +9,9 @@
 //   how it moves    a drag or shift+wheel goes back through the history, the wheel or a pinch zooms about the
 //                   pointer. On a touch screen a press-and-hold brings the crosshair, a sideways drag goes back, and
 //                   an upward or downward one scrolls the page as anywhere else
+//   while a series  another candle size was chosen and its candles are not here yet: the candles that were on the chart
+//   loads           stay, dimmed, with their axis, until the new ones come (the page says "Loading 1h candles" over
+//                   them; an empty plot says nothing). They cannot be moved or read meanwhile.
 //   how it is kept  nothing here is React state. Pointer events and new data only mark the chart as changed; it is
 //                   drawn once per animation frame while something is changing, and not at all otherwise. Nothing is
 //                   measured in the page while drawing, and the canvas is resized only when its box is.
@@ -81,6 +84,8 @@ export function createChart(box: HTMLElement, canvas: HTMLCanvasElement, hooks: 
   const ctx: CanvasRenderingContext2D = got;
 
   let data: ChartData = EMPTY;
+  /** the series that was on the chart before the one now asked for, kept (dimmed) while that one has no candles yet */
+  let ghost: ChartData | null = null;
   let alive = true;
   let raf = 0;
   let lastT = 0;
@@ -185,7 +190,7 @@ export function createChart(box: HTMLElement, canvas: HTMLCanvasElement, hooks: 
     // (a narrow chart's readout takes two lines)
     padT = W < 560 ? 44 : 30;
     lim = { minCount: 20, maxCount: Math.round(clamp(plotW() / 1.6, 150, 800)) };
-    const n = data.candles.length;
+    const n = data.candles.length || ghost?.candles.length || 0;
     if (!had || !n) view = restView(n, usual());
     else view = clampView({ right: view.right, count: view.count * (plotW() / before) }, n, lim);
     goal = null;
@@ -251,14 +256,18 @@ export function createChart(box: HTMLElement, canvas: HTMLCanvasElement, hooks: 
 
   /** one frame. `dt`: ms since the last one. Returns whether anything is still easing. */
   const draw = (dt: number): boolean => {
-    const cs = data.candles;
-    const n = cs.length;
+    // (what is drawn: this series, or while it has no candles yet, the one that was here before it, dimmed)
+    const src = data.candles.length ? data : ghost;
+    const dim = src !== data;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, W, H);
-    if (!n || W < 120 || H < 120) {
+    if (!src || W < 120 || H < 120) {
       say(null, "rest");
+      tell(true, false);
       return false;
     }
+    const cs = src.candles;
+    const n = cs.length;
     stats.draws += 1;
     let moving = false;
     const ease = (ms: number) => 1 - Math.exp(-dt / ms);
@@ -276,7 +285,7 @@ export function createChart(box: HTMLElement, canvas: HTMLCanvasElement, hooks: 
     const bottom = H - padB;
     const [i0, i1] = inView(view, n) ?? [n - 1, n - 1];
     const last = cs[n - 1];
-    const decimals = ASSET_INFO[data.asset].priceDecimals;
+    const decimals = ASSET_INFO[src.asset].priceDecimals;
 
     // the scale the window calls for
     let low = Infinity;
@@ -286,14 +295,14 @@ export function createChart(box: HTMLElement, canvas: HTMLCanvasElement, hooks: 
       if (c[3] < low) low = c[3];
       if (c[2] > high) high = c[2];
     }
-    const want = priceScale(low, high, last[4], data.levels.map((l) => l.price), data.fit);
+    const want = priceScale(low, high, last[4], src.levels.map((l) => l.price), src.fit);
 
     // the axis is as wide as its longest label needs (settled before anything is placed across the plot)
     const ticks = niceTicks(want.lo, want.hi);
     const tickDecimals = Math.max(decimals, ticks.decimals);
     let longest = priceText(last[4], decimals).length;
     for (const t of ticks.ticks) longest = Math.max(longest, priceText(t, tickDecimals).length);
-    for (const l of data.levels) longest = Math.max(longest, priceText(l.price, decimals).length);
+    for (const l of src.levels) longest = Math.max(longest, priceText(l.price, decimals).length);
     const need = Math.max(56, Math.ceil(longest * tok.char) + 18);
     if (need > padR) {
       padR = need;
@@ -302,8 +311,8 @@ export function createChart(box: HTMLElement, canvas: HTMLCanvasElement, hooks: 
     const pw = plotW();
     const slot = pw / view.count;
     const X = (i: number) => pw - (view.right - (i + 0.5)) * slot;
-    const nBelow = data.levels.filter((l, k) => !want.inScale[k] && l.price < want.lo).length;
-    const nAbove = data.levels.filter((l, k) => !want.inScale[k] && l.price > want.hi).length;
+    const nBelow = src.levels.filter((l, k) => !want.inScale[k] && l.price < want.lo).length;
+    const nAbove = src.levels.filter((l, k) => !want.inScale[k] && l.price > want.hi).length;
     const wantA = nAbove ? nAbove * ROW + 6 : 0;
     const wantB = nBelow ? nBelow * ROW + 6 : 0;
     if (snap) {
@@ -339,7 +348,7 @@ export function createChart(box: HTMLElement, canvas: HTMLCanvasElement, hooks: 
     const P = (y: number) => ylo + (1 - (y - y0) / (y1 - y0)) * (yhi - ylo);
 
     // each level's price as drawn: it eases to where the ticket now puts it
-    const at = data.levels.map((l) => {
+    const at = src.levels.map((l) => {
       const was = shown.get(l.label);
       let v = l.price;
       if (was !== undefined && Math.abs(was - l.price) > Math.abs(l.price) * 1e-5) {
@@ -349,7 +358,7 @@ export function createChart(box: HTMLElement, canvas: HTMLCanvasElement, hooks: 
       shown.set(l.label, v);
       return v;
     });
-    for (const key of [...shown.keys()]) if (!data.levels.some((l) => l.label === key)) shown.delete(key);
+    for (const key of [...shown.keys()]) if (!src.levels.some((l) => l.label === key)) shown.delete(key);
 
     // ── gridlines ──────────────────────────────────────────────────────────────────────────────────────────────
     ctx.lineWidth = 1;
@@ -372,11 +381,11 @@ export function createChart(box: HTMLElement, canvas: HTMLCanvasElement, hooks: 
     ctx.clip();
 
     // ── the band between the two levels ────────────────────────────────────────────────────────────────────────
-    if (data.band) {
-      const k0 = data.levels.findIndex((l) => l.price === data.band![0]);
-      const k1 = data.levels.findIndex((l) => l.price === data.band![1]);
-      const a = clamp(Y(k0 >= 0 ? at[k0] : data.band[0]), top, bottom);
-      const b = clamp(Y(k1 >= 0 ? at[k1] : data.band[1]), top, bottom);
+    if (src.band) {
+      const k0 = src.levels.findIndex((l) => l.price === src.band![0]);
+      const k1 = src.levels.findIndex((l) => l.price === src.band![1]);
+      const a = clamp(Y(k0 >= 0 ? at[k0] : src.band[0]), top, bottom);
+      const b = clamp(Y(k1 >= 0 ? at[k1] : src.band[1]), top, bottom);
       const ya = Math.min(a, b);
       const hb = Math.abs(a - b);
       if (hb > 1) {
@@ -406,7 +415,7 @@ export function createChart(box: HTMLElement, canvas: HTMLCanvasElement, hooks: 
     for (const rising of [true, false]) {
       ctx.fillStyle = rising ? tok.up : tok.down;
       // (a candle too thin to be hollow is lighter when it rose: still two signs)
-      ctx.globalAlpha = rising && !hollow ? 0.62 : 1;
+      ctx.globalAlpha = (rising && !hollow ? 0.62 : 1) * (dim ? 0.3 : 1);
       for (let i = i0; i <= i1; i += 1) {
         const c = cs[i];
         if (c[4] >= c[1] !== rising) continue;
@@ -427,7 +436,7 @@ export function createChart(box: HTMLElement, canvas: HTMLCanvasElement, hooks: 
     // ── the levels ─────────────────────────────────────────────────────────────────────────────────────────────
     const tags: { y: number; text: string; kind: "strong" | "quiet" }[] = [];
     const inside: { y: number; l: Level }[] = [];
-    data.levels.forEach((l, k) => {
+    src.levels.forEach((l, k) => {
       if (!want.inScale[k]) return;
       const y = Y(at[k]);
       if (y < top - 1 || y > bottom + 1) return;
@@ -451,7 +460,7 @@ export function createChart(box: HTMLElement, canvas: HTMLCanvasElement, hooks: 
       caption(2, crowded ? it.y + 13 : it.y - 5, it.l.label, "");
     });
     // a level beyond the scale: named at the edge it lies beyond, the nearer one nearer the candles
-    const off = data.levels.map((l, k) => ({ l, k })).filter(({ k }) => !want.inScale[k]);
+    const off = src.levels.map((l, k) => ({ l, k })).filter(({ k }) => !want.inScale[k]);
     const below = off.filter(({ l }) => l.price < want.lo).sort((a, b) => b.l.price - a.l.price);
     const above = off.filter(({ l }) => l.price > want.hi).sort((a, b) => a.l.price - b.l.price);
     const arrow = (x: number, y: number, down: boolean) => {
@@ -481,7 +490,7 @@ export function createChart(box: HTMLElement, canvas: HTMLCanvasElement, hooks: 
 
     // ── the newest price: a dot on its candle and a lead to its tag ────────────────────────────────────────────
     const yLast = clamp(Y(last[4]), top, bottom);
-    if (data.live) {
+    if (src.live) {
       const xl = X(n - 1);
       const onScreen = xl < pw + slot;
       ctx.strokeStyle = tok.fg;
@@ -509,10 +518,10 @@ export function createChart(box: HTMLElement, canvas: HTMLCanvasElement, hooks: 
     // ── the crosshair ──────────────────────────────────────────────────────────────────────────────────────────
     let read: { i: number; how: "hover" | "key" } | null = null;
     let crossY: number | null = null;
-    if (data.crosshair && hover && !drag?.moved && !pinch && hover.x >= 0 && hover.x <= pw) {
+    if (src.crosshair && hover && !drag?.moved && !pinch && hover.x >= 0 && hover.x <= pw) {
       read = { i: clamp(Math.floor(view.right - (1 - hover.x / pw) * view.count), 0, n - 1), how: "hover" };
       crossY = hover.y >= top && hover.y <= bottom ? hover.y : null;
-    } else if (data.crosshair && keyAt !== null) {
+    } else if (src.crosshair && keyAt !== null) {
       // (the keyboard's line belongs to a candle in view: once the window has left it, it is gone)
       if (!goal && (keyAt < i0 || keyAt > i1)) keyAt = null;
       else {
@@ -541,11 +550,11 @@ export function createChart(box: HTMLElement, canvas: HTMLCanvasElement, hooks: 
 
     // ── the axis: round prices, then the tags over them ────────────────────────────────────────────────────────
     // (tags do not cover each other: each stays as near its own price as it can; a round price steps aside for any tag)
-    const placed = stackTags([...(data.live ? [yLast] : []), ...tags.map((t) => t.y)], 21, top + 10, bottom - 10, data.live ? 0 : -1);
-    const yTag = data.live ? placed[0] : yLast;
-    tags.forEach((t, k) => (t.y = placed[k + (data.live ? 1 : 0)]));
+    const placed = stackTags([...(src.live ? [yLast] : []), ...tags.map((t) => t.y)], 21, top + 10, bottom - 10, src.live ? 0 : -1);
+    const yTag = src.live ? placed[0] : yLast;
+    tags.forEach((t, k) => (t.y = placed[k + (src.live ? 1 : 0)]));
     const taken = tags.map((t) => t.y);
-    if (data.live) taken.push(yTag);
+    if (src.live) taken.push(yTag);
     if (crossY !== null) taken.push(crossY);
     ctx.font = `11px ${tok.mono}`;
     ctx.textAlign = "left";
@@ -557,7 +566,7 @@ export function createChart(box: HTMLElement, canvas: HTMLCanvasElement, hooks: 
       ctx.fillText(priceText(t, tickDecimals), pw + 8, px(y) + 0.5);
     }
     for (const t of tags) tag(t.y, t.text, t.kind);
-    if (data.live) tag(yTag, priceText(last[4], decimals), "ink");
+    if (src.live) tag(yTag, priceText(last[4], decimals), "ink");
     if (crossY !== null) tag(crossY, priceText(P(crossY), tickDecimals), "raised");
 
     // ── the time axis ──────────────────────────────────────────────────────────────────────────────────────────
@@ -571,10 +580,10 @@ export function createChart(box: HTMLElement, canvas: HTMLCanvasElement, hooks: 
     ctx.textBaseline = "alphabetic";
     ctx.textAlign = "center";
     const readX = read ? X(read.i) : null;
-    const stampText = read ? stamp(cs[read.i][0], data.minutes, offsetAt) : "";
+    const stampText = read ? stamp(cs[read.i][0], src.minutes, offsetAt) : "";
     const stampW = read ? ctx.measureText(stampText).width + 14 : 0;
     const stampX = read ? clamp(readX!, stampW / 2, pw - stampW / 2) : 0;
-    for (const t of timeTicks((i) => cs[i][0], i0, i1, data.minutes, slot, offsetAt)) {
+    for (const t of timeTicks((i) => cs[i][0], i0, i1, src.minutes, slot, offsetAt)) {
       const x = X(t.i);
       const half = t.label.length * tok.char * 0.5;
       if (x - half < 0 || x + half > pw) continue;
@@ -592,18 +601,22 @@ export function createChart(box: HTMLElement, canvas: HTMLCanvasElement, hooks: 
     }
 
     // ── what the page is told ──────────────────────────────────────────────────────────────────────────────────
-    say(read ? cs[read.i] : last, read ? read.how : "rest");
-    const start = i0 === 0 && X(0) - slot / 2 > 64;
-    const s = `${followsLatest(view, n)}|${start}|${padR}`;
-    if (s !== toldState) {
-      toldState = s;
-      hooks.state({ latest: followsLatest(view, n), start, axis: padR });
-    }
-    if (data.explore && !data.exhausted && n >= 30 && i0 < 60 && performance.now() - askedMore > 400) {
+    // (a dimmed series is not read out, and is not the one "Latest" or "the history starts here" speak of)
+    if (dim) say(null, "rest");
+    else say(read ? cs[read.i] : last, read ? read.how : "rest");
+    tell(dim || followsLatest(view, n), !dim && i0 === 0 && X(0) - slot / 2 > 64);
+    if (src.explore && !src.exhausted && n >= 30 && i0 < 60 && performance.now() - askedMore > 400) {
       askedMore = performance.now();
       hooks.needMore();
     }
     return moving;
+  };
+
+  const tell = (latest: boolean, start: boolean) => {
+    const key = `${latest}|${start}|${padR}`;
+    if (key === toldState) return;
+    toldState = key;
+    hooks.state({ latest, start, axis: padR });
   };
 
   const say = (c: Candle | null, how: "hover" | "key" | "rest") => {
@@ -653,6 +666,7 @@ export function createChart(box: HTMLElement, canvas: HTMLCanvasElement, hooks: 
   };
 
   const onDown = (e: PointerEvent) => {
+    if (!n()) return;
     rect = null;
     const p = where(e);
     if (e.pointerType === "touch") {
@@ -685,6 +699,7 @@ export function createChart(box: HTMLElement, canvas: HTMLCanvasElement, hooks: 
   };
 
   const onMove = (e: PointerEvent) => {
+    if (!n()) return;
     const p = where(e);
     if (e.pointerType === "touch") {
       if (!touches.has(e.pointerId)) return;
@@ -789,6 +804,7 @@ export function createChart(box: HTMLElement, canvas: HTMLCanvasElement, hooks: 
   };
 
   const reset = () => {
+    if (!n()) return;
     goal = restView(n(), usual());
     keyAt = null;
     request();
@@ -821,8 +837,9 @@ export function createChart(box: HTMLElement, canvas: HTMLCanvasElement, hooks: 
       const oldN = was.candles.length;
       data = d;
       const cs = d.candles;
-      if (d.series !== was.series || !oldN) {
-        // another series (or its first candles): the newest ones, the usual zoom, the scale as it is
+      const startOver = () => {
+        // the newest candles, the usual zoom, the scale as it is
+        ghost = null;
         view = restView(cs.length, usual());
         goal = null;
         snap = true;
@@ -830,7 +847,28 @@ export function createChart(box: HTMLElement, canvas: HTMLCanvasElement, hooks: 
         padR = 56;
         toldState = "";
         told = "";
-      } else if (cs !== was.candles) {
+      };
+      if (d.series !== was.series) {
+        if (cs.length) startOver();
+        else {
+          // Another series, and nothing of it to show yet. What was on the chart stays, dimmed, in its own window
+          // and on its own scale, until there is: an empty plot would say nothing. (Only the same asset's: another
+          // asset's prices under this one's name would mislead.)
+          if (oldN && d.asset === was.asset) ghost = { ...was, levels: [], band: null, live: false, crosshair: false, explore: false, exhausted: true };
+          else if (ghost && ghost.asset !== d.asset) ghost = null;
+          hover = null;
+          keyAt = null;
+          goal = null;
+          drag = null;
+          pinch = null;
+          touchCross = false;
+          told = "";
+          toldState = "";
+        }
+      } else if (!oldN && cs.length) {
+        // its first candles
+        startOver();
+      } else if (cs !== was.candles && cs.length) {
         const k = prepended(first, cs);
         if (k === null) {
           view = restView(cs.length, usual());
@@ -851,7 +889,8 @@ export function createChart(box: HTMLElement, canvas: HTMLCanvasElement, hooks: 
         }
       }
       first = cs.length ? cs[0][0] : null;
-      view = clampView(view, cs.length, lim);
+      // (a window is always brought back onto its series: whatever moved it, it never holds no candle)
+      if (cs.length) view = clampView(view, cs.length, lim);
       request();
     },
     reset,

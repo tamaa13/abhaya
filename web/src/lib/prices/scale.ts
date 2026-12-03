@@ -21,10 +21,11 @@ export const restView = (n: number, count: number): View => ({ right: n + GAP, c
  * oldest to a fifth from the left; a series shorter than the window rests at the right and does not move.
  */
 export function clampView(v: View, n: number, lim: Limits): View {
-  const count = clamp(v.count, lim.minCount, lim.maxCount);
+  // (a window that is not numbers at all, from wherever it came, becomes the usual one at the newest candles)
+  const count = clamp(Number.isFinite(v.count) ? v.count : 120, lim.minCount, lim.maxCount);
   const rest = n + GAP;
   const min = count * 0.8;
-  if (rest <= min) return { count, right: rest };
+  if (rest <= min || !Number.isFinite(v.right)) return { count, right: rest };
   return { count, right: clamp(v.right, min, n + count * 0.4) };
 }
 
