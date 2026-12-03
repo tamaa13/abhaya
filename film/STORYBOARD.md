@@ -14,6 +14,32 @@ and the final render use the same sound. No video render until Tama says final.
 Every number comes from the engine and the evidence module (`web/src/lib/evidence/oct10.ts`, the 10 October page);
 `film/CLAIMS.md` gives each on-screen claim its source. `film/CREDITS.md` lists every clip and sound.
 
+## v2 (Tama's review of v1, 4 Dec)
+
+"candle di awal jelek jomplang dengan web app kita, video berita nya harusnya banyak kyk canary, konsep nya bikin kyk
+canary dan agate aja udah samain." So: the look is the app's own (abhayafi.vercel.app, which follows the Agate system:
+paper, ink, thin candles with up hollow and down filled, the dashed liquidation line, mono labels, hairline cards,
+red and green only for direction; no block candle), and the order is Canary Court's, beat for beat.
+
+| Time | Beat | On screen | Picture |
+|---|---|---|---|
+| 0:00 | The line | "Right trade." then "Wrong wick." | Centered on paper, over the landing hero's motif: the minutes before 20:59 as the app's thin candles, then the one whose wick cuts the dashed line (one hit). |
+| 0:05 | The voices | Five news clips, five outlets and speakers, 2 to 4 s each, the exact words under each | Black and white, a hairline frame, the speaker and outlet in a mono label. |
+| 0:19 | The wall | (muted) | Nine cells: news footage and headlines typeset in the film's face. |
+| 0:23 | The night | "A 10x SOL long." "Liquidated at $193.54, 20:59 UTC." "By 21:30, SOL was back above it." | The Trade screen's chart: the price large, one-minute candles, the dashed liquidation line. |
+| 0:33 | The problem | "The price came back. The position didn't." | Paper. |
+| 0:36 | So we... | "So we put protection in the same margin account." | Paper; a small riser. |
+| 0:40 | The name | "Abhaya." then the tagline | The candle mark and the Wordmark. |
+| 0:46 | The mechanism | "One margin account: the perp and its protection." "Liquidation price: $193.54 → $162.39, for $1.60." "A hedge on another venue can't move your liquidation price." "Protection counts at its model value from the Pyth price, not at a bid someone can pull." | The app's objects: the account card (perp, then protection), the chart whose dashed line moves down, another venue's hedge outside the card, the protection's bids vanishing while the line stays. |
+| 1:12 | Here it is | "Here it is, live on Solana devnet." | Paper. |
+| 1:15 | Captures | "Pick the dip you want covered." "Perp and protection: one Solana transaction." "Sign in with Google or an email." "No wallet to install. Fees paid for you." "Simple, or Pro with the book." "Auto-renew, with a cap on what it costs." | Production devnet, zoomed onto what matters (the Protect line, the History line, the sign-in panel and its sentence, the Simple / Pro switch, the renewal cap); one caption at a time. |
+| 1:51 | The proof | "Same night, with protection: still open, $10.95 up at 23:40." | The chart to 23:40 with both liquidation lines; the account card. |
+| 2:04 | Three ways | "Same night, same long:" stop −$25.65 / more margin $121.99 / protection $1.60 | Three cards, the small print. |
+| 2:18 | Three numbers | $1.60 · 193.54 → 162.39 · 16 of 17 | Figures. |
+| 2:28 | Built on | "Built on Solana." then the end card | The mark, Abhaya, the tagline, abhayafi.vercel.app. |
+
+## v1 (superseded)
+
 | Time | Scene | On screen | Picture | Sound |
 |---|---|---|---|---|
 | 0:00 | Hook | "Right trade." | One SOL candle on paper. Its wick slices down through a dashed liquidation line. | Sparse, tense pulse. One hard hit as the wick crosses the line. |

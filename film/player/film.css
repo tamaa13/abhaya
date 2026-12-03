@@ -53,3 +53,10 @@ html, body { margin: 0; height: 100%; background: var(--night); color: #f2f0ea; 
 .box { position: absolute; border: 2px solid var(--ink); background: #fff; }
 .row { position: absolute; left: 40px; right: 40px; font: 500 40px/1.2 "Apfel"; letter-spacing: -0.015em; color: var(--ink); }
 .row .label { display: block; margin-bottom: 8px; }
+/* v2: the app's own objects */
+.quote { font: 400 50px/1.15 "Erode", Georgia, serif; letter-spacing: -0.015em; color: var(--ink); }
+.acct { position: absolute; border: 1.5px solid rgba(23, 23, 26, 0.36); background: #fff; }
+.acct .row { left: 36px; right: 36px; }
+.note { margin-top: 18px; font: 400 28px/1.3 "Apfel"; color: rgba(23, 23, 26, 0.68); }
+.line.right { text-align: right; font-size: 64px; left: 760px; }
+.line.small { font-size: 60px; }

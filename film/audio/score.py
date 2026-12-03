@@ -273,7 +273,7 @@ def compose():
         (24, "C5", .44), (25.5, "Eb5", .46), (26, "G5", .50), (27, "F5", .42), (29, "Eb5", .38), (30, "C5", .36),
     ]
     t, k = e0, 0
-    while t + 4 * two_bars <= e1 - 2 * two_bars + 1e-6:
+    while t + 4 * two_bars <= e1 - 0.5 * two_bars + 1e-6:
         for j, name in enumerate(prog):
             root = chord(t + j * two_bars, name, two_bars, 1400, gain=1.05 if k == 0 else 0.95)
             bass(t + j * two_bars, root, two_bars, 1.0)

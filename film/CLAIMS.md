@@ -8,12 +8,15 @@ Numbers are the engine's own (the 10 October page is generated from `web/src/lib
 |---|---|---|---|
 | 0:00 | "Right trade." | The hook (Tama). The lines after it carry the data: liquidated at 20:59, back above the liquidation price at 21:30 (page line 44). | Kept as the hook (PM, 4 Dec). |
 | 0:03 | "Wrong wick." | The 20:59 UTC minute opened at $199.34 and fell to $193.06, under the $193.54 liquidation price (page line 134; minute table line 54). | Supported. |
-| 0:06 | "19 billion is what's reported that was liquidated" | CoinDesk, 17 Oct 2025, C19tevnK1Rk, 02:24.58–02:27.23 (whisper.cpp word timings, cut in the silence between words), Satraj Bambra. | Exact words. |
+| v2 0:05 | The five voices (Laura Shin, Haseeb Qureshi, Coin Bureau, Satraj Bambra, Bloomberg Crypto) | Their own words, exact, with the seconds used: `film/CREDITS.md`. Figures they state are theirs, attributed on screen. | Exact words. |
+| v1 0:06 | "19 billion is what's reported that was liquidated" | CoinDesk, 17 Oct 2025, C19tevnK1Rk, 02:24.58–02:27.23 (whisper.cpp word timings, cut in the silence between words), Satraj Bambra. | Exact words. |
 | 0:09 | "the largest liquidation cascade ever in crypto's history" | Same, 01:50.42–01:54.40. | Exact words. |
 | 0:16 | "A 10x SOL long." | Page lines 33–37: $500 at 10x, 2.433 SOL bought at an average of $205.543 at 20:00 UTC. | Supported. |
 | 0:16 | "Liquidated at $193.54, 20:59 UTC." | Page lines 39, 42, 44. | Supported. |
 | 0:21 | "By 21:30, SOL was back above it." | Page line 44: "SOL closed back above that level at 21:30, 31 minutes later" (lib/evidence/oct10.ts `backAbove`). | Supported. |
 | 0:24 | "The price came back. The position didn't." | Page line 44: "…; the position was gone by then." | Supported. |
+| v2 0:36 | "So we put protection in the same margin account." | The product: `place_protected` puts the perp and its outcome contract in one margin account in one instruction (`program/programs/abhaya/src/instructions/trade.rs`; devnet tx 5Q4MyMdv… in the captures). | Supported. |
+| v2 1:12 | "Here it is, live on Solana devnet." | https://abhayafi.vercel.app on devnet; the captures are recorded there (CREDITS.md). | Supported. |
 | 0:26 | "Perps that don't get liquidated by a sudden wick." | The tagline (site title, `web/src/lib/siteMeta.ts`). On the evidence: the protected long was never liquidated that night (page line 42). | Tagline. |
 | 0:34 | "One margin account: the perp and its protection." | `program/docs/site/protection-and-liquidation.md` (the engine prices both in the same scenarios); `web/src/lib/engine/margin.ts` (the shared engine, one account's portfolio). | Supported. |
 | 0:34 | "Liquidation price: $193.54 → $162.39, for $1.60." | Page lines 39 and 41 (80 contracts "SOL below $195.00" for $1.60). | Supported. |

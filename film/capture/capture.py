@@ -1,8 +1,8 @@
 # The film's product captures, recorded on production devnet (https://abhayafi.vercel.app) by headless Chromium with
 # the sound off (Tama: nothing audible on this machine), in a throwaway browser profile holding a devnet test wallet
-# made for the film (never Tama's browser or wallet). One recording per shot; each shot logs when its action starts,
-# so film/capture/cut.sh trims exactly that moment.
-#   python3 film/capture/capture.py <profile-dir> <out-dir>
+# made for the film (never Tama's browser or wallet). One recording per shot. Each shot logs when the part to keep
+# begins and ends, and the box (page pixels) of what the film zooms onto, so the film reads on a phone.
+#   python3 film/capture/capture.py <profile-dir> <out-dir> [shot,shot,...]
 import asyncio, json, os, sys, time
 from playwright.async_api import async_playwright
 
@@ -15,7 +15,6 @@ VIEW = {"width": 1280, "height": 720}
 
 
 async def shot(p, name, fn, persistent=True):
-    """record one shot: fn(page, mark) does the actions and calls mark() when the part to keep begins"""
     vid = os.path.join(out, name)
     os.makedirs(vid, exist_ok=True)
     if persistent:
@@ -26,10 +25,17 @@ async def shot(p, name, fn, persistent=True):
     pg = ctx.pages[0] if ctx.pages else await ctx.new_page()
     t0 = time.monotonic()
     state = {}
+
     def mark(label="in"):
         state[label] = round(time.monotonic() - t0, 2)
+
+    async def box(label, locator):
+        b = await locator.first.bounding_box()
+        if b:
+            state["box_" + label] = [round(b["x"]), round(b["y"]), round(b["width"]), round(b["height"])]
+
     try:
-        await fn(pg, mark)
+        await fn(pg, mark, box)
     except Exception as e:  # noqa: BLE001
         print(name, "FAILED:", str(e)[:200])
     path = await pg.video.path() if pg.video else None
@@ -38,18 +44,21 @@ async def shot(p, name, fn, persistent=True):
     print(name, json.dumps(marks[name]))
 
 
-async def signin_panel(pg, mark):
+async def signin(pg, mark, box):
     await pg.goto(BASE + "/trade/sol?loader=0", wait_until="networkidle")
     await pg.wait_for_timeout(2500)
-    mark()
-    await pg.wait_for_timeout(900)
     await pg.locator("[data-app] header").get_by_role("button", name="Sign in").first.click()
-    await pg.wait_for_timeout(4200)
+    dlg = pg.get_by_role("dialog")
+    await dlg.wait_for(timeout=20000)
+    await pg.wait_for_timeout(900)
+    mark()
+    await box("dialog", dlg)
+    await box("nothing", pg.get_by_text("Nothing to install", exact=False))
+    await pg.wait_for_timeout(9000)
     mark("out")
 
 
-async def make_wallet(pg, mark):
-    # (not part of the film: a test wallet for this profile, and test USDC from the faucet; the relay pays every fee)
+async def make_wallet(pg, mark, box):
     await pg.goto(BASE + "/trade/sol?testwallet=1&loader=0", wait_until="networkidle")
     await pg.wait_for_timeout(2000)
     if await pg.locator("[data-app] header").get_by_role("button", name="Sign in").count():
@@ -60,82 +69,76 @@ async def make_wallet(pg, mark):
     print("header:", (await pg.locator("[data-app] header").inner_text()).replace("\n", " | ")[:160])
 
 
-async def ticket(pg, mark):
+async def ticket(pg, mark, box):
     await pg.goto(BASE + "/trade/sol?loader=0", wait_until="networkidle")
     await pg.wait_for_timeout(5000)
     amt = pg.locator("input[inputmode=decimal]").first
-    await amt.fill("")
-    mark()
-    await amt.type("50", delay=180)
-    await pg.wait_for_timeout(700)
+    await amt.fill("50")
     await pg.get_by_role("radio", name="10x", exact=True).click()
-    await pg.wait_for_timeout(1300)
+    await pg.wait_for_timeout(1500)
+    mark()
+    await pg.wait_for_timeout(700)
     # (above 10x a position needs protection: the ticket picks a fairly priced strike, the dip it covers)
     await pg.get_by_role("radio", name="20x", exact=True).click()
-    await pg.wait_for_timeout(2800)
+    await pg.get_by_text("Pays out if", exact=False).first.wait_for(timeout=15000)
+    await pg.wait_for_timeout(400)
+    await box("protect", pg.get_by_text("Pays out if", exact=False).locator("xpath=.."))
+    await box("leverage", pg.get_by_role("radiogroup", name="Leverage"))
+    await pg.wait_for_timeout(4500)
     mark("open")
     await pg.get_by_role("button", name="Open long with protection").click()
     for _ in range(40):
         await pg.wait_for_timeout(500)
         if await pg.get_by_text("Position and protection opened").count():
             break
-    await pg.wait_for_timeout(2200)
+    await pg.wait_for_timeout(1500)
     mark("out")
 
 
-async def explorer(pg, mark):
-    # the transaction the ticket just sent, from the account's History (Portfolio)
+async def history(pg, mark, box):
     await pg.goto(BASE + "/portfolio?loader=0", wait_until="networkidle")
-    await pg.wait_for_timeout(9000)
-    href = await pg.locator("ol > li", has_text="With protection").first.locator("a[href*='explorer.solana.com/tx/']").get_attribute("href")
-    print("tx:", href)
-    marks["tx"] = href
-    await pg.goto(href, wait_until="domcontentloaded")
-    await pg.wait_for_timeout(9000)
-    ins = pg.get_by_text("Instruction", exact=False).first
+    line = pg.locator("ol > li", has_text="With protection").first
+    await line.wait_for(timeout=30000)
+    await line.scroll_into_view_if_needed()
+    await pg.mouse.wheel(0, 120)
+    await pg.wait_for_timeout(1200)
     mark()
-    await pg.mouse.wheel(0, 520)
-    await pg.wait_for_timeout(2600)
-    await pg.mouse.wheel(0, 420)
-    await pg.wait_for_timeout(2600)
+    await box("line", line)
+    await pg.wait_for_timeout(6500)
     mark("out")
 
 
-async def header(pg, mark):
+async def renew(pg, mark, box):
+    await pg.goto(BASE + "/portfolio?loader=0", wait_until="networkidle")
+    row = pg.get_by_text("Renews by itself, up to", exact=False).first
+    await row.wait_for(timeout=30000)
+    await row.scroll_into_view_if_needed()
+    await pg.mouse.wheel(0, -200)
+    await pg.wait_for_timeout(1200)
+    mark()
+    await box("row", row.locator("xpath=ancestor::li[1]"))
+    await box("cap", row)
+    await pg.wait_for_timeout(6500)
+    mark("out")
+
+
+async def pro(pg, mark, box):
     await pg.goto(BASE + "/trade/sol?loader=0", wait_until="networkidle")
     await pg.wait_for_timeout(5000)
+    await box("switch", pg.get_by_role("radiogroup", name="How much of the trading screen to show"))
     mark()
     await pg.wait_for_timeout(1200)
-    await pg.locator("[data-app] header").get_by_role("button", name="Faucet").first.click()
-    await pg.wait_for_timeout(5200)
-    mark("out")
-
-
-async def pro(pg, mark):
-    await pg.goto(BASE + "/trade/sol?loader=0", wait_until="networkidle")
-    await pg.wait_for_timeout(5000)
-    mark()
-    await pg.wait_for_timeout(1000)
     await pg.get_by_role("radio", name="Pro", exact=True).first.click()
-    await pg.wait_for_timeout(4500)
+    await pg.get_by_text("Reduce-only", exact=False).first.wait_for(timeout=20000)
+    await pg.wait_for_timeout(800)
+    mark("pro")
+    await pg.wait_for_timeout(7500)
     mark("out")
     await pg.get_by_role("radio", name="Simple", exact=True).first.click()
     await pg.wait_for_timeout(800)
 
 
-async def renew(pg, mark):
-    await pg.goto(BASE + "/portfolio?loader=0", wait_until="networkidle")
-    await pg.wait_for_timeout(7000)
-    row = pg.get_by_text("Renews by itself, up to", exact=False).first
-    await row.scroll_into_view_if_needed()
-    await pg.mouse.wheel(0, -160)
-    await pg.wait_for_timeout(800)
-    mark()
-    await pg.wait_for_timeout(4500)
-    mark("out")
-
-
-async def close_it(pg, mark):
+async def close_it(pg, mark, box):
     # (not part of the film: close the position again)
     await pg.goto(BASE + "/portfolio?loader=0", wait_until="networkidle")
     await pg.wait_for_timeout(7000)
@@ -146,11 +149,10 @@ async def close_it(pg, mark):
     print("closed:", await pg.get_by_role("status").filter(has_text="closed").count())
 
 
-SHOTS = {"signin": (signin_panel, False), "wallet": (make_wallet, True), "header": (header, True), "ticket": (ticket, True), "explorer": (explorer, True), "pro": (pro, True), "renew": (renew, True), "close": (close_it, True)}
+SHOTS = {"signin": (signin, False), "wallet": (make_wallet, True), "ticket": (ticket, True), "history": (history, True), "renew": (renew, True), "pro": (pro, True), "close": (close_it, True)}
 
 
 async def main():
-    # (a third argument names the shots to take again, comma-separated; the others keep their marks)
     only = sys.argv[3].split(",") if len(sys.argv) > 3 else list(SHOTS)
     path = os.path.join(out, "marks.json")
     if os.path.exists(path):
