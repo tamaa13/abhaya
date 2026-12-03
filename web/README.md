@@ -229,10 +229,11 @@ and `ABHAYA_FEE_PAYER_SECRET`.
     after a transaction asks past that memory. The landing's live price is read only while it is on screen.
   - Upkeep banners come from accounts only (`health` in `src/lib/client/view.ts`): "Liquidity paused" when a perp book
     has had no live quote on a side for twenty seconds (a quote refresh is not a pause), "Keeper delayed since HH:MM"
-    for what the keeper has actually missed: funding three minutes overdue, or a market still open 45 s after the
-    oracle has had a price at or past its time (the feeds post about once a minute, so a settlement 30 to 70 s after
-    the time is ordinary and is not called late; until 3 Dec 2026 the banner went up a minute after the time whether
-    or not a price existed). They never block closing or withdrawing.
+    for what the keeper has actually missed: funding three minutes overdue, or a market still open 120 s after the
+    oracle has had a price at or past its time, the program's own line for a late settlement (the feeds post about
+    once a minute, so a settlement 30 to 70 s after the time is ordinary and is not called late; on 3 Dec 2026 the
+    banner went up a minute after the time whether or not a price existed, then 45 s after the price, which still
+    fired on most 10-minute expiries). They never block closing or withdrawing.
   - What became of a settled contract is read back from the chain, so it is in the history whether or not this
     browser was open when the keeper paid it out, and after the market account has been closed: the account's own
     transactions hold the program's `Claimed` event (what was paid, and the transaction the line links to), the
