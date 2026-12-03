@@ -14,6 +14,7 @@
 // rate. The high, the low and the open interest are ink.
 
 import type { ReactNode } from "react";
+import { dirTone } from "@/components/ui";
 import { useVenue } from "@/lib/client";
 import { cx } from "@/lib/cx";
 import type { Asset } from "@/lib/engine/params";
@@ -72,8 +73,9 @@ function Stat({ k, title, sub, dir = 0, children }: { k: string; title: string; 
   return (
     <div title={title} className="flex min-w-0 flex-col gap-1 sm:flex-1 sm:border-l sm:border-rule sm:pl-5 sm:first:border-l-0 sm:first:pl-0">
       <dt className="label whitespace-nowrap text-fg-2">{k}</dt>
-      <dd className={cx("tabular whitespace-nowrap text-[15px] leading-tight", dir > 0 ? "text-up" : dir < 0 ? "text-down" : "text-fg")}>{children}</dd>
-      {sub !== undefined && <dd className="tabular whitespace-nowrap font-mono text-[11px] leading-tight text-fg-2">{sub || " "}</dd>}
+      <dd className={cx("tabular whitespace-nowrap text-[15px] leading-tight", dirTone(dir))}>{children}</dd>
+      {/* (the line is there whether or not there is something on it yet: the row is as tall before the chain is read as after) */}
+      {sub !== undefined && <dd className="tabular h-[14px] whitespace-nowrap font-mono text-[11px] leading-[14px] text-fg-2">{sub}</dd>}
     </div>
   );
 }
