@@ -181,7 +181,8 @@ export interface Engine {
   listAccounts(opts?: { all?: boolean }): Promise<AccountSnapshot[]>;
   /** The keeper key's SOL balance (rent float + fees), if this engine has one. */
   keeperBalance?(): Promise<number>;
-  liquidate(accountAddress: string): Promise<string>;
+  /** `priority`: skip the send pacing queue (the liquidation watcher). */
+  liquidate(accountAddress: string, opts?: { priority?: boolean }): Promise<string>;
   /** MM failover: the primary MM's resting perp order ids (its heartbeat), read fresh. */
   primaryHeartbeat?(): Promise<{ orderIds: string[] }>;
   /** v0.4: resolve a liquidated account whose cash is short (no-op otherwise; null). */

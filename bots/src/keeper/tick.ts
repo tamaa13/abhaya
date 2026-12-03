@@ -36,6 +36,8 @@ export interface KeeperDeps {
    */
   settleGraceSec?: number;
   settling?: Set<string>;
+  /** Accounts the liquidation watcher is liquidating right now. */
+  liquidating?: Set<string>;
   /**
    * Run only what any wallet may send (settle, claim, funding, liquidate, resolve_bankruptcy,
    * prune_expired). Listing, closing and rolling need the program's configured keeper key and
@@ -186,6 +188,8 @@ export async function keeperTick(d: KeeperDeps, now: number): Promise<TickReport
     const byId = new Map(markets.map((m) => [m.id, m]));
     const cands = scanLiquidations(accts().filter((a) => a.perp || (a.extraPerps?.length ?? 0) > 0), { now, spot: spot as Record<Asset, number>, sigma: sigma as Record<Asset, number>, markets: byId });
     for (const c of cands.slice(0, d.maxLiquidationsPerTick ?? 5)) {
+      // The liquidation watcher (liquidationWatch.ts) normally gets there first; skip what it has in flight.
+      if (d.liquidating?.has(c.address)) continue;
       await step(`liquidate ${c.address}`, async () => {
         const sig = await d.engine.liquidate(c.address);
         r.liquidated++;

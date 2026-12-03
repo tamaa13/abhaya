@@ -22,6 +22,7 @@ import { DEFAULT_SERIES } from './plan.ts';
 import { sponsoredSettlement } from './settlement.ts';
 import { keeperTick, newRollStats } from './tick.ts';
 import { newSettleWatchState, nextExpiryAfter, settlePass } from './settleWatch.ts';
+import { liquidationPass } from './liquidationWatch.ts';
 import type { Market } from '../chain/engine.ts';
 
 const log = logger('keeper');
@@ -113,12 +114,28 @@ async function settleLoop(): Promise<void> {
 }
 if (watch) void settleLoop();
 
+// Liquidation watcher: every 15 s, priority sends, independent of the (possibly long) tick.
+const liquidating = new Set<string>();
+const LIQ_WATCH_MS = Number(process.env.LIQ_WATCH_MS ?? 15_000);
+async function liquidationLoop(): Promise<void> {
+  while (!stop) {
+    if (ROLE === 'standby') await new Promise((res) => setTimeout(res, jitterMs()));
+    try {
+      await liquidationPass({ engine, prices, log, assets: ASSETS, inflight: liquidating }, Math.floor(Date.now() / 1000));
+    } catch (e) {
+      log.warn('liquidation watcher error (continuing)', { err: errMsg(e) });
+    }
+    await new Promise((res) => setTimeout(res, LIQ_WATCH_MS));
+  }
+}
+if (process.env.LIQ_WATCH !== '0') void liquidationLoop();
+
 while (!stop) {
   if (ROLE === 'standby') await new Promise((res) => setTimeout(res, jitterMs()));
   const started = Date.now();
   try {
     await checkBalance().catch((e) => log.warn('balance check failed', { err: errMsg(e) }));
-    const r = await keeperTick({ engine, prices, settlement, log, assets: ASSETS, series, autoRoll: process.env.AUTO_ROLL !== '0', closeSuperseded: !recenterOff, rollStats, backoff, prune, permissionlessOnly: process.env.KEEPER_PERMISSIONLESS === '1', ...(watch ? { settleGraceSec: SETTLE_FALLBACK_SEC, settling: settleState.inflight } : {}) }, Math.floor(started / 1000));
+    const r = await keeperTick({ engine, prices, settlement, log, assets: ASSETS, series, autoRoll: process.env.AUTO_ROLL !== '0', closeSuperseded: !recenterOff, rollStats, backoff, prune, liquidating, permissionlessOnly: process.env.KEEPER_PERMISSIONLESS === '1', ...(watch ? { settleGraceSec: SETTLE_FALLBACK_SEC, settling: settleState.inflight } : {}) }, Math.floor(started / 1000));
     svcState({ lastTickAt: Math.floor(Date.now() / 1000), lastTickMs: Date.now() - started, lastTickErrors: r.errors.length });
     if (Date.now() - lastRollStatsLog > 3600_000) {
       lastRollStatsLog = Date.now();
