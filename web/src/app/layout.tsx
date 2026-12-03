@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import localFont from "next/font/local";
 import type { ReactNode } from "react";
+import { BANNER_SCRIPT } from "@/lib/banner";
 import "./globals.css";
 
 // Type: Apfel Grotezk (text, UI and the heavy headlines; SIL OFL, self-hosted: src/fonts/OFL.txt), Erode (the quiet
@@ -32,6 +33,8 @@ export default function RootLayout({ children }: { children: ReactNode }) {
     <html lang="en" className={apfel.variable} suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: THEME }} />
+        {/* (whether the app's signed-out line shows, also settled before first paint: lib/banner.ts) */}
+        <script dangerouslySetInnerHTML={{ __html: BANNER_SCRIPT }} />
         <link rel="preconnect" href="https://api.fontshare.com" />
         <link rel="preconnect" href="https://cdn.fontshare.com" crossOrigin="" />
         {/* eslint-disable-next-line @next/next/no-page-custom-font -- Erode's licence requires Fontshare to serve it */}

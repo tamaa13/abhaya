@@ -13,8 +13,9 @@ export default function AppLayout({ children }: { children: ReactNode }) {
     <Providers>
       {/* (the app is always dark: data-theme here, whatever the document's is) */}
       <div data-app data-theme="dark" data-ground="paper" className="flex min-h-dvh flex-col">
-        <AppHeader />
+        {/* (the first thing on the page, above the header: it scrolls away, the header stays) */}
         <SignedOutBanner />
+        <AppHeader />
         <StatusBanner />
         <ViewTransition enter="page-in" exit="page-out" default="none">
           <main className="flex-1">{children}</main>
