@@ -58,7 +58,7 @@ export function evaluate(
   // for more than 5 min. Independent of whether the MM process looks healthy.
   for (const [what, st] of Object.entries(opts.noAsk ?? {}) as Array<[string, NoAskState | undefined]>) {
     if (st && st.books.length && now - st.since > STALE_SEC) {
-      out.push({ key: `books ${what}-no-ask`, svc: 'books', what: `${what}-no-ask`, since: st.since, detail: `${st.books.length} without a live ask, e.g. ${st.books.slice(0, 3).join('; ')}` });
+      out.push({ key: `books ${what}-no-ask`, svc: 'books', what: `${what}-no-ask`, since: st.since, detail: `${st.books.length} without a live ask where the quote rule has one (fair < 99¢), e.g. ${st.books.slice(0, 3).join('; ')}` });
     }
   }
   const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);

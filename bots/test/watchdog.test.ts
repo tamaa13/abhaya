@@ -81,3 +81,23 @@ test('watchdog: MM liveness from chain wins over its state file; host asleep is 
   assert.equal(transitions(open, evaluate({}, now + 30, { hostAsleepSince: now - 2820 })).alerts.length, 0, 'dark wakes do not repeat it');
   assert.equal(transitions(open, evaluate({}, now + 90, {})).recovered[0]?.key, 'host asleep');
 });
+
+test('watchdog (PM, 3 Dec 13:32): a book where the quote rule allows no ask (fair >= 99c) is not an alert; one where it allows one still is', async () => {
+  const { booksWithoutAsk } = await import('../src/watchdog/books.ts');
+  const { outcomeQuotes, DEFAULT_OUTCOME_QUOTES } = await import('../src/mm/quotes.ts');
+  const t0 = Date.UTC(2026, 11, 3, 6, 35) / 1000;
+  const T = Date.UTC(2026, 11, 3, 7) / 1000;
+  const hourly = (id: string, strike: number) => ({ id, kind: 'outcome' as const, asset: 'SOL' as const, side: 'above' as const, strike, expiry: T, series: 'predict-hourly' as const, settled: false });
+  const sure = hourly('sure', 67.25); // SOL 69.5, 25 min left: fair ~ 1
+  const near = hourly('near', 69.5);
+  // the MM's own rule agrees: no ask on the near-certain one
+  const q = (k: number) => outcomeQuotes({ spot: 69.5, conf: 0.02, strike: k, side: 'above', sigma: 0.7366, tauSeconds: T - t0, inventory: 0 }, DEFAULT_OUTCOME_QUOTES).orders;
+  assert.equal(q(67.25).filter((o) => o.side === 'ask').length, 0);
+  assert.ok(q(69.5).some((o) => o.side === 'ask'));
+  const r = booksWithoutAsk([sure, near] as never, new Map([['sure', 0], ['near', 0]]), { SOL: 69.5 }, t0, { SOL: 0.7366 });
+  assert.equal(r.hourly.length, 1);
+  assert.match(r.hourly[0]!, /SOL above 69.5/);
+  assert.equal(r.noAskPossible, 1);
+  // without a sigma the watchdog does not guess: both count
+  assert.equal(booksWithoutAsk([sure, near] as never, new Map([['sure', 0], ['near', 0]]), { SOL: 69.5 }, t0).hourly.length, 2);
+});
