@@ -212,9 +212,13 @@ they are merged.
 Tokens, type scale, rules and motion come from the Canary Court site (same owner). Fonts: Apfel Grotezk (SIL OFL,
 `src/fonts/OFL.txt`) and Erode (served by Fontshare).
 
-**No hue anywhere** (Tama, 2 Dec 2026): ink, graphite, silver and paper. Direction and state are carried by tone and
-shape. On charts an up candle is hollow and a down candle is filled, both in ink; levels, labels and numbers are ink;
-a status is a solid, hollow or dim square beside its word. Charts have a hover and keyboard readout and a table of the
+**No hue, with one exception** (Tama, 2 and 3 Dec 2026): ink, graphite, silver and paper everywhere. The exception,
+made for the app alone on 3 Dec, is direction: a muted green and red (`--up`, `--down` in `globals.css`; `text-up`,
+`text-down`, `bg-up/10`, `bg-down/10`) for a price that rose or fell, a long or a short, a gain or a loss, and for
+nothing else. The landing, the film and the docs do not use them. Colour is never the only sign: a result keeps its
+plus or minus, an up candle is hollow and a down candle filled, a side says long or short. The two colours clear
+4.5:1 as text on every ground of ours and on their own tenth-strength tint, and stay apart for red-green colour
+blindness. Levels, labels and other numbers are ink; a status is a solid, hollow or dim square beside its word. Charts have a hover and keyboard readout and a table of the
 same data.
 
 **The landing and the docs** follow one layout system (Tama, 3 Dec 2026: the structure of the Agate site, not its
@@ -222,9 +226,16 @@ copy or pictures): one framed container the same width in every section, hairlin
 page between sections with a small cross where they meet, sections alternating between paper and night, section
 heads with the heading on the left in the display face and a short line on the right, three cards each with a small
 mock of the product, half-and-half panels, a questions accordion, a closing line with two buttons, and a footer of
-four link columns (`src/components/site/`, and `band`, `frame`, `cross`, `dots` in `globals.css`). They are light by
-default; the moon in the nav switches the document to dark and the choice is kept in the browser. The app is always
-dark: its layout carries the theme itself.
+four link columns (`src/components/site/`, and `band`, `frame`, `cross`, `dots` in `globals.css`).
+
+**Light and dark**, for the whole site (`src/lib/theme.ts`, tested). One choice, made with the moon or sun in either
+header and kept in the browser. Until it is made, the landing and the docs are light and the app (Trade, Markets,
+Portfolio) follows the system. A script in the document's head applies it before the first paint, so no page comes up
+in the wrong theme; the toggle keeps it right on a move between the app and the rest of the site, and when the system
+itself changes. Every component reads the tokens, so both themes are the same markup.
+
+**The app's header** is one row on a wide screen and stays at the top. Under 1024 px the places (Trade, Markets,
+Portfolio) take a row of their own under it, and that row is the one that stays while the page scrolls.
 
 **The hero and the film are one pinned screen** (`src/components/landing/HeroStory.tsx`; Tama, 3 Dec 2026: the
 reference site's pattern, with our own unit, the machined candle).

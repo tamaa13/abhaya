@@ -24,6 +24,13 @@ export function Label({ muted = true, className, children, style }: { muted?: bo
   );
 }
 
+/**
+ * Direction, the app's only colour (globals.css --up / --down): the class for a number that is a rise, a long or a
+ * gain (above zero), a fall, a short or a loss (below), or neither (ink). The number keeps its own sign or word:
+ * colour is never the only thing that says it. `eps`: how near zero still counts as neither (a result of +$0.00).
+ */
+export const dirTone = (v: number, eps = 0) => (v > eps ? "text-up" : v < -eps ? "text-down" : "text-fg");
+
 export type Tone = "ok" | "bad" | "idle";
 /** Status: a small square mark and one ink word in mono. No colour: fine is a solid mark, attention a hollow one, idle a dim one. The word says which. */
 export function Status({ tone = "idle", children, className }: { tone?: Tone; children: ReactNode; className?: string }) {

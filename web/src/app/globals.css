@@ -2,14 +2,14 @@
 
 /* ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
    Abhaya design tokens (the Canary Court system, same owner: tokens, type scale, rules and motion reused).
-   Two grounds (paper, night) and no hue: ink, graphite, silver and paper only (Tama, 2 Dec 2026). Direction and
-   state are carried by tone and shape, never by colour. A section declares its ground with data-ground; every
-   component reads the semantic tokens below (--bg, --fg, --rule, …), never a raw colour, so it works on either.
-   Tailwind's default palette is switched off: only these colours exist.
-   Two themes: light (the default) and dark ([data-theme="dark"] on the document or on any element). The landing and
-   the docs are light unless the visitor picks dark (the script in layout.tsx sets it on <html> before paint); the
-   app is always dark (its layout carries the attribute). In dark, paper grounds turn to dusk, a dark a step lighter
-   than night, and night grounds stay night, so a page keeps its rhythm of grounds.
+   Two grounds (paper, night) and no hue: ink, graphite, silver and paper only (Tama, 2 Dec 2026), with one
+   exception made on 3 Dec for the app alone: direction (--up, --down, further down). A section declares its ground
+   with data-ground; every component reads the semantic tokens below (--bg, --fg, --rule, …), never a raw colour, so
+   it works on either. Tailwind's default palette is switched off: only these colours exist.
+   Two themes: light and dark ([data-theme="dark"] on the document, or on any element). One choice for the whole
+   site, kept in the browser; until the visitor makes it, the landing and the docs are light and the app follows the
+   system (lib/theme.ts: the script in layout.tsx sets it on <html> before paint). In dark, paper grounds turn to
+   dusk, a dark a step lighter than night, and night grounds stay night, so a page keeps its rhythm of grounds.
    ─────────────────────────────────────────────────────────────────────────────────────────────────────────────── */
 
 :root {
@@ -114,11 +114,6 @@
   background-color: var(--bg);
   color: var(--fg);
 }
-/* (the app is dark whatever the document's theme: what shows beyond its edges on overscroll is dark too) */
-html:has([data-app]) {
-  background-color: var(--dusk);
-  color-scheme: dark;
-}
 
 /* Erode's stand-in while it loads from Fontshare: Georgia, scaled to Erode's measured width and vertical metrics
    (weights 300–400, measured in the browser), so a headline barely moves when the real face swaps in */
@@ -184,7 +179,7 @@ html:has([data-app]) {
   --color-current: currentColor;
 }
 
-/* dark: under the dark theme, wherever it is declared (the document, or the app's own wrapper) */
+/* dark: under the dark theme, wherever it is declared (the document, or an element of its own) */
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
 /* wide screens that aren't portrait: the story's words take a left column, the film the right (else they stack) */
