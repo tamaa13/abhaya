@@ -173,15 +173,23 @@ function decodeEvent(p: ReturnType<typeof programFor>, b64: string): Decoded | n
   }
 }
 const seen = new Set<string>();
+/** the asset the page shows: only its perp's transactions are read for fills and funding (every read counts against
+ *  the RPC plan the app, the keeper and the market maker share) */
+let focus: Asset = "SOL";
+export function focusAsset(a: Asset) {
+  if (focus === a) return;
+  focus = a;
+  void tick(true);
+}
 async function pollEvents() {
   if (!risk) return;
   const p = prog();
-  for (const a of ASSETS) {
+  for (const a of [focus]) {
     const key = risk[a].perpMarket;
     // the first read goes deeper (most of a perp's transactions are quote updates with no fill); newest first, at
     // most 30 transactions read per pass
-    const sigs = await conn().getSignaturesForAddress(key, { limit: state.scanned[a] ? 25 : 100 });
-    const fresh = sigs.filter((s) => !s.err && !seen.has(s.signature)).slice(0, 30);
+    const sigs = await conn().getSignaturesForAddress(key, { limit: state.scanned[a] ? 20 : 50 });
+    const fresh = sigs.filter((s) => !s.err && !seen.has(s.signature)).slice(0, 8);
     if (!fresh.length) {
       if (!state.scanned[a]) set({ scanned: { ...state.scanned, [a]: sigs.length } });
       continue;
@@ -241,7 +249,7 @@ export function subscribePro(f: () => void): () => void {
   subs.add(f);
   if (!timers.length) {
     void tick(true);
-    timers = [setInterval(() => void tick(false), 3000), setInterval(() => void tick(true), 9000)];
+    timers = [setInterval(() => void tick(false), 3000), setInterval(() => void tick(true), 15_000)];
   }
   return () => {
     subs.delete(f);

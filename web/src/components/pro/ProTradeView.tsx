@@ -4,7 +4,7 @@
 // chart | order book + trades, with the account's tables directly under it. Narrow (390): price, chart, ticket, book
 // and trades, tables. Colour only says direction and profit or loss (up / down tokens); everything else is ink.
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Label, Rule } from "@/components/ui";
 import { CLIENT_MODE, useAccount, useVenue } from "@/lib/client";
 import { cx } from "@/lib/cx";
@@ -12,7 +12,7 @@ import type { Asset } from "@/lib/engine/params";
 import { left, price as fmtPrice } from "@/lib/format";
 import { depthOf, tradesOf } from "./lib/math";
 import { bareLiquidation } from "./lib/position";
-import { usePro } from "./lib/usePro";
+import { pro, usePro } from "./lib/usePro";
 import { OrderBook } from "./OrderBook";
 import { ProChart } from "./ProChart";
 import { ProTables } from "./ProTables";
@@ -26,6 +26,7 @@ export function ProTradeView({ asset }: { asset: Asset }) {
   const venue = useVenue();
   const account = useAccount();
   const ps = usePro();
+  useEffect(() => pro?.focusAsset(asset), [asset]);
   const [picked, setPicked] = useState<{ price: number; n: number } | null>(null);
   const [pane, setPane] = useState<"book" | "trades">("book");
   const [totalIn, setTotalIn] = useState<"asset" | "usdc">("asset");

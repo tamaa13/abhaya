@@ -19,7 +19,7 @@ export function RecentTrades({ asset, trades, available, scanned = 0, rows = 14 
       {!available ? (
         <p className="py-2 text-[13px] text-fg-3">Trades are read from the program's fill events on devnet.</p>
       ) : trades.length === 0 ? (
-        <p className="py-2 text-[13px] text-fg-3">{scanned ? `No trades among the market's last ${scanned} transactions.` : "Loading the latest fills…"}</p>
+        <p className="py-2 text-[13px] text-fg-3">{scanned ? `No trades among the market's last ${scanned} transactions read.` : "Loading the latest fills…"}</p>
       ) : (
         trades.slice(0, rows).map((t) => (
           <a
