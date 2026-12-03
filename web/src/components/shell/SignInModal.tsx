@@ -15,6 +15,7 @@ import { CLIENT_MODE } from "@/lib/client/mode";
 import { PRIVY, SIGN_IN_EVENT, signInPractice, signInTestWallet, testWalletOffered, useSession } from "@/lib/session";
 import { validEmail } from "@/lib/signin";
 import { Box, Field, Lede, NotNow, Problem, Small, Solid, Title, type BodyProps } from "./SignInParts";
+import { CandleLoader } from "@/components/ui/Loading";
 
 // The service's flows are only part of the devnet build with an app id. The condition is spelled out on the
 // environment variables so the bundler drops the import, and the whole SDK, from the other build (as Providers.tsx).
@@ -196,7 +197,14 @@ function NotSetUp({ titleId, offerTestWallet, onClose }: BodyProps) {
               void signInTestWallet().finally(() => setBusy(false));
             }}
           >
-            {busy ? "Making a test wallet…" : "Use a test wallet kept in this browser"}
+            {busy ? (
+              <>
+                Making a test wallet
+                <CandleLoader label={null} size={12} className="ml-2" />
+              </>
+            ) : (
+              "Use a test wallet kept in this browser"
+            )}
           </Box>
         </div>
       )}

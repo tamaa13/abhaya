@@ -10,8 +10,11 @@
 //            The sign-in service is used for two things only: the message, which carries its nonce
 //            (generateSiwsMessage), and taking the signature (loginWithSiws). Its own list of wallets
 //            (useStandardWallets) is not used: it holds the same objects but arrives seconds later.
-//            If the wallet refuses the message without asking its owner and offers solana:signIn, it is asked that
-//            way instead: the wallet then writes the same message itself from the same fields.
+//            The message names a network, and Phantom refuses, without asking its owner, a message that names
+//            another network than the wallet is on. So the wallet is asked with the message for mainnet first (an
+//            ordinary wallet is on mainnet, whatever this app runs on), and only if it refuses that unasked with
+//            devnet's, then testnet's. If it refuses them all and offers solana:signIn, it is asked that way last:
+//            the wallet then writes the message itself from the same fields.
 //            Phantom and Solflare are named whether or not they are here: a wallet that is here connects; one that
 //            is not is a link to where it is had (on a computer) or a link that opens this page inside its app (on
 //            a phone). While a wallet has been asked and has not answered, the panel says what it is waiting for and
@@ -24,9 +27,36 @@ import { useLoginWithEmail, useLoginWithOAuth, useLoginWithSiws, usePrivy } from
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Arrow } from "@/components/ui";
 import { signInTestWallet } from "@/lib/session";
-import { cleanCode, errorDetails, explainSignIn, looksLikePhone, pageToOpen, refusedWithoutAsking, siwsInput, solanaAccount, toBase64, validEmail, walletRows, type SignInStep, type SiwsInput, type WalletMoment } from "@/lib/signin";
+import {
+  RefusedUnasked,
+  SIGN_IN_CHAINS,
+  cleanCode,
+  errorDetails,
+  explainSignIn,
+  looksLikePhone,
+  pageToOpen,
+  signWithFirstAccepted,
+  siwsInput,
+  solanaAccount,
+  testModeHint,
+  toBase64,
+  validEmail,
+  walletRows,
+  type SignInStep,
+  type SiwsInput,
+  type WalletMoment,
+} from "@/lib/signin";
 import { announcedWallets, noWallets, subscribeWallets, type AnnouncedWallet } from "@/lib/standardWallets";
 import { Box, Field, GoogleMark, Lede, NotNow, Or, Problem, Quiet, Small, Solid, Title, type BodyProps } from "./SignInParts";
+import { CandleLoader } from "@/components/ui/Loading";
+
+/** a button's words while what it started is on its way: the words, and the small candles in place of an ellipsis */
+const waiting = (words: string) => (
+  <>
+    {words}
+    <CandleLoader label={null} size={12} className="ml-2" />
+  </>
+);
 
 /** seconds before another code may be asked for */
 const AGAIN_AFTER = 20;
@@ -162,7 +192,7 @@ export function SignInPrivy({ titleId, notice, offerTestWallet, onClose }: BodyP
   const connect = (w: Wallet, name: string) => {
     // what the wallet is being asked for at this moment: said while it is awaited, and read if it fails
     let during: WalletMoment["during"] = "connect";
-    // a first way of asking that the wallet refused, kept for the Details line if the second fails too
+    // what the wallet refused on the way (a network's message, unasked), kept for the Details line if it all fails
     let also: string | undefined;
     const now = (d: WalletMoment["during"]) => {
       during = d;
@@ -184,31 +214,53 @@ export function SignInPrivy({ titleId, notice, offerTestWallet, onClose }: BodyP
         const shared = [...(w.accounts ?? []), ...(answer?.accounts ?? [])];
         const account = solanaAccount(shared);
         if (!account) throw new Error(shared.length ? "no Solana account" : "the wallet shared no account");
-        // 2. the message to sign, with the sign-in service's nonce in it
-        now("service");
-        const message = await generateSiwsMessage({ address: account.address });
-        if (gone()) return;
-        // 3. the wallet shows the message and signs it: that signature is the sign-in (no transaction, no fee)
-        now("sign");
-        const bytes = new TextEncoder().encode(message);
-        let signedText = message;
-        let signature: Uint8Array;
-        const asked = performance.now();
-        try {
+        // 2 and 3. The message to sign, which the sign-in service writes with its nonce in it, and the wallet's
+        //    signature of it: that signature is the sign-in (no transaction, no fee). The message names a network,
+        //    and Phantom refuses, without asking, one that names another network than the wallet is on. So the
+        //    wallet is asked with mainnet's message first, which every ordinary wallet shows, and only when it
+        //    refuses that unasked (its test mode is on) with devnet's, then testnet's (lib/signin.ts, SIGN_IN_CHAINS).
+        let signedText = "";
+        let signature: Uint8Array | undefined;
+        const refusedFor: string[] = [];
+        const signOne = async (message: string) => {
+          const bytes = new TextEncoder().encode(message);
           const [signed] = (await feature<Signing>(w, "solana:signMessage")!.signMessage({ account, message: bytes })) ?? [];
           if (!signed?.signature) throw new Error("the wallet returned no signature");
-          signature = signed.signature;
           // (a wallet says which bytes it signed: if they are not the ones it was given, they are what was signed)
-          if (signed.signedMessage && !sameBytes(signed.signedMessage, bytes)) signedText = new TextDecoder().decode(signed.signedMessage);
+          return { signature: signed.signature, text: signed.signedMessage && !sameBytes(signed.signedMessage, bytes) ? new TextDecoder().decode(signed.signedMessage) : message };
+        };
+        try {
+          const got = await signWithFirstAccepted(
+            SIGN_IN_CHAINS,
+            async (chain) => {
+              now("service");
+              const message = await generateSiwsMessage({ address: account.address, chain });
+              now("sign");
+              return message;
+            },
+            signOne,
+            {
+              now: () => performance.now(),
+              gone,
+              refused: (chain, e) => {
+                refusedFor.push(chain.replace("solana:", ""));
+                also = `signMessage was refused unasked for ${refusedFor.join(", ")}: ${errorDetails(e)}`;
+                console.warn(`[abhaya sign-in] ${name}: ${also}`);
+              },
+            },
+          );
+          if (!got) return;
+          signature = got.signed.signature;
+          signedText = got.signed.text;
         } catch (e) {
-          // Refused without its owner being asked (Phantom does this to a sign-in message that fails its own check):
-          // ask the other way, where the wallet writes the message itself from the same fields.
+          // Every network's message refused without its owner being asked. If the wallet can be asked the other
+          // way, where it writes the message itself from the same fields (solana:signIn), that is tried last.
+          if (!(e instanceof RefusedUnasked)) throw e;
           const signingIn = feature<SigningIn>(w, "solana:signIn");
-          const fields = siwsInput(message);
-          if (gone() || !signingIn || !fields || !refusedWithoutAsking(e, performance.now() - asked)) throw e;
-          also = `signMessage was refused: ${errorDetails(e)}`;
-          console.warn(`[abhaya sign-in] ${name}: ${also}; asking with signIn`);
+          const fields = siwsInput(e.firstMessage);
+          if (!signingIn || !fields) throw e.last;
           const [signed] = (await signingIn.signIn(fields)) ?? [];
+          if (gone()) return;
           if (!signed?.signature || !signed.signedMessage) throw new Error("the wallet returned no signature");
           if (signed.account && signed.account.address !== account.address) throw new Error("signed with another account");
           signature = signed.signature;
@@ -217,7 +269,7 @@ export function SignInPrivy({ titleId, notice, offerTestWallet, onClose }: BodyP
         if (gone()) return;
         // 4. the sign-in service checks the signature against the message and the address in it
         now("service");
-        await loginWithSiws({ message: signedText, signature: toBase64(signature), walletClientType: w.name.toLowerCase() });
+        await loginWithSiws({ message: signedText, signature: toBase64(signature!), walletClientType: w.name.toLowerCase() });
         if (gone()) return;
         setDone(true);
       },
@@ -271,7 +323,7 @@ export function SignInPrivy({ titleId, notice, offerTestWallet, onClose }: BodyP
             <Problem>{trouble?.at === "code" ? trouble.text : null}</Problem>
           </span>
           <Solid type="submit" disabled={!idle}>
-            {done ? "Signed in. Setting up your wallet…" : busy === "code" ? "Checking the code…" : "Sign in"}
+            {done ? waiting("Signed in. Setting up your wallet") : busy === "code" ? waiting("Checking the code") : "Sign in"}
           </Solid>
           <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
             <Quiet
@@ -285,7 +337,7 @@ export function SignInPrivy({ titleId, notice, offerTestWallet, onClose }: BodyP
               Use another email
             </Quiet>
             <Quiet disabled={!idle || wait > 0} onClick={() => send(true)}>
-              {busy === "again" ? "Sending the code…" : wait > 0 ? `Send the code again (in ${wait} s)` : "Send the code again"}
+              {busy === "again" ? waiting("Sending the code") : wait > 0 ? `Send the code again (in ${wait} s)` : "Send the code again"}
             </Quiet>
           </div>
         </form>
@@ -302,7 +354,7 @@ export function SignInPrivy({ titleId, notice, offerTestWallet, onClose }: BodyP
       <div className="mt-6 flex flex-col gap-3">
         <Box onClick={google} disabled={!idle}>
           <GoogleMark />
-          {busy === "google" ? "Opening Google…" : "Continue with Google"}
+          {busy === "google" ? waiting("Opening Google") : "Continue with Google"}
         </Box>
         <Problem>{trouble?.at === "google" ? trouble.text : null}</Problem>
       </div>
@@ -334,7 +386,7 @@ export function SignInPrivy({ titleId, notice, offerTestWallet, onClose }: BodyP
         />
         <Problem>{trouble?.at === "email" ? trouble.text : null}</Problem>
         <Solid type="submit" disabled={!idle}>
-          {busy === "send" ? "Sending the code…" : "Email me a code"}
+          {busy === "send" ? waiting("Sending the code") : "Email me a code"}
         </Solid>
       </form>
 
@@ -357,7 +409,7 @@ export function SignInPrivy({ titleId, notice, offerTestWallet, onClose }: BodyP
                       className="flex h-13 w-full items-center justify-between gap-4 px-1 text-left transition-colors duration-150 ease-out enabled:hover:bg-hover enabled:active:bg-press disabled:opacity-50"
                     >
                       <span className="text-[15px] font-medium text-fg">{r.name}</span>
-                      <span className="text-[14px] text-fg-2">{walletBusy === r.name ? (done ? "Signed in…" : "Waiting for it…") : "Connect"}</span>
+                      <span className="text-[14px] text-fg-2">{walletBusy === r.name ? <CandleLoader label={done ? "Signed in" : `Waiting for ${r.name}`} /> : "Connect"}</span>
                     </button>
                   ) : r.kind === "get" ? (
                     // a computer without it: where it is had
@@ -387,7 +439,7 @@ export function SignInPrivy({ titleId, notice, offerTestWallet, onClose }: BodyP
                   {asking === "sign"
                     ? `${walletBusy} is asking you to sign the sign-in message. It is not a transaction and costs nothing.`
                     : asking === "service"
-                      ? `${walletBusy} answered. Checking with the sign-in service…`
+                      ? `${walletBusy} answered. Checking with the sign-in service.`
                       : here.phone
                         ? `${walletBusy} is asking to connect. Approve it there.`
                         : `${walletBusy} is asking to connect. Approve it in ${walletBusy}'s own window. If no window opened, click ${walletBusy} in the browser's toolbar: it may be waiting for you to unlock it.`}
@@ -405,6 +457,17 @@ export function SignInPrivy({ titleId, notice, offerTestWallet, onClose }: BodyP
               </p>
             )}
             {rows.some((r) => r.kind === "open") && <p className="text-[13px] leading-snug text-fg-2">Each link opens this page inside that wallet&rsquo;s app, where the wallet can sign you in. The app has to be on this phone.</p>}
+            {/* a wallet that is here and works on mainnet unless switched (only Phantom is known to): one quiet line
+                saying so before anything is signed. Not for Google or email, whose wallet shows no previews. */}
+            {rows
+              .filter((r) => r.kind === "connect")
+              .map((r) => testModeHint(r.name))
+              .filter((hint): hint is string => !!hint)
+              .map((hint) => (
+                <p key={hint} className="text-[13px] leading-snug text-fg-2">
+                  {hint}
+                </p>
+              ))}
           </div>
         )}
         <Problem>{trouble?.at === "wallet" ? trouble.text : null}</Problem>
@@ -412,7 +475,7 @@ export function SignInPrivy({ titleId, notice, offerTestWallet, onClose }: BodyP
         {trouble?.at === "wallet" && trouble.detail && <p className="break-words font-mono text-[11px] leading-relaxed text-fg-3">Details: {trouble.detail}</p>}
         {offerTestWallet && (
           <Box onClick={testWallet} disabled={!idle}>
-            {busy === "test" ? "Making a test wallet…" : "Use a test wallet kept in this browser"}
+            {busy === "test" ? waiting("Making a test wallet") : "Use a test wallet kept in this browser"}
           </Box>
         )}
       </div>
