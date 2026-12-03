@@ -29,9 +29,10 @@ screen or the other:
   amount times the leverage. Protect is on to begin with and picks its own contract, the ticket's default strike at
   the nearest term, and says it in one sentence ("Pays out if SOL is below 60.40 on Fri 15:00. Costs $0.80."), or
   says why there is none. Above the leverage a position may have alone, protection is part of the order and the
-  switch says so. The chart is the Pro chart with less on it: 15-minute candles, no crosshair, and a scale that
-  always holds both liquidation prices, so the candles can be a thin strip at the top when liquidation is far away
-  (that is the true picture). Open positions are cards under the chart: result, liquidation price, protection and
+  switch says so. The chart is the Pro chart with less on it: the same candle sizes (1m to 1D, one remembered
+  choice shared by both screens), no crosshair and no going back through the history. The price has the plot's
+  height; a liquidation price beyond it is named at the edge it lies beyond with how far it is ("Liq. without 59.14
+  · 16.3% below"), and "Show liquidation levels" brings both into the scale with the room between them. Open positions are cards under the chart: result, liquidation price, protection and
   when it ends, Close.
 - *Pro* (`src/components/pro/`, by ab-program, merged from branch `webpro`): its own compact header, the full chart,
   the book with depth, recent trades from the program's fill events, market and limit orders (post-only,
