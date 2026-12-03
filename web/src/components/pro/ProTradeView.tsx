@@ -50,7 +50,7 @@ export function ProTradeView({ asset }: { asset: Asset }) {
       {/* compact header: the price the program margins at, the book, funding */}
       <div className="flex flex-wrap items-end gap-x-10 gap-y-3">
         <div>
-          <Label>{asset}-PERP · oracle</Label>
+          <Label>Oracle price</Label>
           <div className="tabular text-[clamp(1.75rem,1.2rem+1.6vw,2.5rem)] font-bold leading-none tracking-[-0.03em]">{px ? fmtPrice(asset, px) : "—"}</div>
         </div>
         <Stat k="Bid / ask">
