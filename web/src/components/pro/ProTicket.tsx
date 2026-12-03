@@ -20,6 +20,7 @@ import { cents, lev, pct, price as fmtPrice, size as fmtSize, usd, when } from "
 import { requestSignIn, SIGN_IN_HINT, useSession } from "@/lib/session";
 import { expiresAt, limitTicket, onTick, reduceOnlySize, restingRate, sizeOf, band, type ExpiryChoice, type ProSide, type Unit } from "./lib/math";
 import { pro, usePro } from "./lib/usePro";
+import { costPerDayMeans, FAIR_MULTIPLE, fairlyPriced } from "@/lib/engine/quote";
 
 type Kind = "market" | "limit";
 const NOTHING = "Nothing filled: the book moved before the block. Nothing changed.";
@@ -89,7 +90,7 @@ export function ProTicket({ asset, pickedPrice }: { asset: Asset; /** a price cl
       leverage: setLeverage,
     },
     // (pressing "Open …" sends it Pro's way: sendMarket below, called at the click, after this render has run)
-    pro ? { send: (o) => sendMarket(o) } : undefined,
+    pro ? { send: (o) => sendMarket(o), canPick: true } : { canPick: true },
   );
   const q = marketOn ? tk.q : null;
   // the protection picked (a strike too dear to pre-select is not shown as picked)
@@ -307,7 +308,8 @@ export function ProTicket({ asset, pickedPrice }: { asset: Asset; /** a price cl
                   <Label>{side === "long" ? "Below" : "Above"}</Label>
                   <Label className="text-right">Contracts</Label>
                   <Label className="text-right">Cost</Label>
-                  <Label className="text-right">Per day</Label>
+                  {/* (per day only for daily and weekly protection; a 10-minute contract shows its price each: F5) */}
+                  <Label className="text-right">{q.term && !costPerDayMeans(q.term.series) ? "Each" : "Per day"}</Label>
                 </div>
                 {q.options.length === 0 && <p className="py-2 text-[13px] text-fg-3">No protection is listed for this side right now.</p>}
                 {q.options.map((o) => {
@@ -325,8 +327,12 @@ export function ProTicket({ asset, pickedPrice }: { asset: Asset; /** a price cl
                     >
                       <span>{fmtPrice(asset, o.market.strike)}</span>
                       <span className="text-right text-fg-2">{none ? "—" : o.contracts}</span>
-                      <span className="text-right text-fg-2">{none ? "—" : usd(o.cost, true)}</span>
-                      <span className="text-right text-fg-3">{none ? "—" : pct(o.costPerDay, 2)}</span>
+                      {/* (F9: a strike asking more than twice its value says so, beside its price) */}
+                      <span className="text-right text-fg-2" title={none ? undefined : `${cents(o.markup === Infinity ? 0 : o.avgPrice || 0)} each against a value of ${cents(o.fair)}`}>
+                        {none ? "—" : usd(o.cost, true)}
+                        {!none && !fairlyPriced(o) && <span className="ml-1 text-fg-3">{o.markup === Infinity ? "· value 0" : `· ${Math.round(o.markup)}× value`}</span>}
+                      </span>
+                      <span className="text-right text-fg-3">{none ? "—" : costPerDayMeans(o.market.series) ? pct(o.costPerDay, 2) : cents(o.avgPrice)}</span>
                     </button>
                   );
                 })}
@@ -374,6 +380,7 @@ export function ProTicket({ asset, pickedPrice }: { asset: Asset; /** a price cl
             {row("Margin", fig(!q || account.loading ? null : buying && w ? `${usd(q.without.margin, true)} → ${usd(w.margin, true)}` : usd(q.without.margin, true)))}
             {row("Liquidation", !q || account.loading ? fig(null) : buying && w ? `${q.without.liquidation != null ? fmtPrice(asset, q.without.liquidation) : "—"} → ${w.liquidation != null ? fmtPrice(asset, w.liquidation) : "none in range"}` : q.without.liquidation != null ? fmtPrice(asset, q.without.liquidation) : "none in range")}
             {protect && row("Protection", fig(q && buying && w ? `${w.contracts} × ${cents(w.avgPrice)} = ${usd(w.cost, true)}` : null, "12ch"))}
+            {protect && q && buying && w && w.markup > FAIR_MULTIPLE + 1e-9 && row("Its value", `${cents(w.fair)} each: you pay ${w.markup === Infinity ? "far more" : `${Math.round(w.markup)}×`}`)}
             {row("Fee and spread", fig(q ? usd(q.fee + q.spread, true) : null, "5ch"))}
             {row("From your wallet", fig(q && !account.loading ? usd(deposit, true) : null), true)}
           </>

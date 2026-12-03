@@ -8,7 +8,7 @@ import { client, protectionOf, settleState, skippedLine, summarize, useAccount, 
 import { cx } from "@/lib/cx";
 import { ASSETS, rollCeiling, type Asset } from "@/lib/engine/params";
 import { rollWindow } from "@/lib/engine/quote";
-import { clock, left, pct, price as fmtPrice, size as fmtSize, usd, usdSigned, when } from "@/lib/format";
+import { clock, left, pct, price as fmtPrice, size as fmtSize, usd, usdSigned, when, whenPast } from "@/lib/format";
 import { SIGN_IN_HINT, requestSignIn, useSession } from "@/lib/session";
 
 export function PortfolioView() {
@@ -291,8 +291,8 @@ function OtherLeg({ l, now, onStopRenewing }: { l: Leg; now: number; onStopRenew
 function EventRow({ e }: { e: AccountEvent }) {
   const key = e.kind === "saved" || e.kind === "liquidated" || e.kind === "paid";
   return (
-    <li className="enter grid grid-cols-[4.5rem_minmax(0,1fr)] items-baseline gap-x-4 border-b border-rule py-3 sm:grid-cols-[4.5rem_minmax(0,1fr)_auto]">
-      <span className="tabular font-mono text-[12px] text-fg-2">{clock(e.at)}</span>
+    <li className="enter grid grid-cols-[5.75rem_minmax(0,1fr)] items-baseline gap-x-4 border-b border-rule py-3 sm:grid-cols-[5.75rem_minmax(0,1fr)_auto]">
+      <span className="tabular font-mono text-[12px] text-fg-2">{whenPast(e.at)}</span>
       <span className={cx("text-[15px] leading-snug", key ? "font-medium text-fg" : "text-fg-2")}>{e.text}</span>
       {e.sig &&
         (e.sig.startsWith("mock:") ? (

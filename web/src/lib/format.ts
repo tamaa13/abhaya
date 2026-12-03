@@ -38,6 +38,15 @@ export function when(ms: number, now = Date.now()): string {
   if (ms - now < 6 * 86_400_000) return `${d.toLocaleDateString("en-GB", { weekday: "short" })} ${time}`;
   return `${d.toLocaleDateString("en-GB", { day: "numeric", month: "short" })} ${time}`;
 }
+/** when something happened: the time today, the weekday and time in the last six days, the date and time before that
+ *  (\`when\` is for times to come: past ones are all within its week) */
+export function whenPast(ms: number, now = Date.now()): string {
+  const d = new Date(ms);
+  const time = d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+  if (d.toDateString() === new Date(now).toDateString()) return time;
+  if (now - ms < 6 * 86_400_000) return `${d.toLocaleDateString("en-GB", { weekday: "short" })} ${time}`;
+  return `${d.toLocaleDateString("en-GB", { day: "numeric", month: "short" })} ${time}`;
+}
 /** a contract price: $0.05, or to a tenth of a cent when it is an average ($0.048) */
 export const cents = (v: number) => "$" + (Math.abs(v * 100 - Math.round(v * 100)) < 1e-6 ? v.toFixed(2) : v.toFixed(3));
 export const shortAddr = (a: string) => (a.length > 10 ? `${a.slice(0, 4)}…${a.slice(-4)}` : a);
