@@ -9,8 +9,28 @@ import { feePayerFrom } from "./payer";
 
 export const rpcUrl = () => process.env.ABHAYA_RPC_URL || "https://api.devnet.solana.com";
 
+// One line in the function log for every call the server makes to the RPC endpoint (the proxy, the relay, the oracle
+// read, settle): which method, and what it costs on the provider's plan (a program-account scan 10 credits, any other
+// call 1). Only the method and the credits: never the URL (it carries the key) or the parameters. The PM's projection
+// of the plan sums them from the logs (`vercel logs --json`, tag "rpc-call").
+const CREDITS: Record<string, number> = { getProgramAccounts: 10 };
+export function logRpc(methods: string[], via: string) {
+  for (const m of methods) console.log(JSON.stringify({ tag: "rpc-call", method: m, credits: CREDITS[m] ?? 1, via }));
+}
+/** fetch for a web3.js Connection: logs each JSON-RPC method it sends, then sends it */
+const countedFetch = (via: string): typeof fetch => (input, init) => {
+  try {
+    const body = typeof init?.body === "string" ? JSON.parse(init.body) : null;
+    const calls = Array.isArray(body) ? body : body ? [body] : [];
+    logRpc(calls.map((c: { method?: string }) => String(c.method ?? "?")), via);
+  } catch {
+    /* (a body that is not JSON: nothing to count) */
+  }
+  return fetch(input, init);
+};
+
 let conn: Connection | null = null;
-export const connection = () => (conn ??= new Connection(rpcUrl(), "confirmed"));
+export const connection = () => (conn ??= new Connection(rpcUrl(), { commitment: "confirmed", fetch: countedFetch("server") }));
 
 let payer: Keypair | null | undefined;
 /**
