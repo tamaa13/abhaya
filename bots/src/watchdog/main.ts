@@ -73,12 +73,14 @@ async function checkBooks(): Promise<void> {
   } catch {
     /* fall back to the MM's state file */
   }
-  const r = booksWithoutAsk(markets, live, spot, now);
+  const sigma: Partial<Record<Asset, number>> = {};
+  for (const a of ['SOL', 'BTC'] as const) sigma[a] = await e.getSigma(a).catch(() => undefined);
+  const r = booksWithoutAsk(markets, live, spot, now, sigma);
   for (const what of ['protection', 'hourly'] as const) {
     if (r[what].length) noAsk[what] = { since: noAsk[what]?.since ?? now, books: r[what] };
     else delete noAsk[what];
   }
-  svcState({ booksCheckedAt: now, protectionNoAsk: r.protection.length, hourlyNoAsk: r.hourly.length });
+  svcState({ booksCheckedAt: now, protectionNoAsk: r.protection.length, hourlyNoAsk: r.hourly.length, noAskPossible: r.noAskPossible ?? 0 });
 }
 
 function alive(pid: unknown): boolean {
