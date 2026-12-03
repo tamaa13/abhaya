@@ -10,7 +10,7 @@ import type { AccountSnapshot, Engine, Market, OutcomeMarket, QuoteOrder } from 
 import type { PriceSource, Quote } from '../price/sources.ts';
 import type { Logger } from '../lib/log.ts';
 import { errMsg } from '../lib/log.ts';
-import { DEFAULT_OUTCOME_QUOTES, DEFAULT_PERP_QUOTES, outcomeQuotes, perpQuotes, rollCloseQuotes, sameQuotes, withRollClose } from './quotes.ts';
+import { buyBackQuote, DEFAULT_OUTCOME_QUOTES, DEFAULT_PERP_QUOTES, outcomeQuotes, perpQuotes, rollCloseQuotes, sameQuotes, withBuyBack, withRollClose } from './quotes.ts';
 import type { OutcomeQuoteConfig, PerpQuoteConfig } from './quotes.ts';
 
 export interface MmDeps {
@@ -315,6 +315,8 @@ export async function mmTick(d: MmDeps, s: MmState, wallNow: number, markets: re
         const roll = rollCloseQuotes({ spot: q.price, strike: om.strike, sigma: sg, tauSeconds: om.expiry - now, side: om.side }, yes, no);
         want = withRollClose(orders, roll);
       }
+      // Buy back protection the MM is short at >= 90% of model (PM decision F8), while quoting.
+      if (inventory < 0 && orders.length > 0) want = withBuyBack(want, buyBackQuote({ spot: q.price, strike: om.strike, sigma: sg, tauSeconds: om.expiry - now, side: om.side }, -inventory));
       // Near expiry: short-lived quotes (150 s, ~2.5 MM ticks) that never outlive T − stopBeforeExpiry, so the last
       // minutes are covered on-chain even if the next requote is late (program v0.5 expiry).
       const tau = om.expiry - now;

@@ -577,3 +577,60 @@ test('regression (3 Dec 05:18Z): an empty protection book that should be quoted 
   await mmTick(deps(1), st, wall, ms);
   assert.ok((await engine.getBook(rung.id)).asks.length > 0, 'the empty protection book is quoted in this tick');
 });
+
+test('F8 (PM, 3 Dec): the MM bids back protection it is short at >= 90% of model, up to its short size, never above model', async () => {
+  const { buyBackQuote, withBuyBack, outcomeQuotes, DEFAULT_OUTCOME_QUOTES } = await import('../src/mm/quotes.ts');
+  const { yesFairValue } = await import('@abhaya/shared');
+  // E2E-3's close: 396 x "SOL below 63.80" with 1.1 days left at spot 68.7 (sold 150 at 1c before)
+  const fv = { spot: 68.7, strike: 63.8, sigma: 0.7366, tauSeconds: 1.1 * 86400, side: 'below' as const };
+  const v = yesFairValue(fv);
+  const bb = buyBackQuote(fv, 396)!;
+  assert.equal(bb.side, 'bid');
+  assert.equal(bb.size, 396);
+  // the rule: the first cent at or above 0.9 v if it is not above v, else the highest cent at or under v
+  const want = (vv: number) => (Math.ceil(0.9 * vv * 100 - 1e-9) <= Math.floor(vv * 100 + 1e-9) ? Math.ceil(0.9 * vv * 100 - 1e-9) : Math.floor(vv * 100 + 1e-9)) / 100;
+  assert.equal(bb.price, want(v), `v = ${v.toFixed(4)}`);
+  assert.ok(bb.price <= v + 1e-9 && bb.price >= v - 0.01, 'within a cent under model');
+  for (const v0 of [0.012, 0.03, 0.055, 0.3, 0.62, 0.97]) {
+    // find a strike with that model value, then check the rule
+    let lo = 1, hi = 200;
+    for (let i = 0; i < 80; i++) { const k = (lo + hi) / 2; yesFairValue({ ...fv, strike: k }) < v0 ? (lo = k) : (hi = k); }
+    const f = { ...fv, strike: (lo + hi) / 2 };
+    const vv = yesFairValue(f);
+    const q = buyBackQuote(f, 10)!;
+    assert.ok(q.price <= vv + 1e-9, `never above model (${q.price} vs ${vv})`);
+    if (Math.ceil(0.9 * vv * 100 - 1e-9) <= Math.floor(vv * 100 + 1e-9)) assert.ok(q.price >= 0.9 * vv - 1e-9, `>= 90% of model (${q.price} vs ${vv})`);
+  }
+  assert.equal(buyBackQuote({ ...fv, strike: 40 }, 10), null, 'model value under 1c: no bid');
+  assert.equal(buyBackQuote(fv, 0), null, 'not short: no bid');
+  // merged into the normal quotes: at most 4 bids, the buy-back among them, asks untouched
+  const { orders } = outcomeQuotes({ ...fv, conf: 0.02, inventory: -396 }, DEFAULT_OUTCOME_QUOTES);
+  const merged = withBuyBack(orders, bb);
+  assert.ok(merged.filter((o) => o.side === 'bid').length <= 4);
+  assert.ok(merged.some((o) => o.clientId === 302 && o.size === 396));
+  assert.deepEqual(merged.filter((o) => o.side === 'ask'), orders.filter((o) => o.side === 'ask'));
+});
+
+test('F8 in the tick: with the MM short 396 YES on a protection rung, its book bids 396 at >= 90% of model; flat, it does not', async () => {
+  const { simEngine } = await import('../src/chain/sim.ts');
+  const { mmTick, newMmState } = await import('../src/mm/tick.ts');
+  const { yesFairValue } = await import('@abhaya/shared');
+  const quiet = { debug() {}, info() {}, warn() {}, error() {} };
+  const t0 = Date.UTC(2026, 11, 3, 6, 0) / 1000;
+  const engine = simEngine({ now: () => t0 });
+  await engine.createOutcomeMarkets([{ asset: 'SOL', side: 'below', strike: 66.6, expiry: t0 + 2 * 86400, series: 'protect-weekly' }]);
+  const [m] = (await engine.listMarkets()).filter((x) => x.kind === 'outcome');
+  const prices = { get: async (a: 'SOL' | 'BTC') => ({ price: a === 'SOL' ? 72 : 59750, conf: 0.02, publishTime: t0, source: 'sponsored' as const }) };
+  const deps = { engine, prices, log: quiet, assets: ['SOL'] as const, clock: () => t0, quoteTtlSec: { perp: 180, outcome: 600 } };
+  await mmTick(deps, newMmState(), t0, [m!]);
+  const flat = await engine.getBook(m!.id);
+  engine.seedAccount({ address: `mm:${m!.id}`, owner: 'mm', collateral: 10_000, outcomes: [{ marketId: m!.id, yes: 0, no: 396 }] });
+  await mmTick(deps, newMmState(), t0, [m!]);
+  const short = await engine.getBook(m!.id);
+  const v = yesFairValue({ spot: 72, strike: 66.6, sigma: await engine.getSigma('SOL'), tauSeconds: 2 * 86400, side: 'below' });
+  const floorPx = Math.min(0.9 * v, Math.floor(v * 100 + 1e-9) / 100); // >= 90% of model, or the cent under model
+  const depth = (b: typeof short, min: number) => b.bids.filter((x) => x.price >= min - 1e-9).reduce((s, x) => s + x.size, 0);
+  assert.ok(depth(short, floorPx) >= 396, `396 bid at >= ${floorPx.toFixed(4)} (v ${v.toFixed(4)}): ${JSON.stringify(short.bids)}`);
+  assert.ok(depth(flat, floorPx) < 396, `flat MM: no buy-back ${JSON.stringify(flat.bids)}`);
+  assert.ok(short.bids.every((x) => x.price <= v + 1e-9), 'never above model');
+});
