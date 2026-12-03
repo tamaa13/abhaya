@@ -49,7 +49,7 @@ The keeper signs as the program's configured keeper key.
 
 | Job | When | Instruction | Who may send it |
 |---|---|---|---|
-| List outcome markets | Predict: next hourly expiry, 5 strikes per asset. Protect: daily and weekly, 8 strikes per asset at fixed distances from spot. | `init_market` | keeper key |
+| List outcome markets | Hourly (Markets): next hourly expiry, 5 strikes per asset. Protect: daily and weekly, 8 strikes per asset at fixed distances from spot. | `init_market` | keeper key |
 | Re-centre the protection ladder | Whenever a ladder target has no rung within half a step (SOL 1.25%, BTC 0.625%) | `init_market`, and `close_market` for rungs that left the ladder with no open position | keeper key |
 | Settle | On the first Pyth update at or after expiry, watched every second | `settle_outcome` (only the configured price account is accepted) | anyone |
 | Claim and close | After settlement | `claim` for every holder, then `close_market` | anyone / keeper key |

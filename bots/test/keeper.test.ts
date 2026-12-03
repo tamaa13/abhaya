@@ -101,7 +101,8 @@ test('demo series is off by default and small when on', () => {
   assert.ok(off.every((m) => m.series !== 'demo-10m'));
   const demo = DEFAULT_SERIES.filter((s) => s.series === 'demo-10m').map((s) => ({ ...s, enabled: true }));
   const on = planNewMarkets({ now: NOW, assets: ['SOL'], spot, sigma, series: demo, existing: [] });
-  assert.equal(on.length, 2 * 5); // 2 expiries × 5 strikes
+  assert.equal(on.length, 3); // lean (PM, 3 Dec): next expiry only × 3 strikes around spot
+  assert.equal(new Set(on.map((m) => m.expiry)).size, 1);
 });
 
 test('settlement groups by asset+expiry after the grace period', () => {

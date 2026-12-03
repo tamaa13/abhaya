@@ -50,10 +50,14 @@ export interface MmState {
   lastQuote?: Map<Asset, Quote>;
   /** Since when each asset's price has been older than the program's max age. */
   staleSince?: Map<Asset, number>;
+  /** How long the last tick took (s): quotes are refreshed early enough to survive the next one. */
+  lastTickSec?: number;
+  /** Last inventory read per market (perp size, or YES − NO): used when a read fails. */
+  inventory?: Map<string, number>;
 }
 
 export function newMmState(): MmState {
-  return { placed: new Map(), lastQuote: new Map(), staleSince: new Map() };
+  return { placed: new Map(), lastQuote: new Map(), staleSince: new Map(), inventory: new Map() };
 }
 
 /**
@@ -68,6 +72,8 @@ export function newMmState(): MmState {
  * within the max age. Before this, one failed read pulled every BTC book (21:39Z on 2 Dec).
  */
 export const STALE_HOLD_SEC = 300;
+/** Quotes that would live less than this after sending are pulled instead (the tx lands later). */
+export const MIN_QUOTE_LIFE_SEC = 10;
 export type PriceMode = 'fresh' | 'hold' | 'pull';
 
 export interface MmReport {
@@ -78,6 +84,10 @@ export interface MmReport {
   deferred?: number;
   /** Active books whose quotes have expired on-chain without a refresh (should stay 0). */
   expiredBooks?: number;
+  /** Refreshes sent after the previous quotes had already expired (the book was empty meanwhile). */
+  lapsed?: number;
+  /** Seconds those books had no quotes, summed. */
+  lapsedSec?: number;
   errors: string[];
 }
 
@@ -145,17 +155,26 @@ export async function mmTick(d: MmDeps, s: MmState, wallNow: number, markets: re
     want: QuoteOrder[];
     cls: 0 | 1 | 2;
     age: number;
+    perp: boolean;
+    /** Live quotes about to expire: re-placed to keep the book from going empty. */
+    refresh?: true;
+    /** Seconds until the resting quotes expire (refreshes only). */
+    lifeLeft?: number;
     ttlSec?: number;
     expiresCap?: number;
   }
   const actions: Action[] = [];
-  const apply = async (id: string, want: QuoteOrder[], minGap: number, heartbeatSec?: number, ttlSec?: number, o: { urgent?: boolean; expiresCap?: number } = {}) => {
+  const apply = async (id: string, want: QuoteOrder[], minGap: number, heartbeatSec?: number, ttlSec?: number, o: { urgent?: boolean; expiresCap?: number; perp?: boolean } = {}) => {
     const prev = s.placed.get(id);
     // Heartbeat (MM failover): perps are re-placed at least every heartbeatSec even when unchanged,
     // so a standby MM can see the primary is alive from its changing order ids.
     // Expiry (program v0.5): quotes carry expires_at = now + ttl and are re-placed before it.
     const age = prev ? wallNow - prev.at : Number.POSITIVE_INFINITY;
-    const refreshAt = ttlSec !== undefined ? ttlSec - Math.min(60, ttlSec / 3) : undefined;
+    // Refresh lead (fix, 3 Dec 04:46Z): at least 60 s (ttl/3 for short lives), more when ticks run
+    // long, so a refresh decided now is sent before the quotes lapse and the NEXT tick is not too
+    // late either. With a fixed 60 s, ticks of 60-145 s (RPC 429 retries) let six BTC protection
+    // books go without a live ask for ~10 min.
+    const refreshAt = ttlSec !== undefined ? ttlSec - Math.min(ttlSec / 2, Math.max(Math.min(60, ttlSec / 3), 2 * (s.lastTickSec ?? 0) + 30)) : undefined;
     const refreshDue = prev !== undefined && want.length > 0 && refreshAt !== undefined && age >= refreshAt;
     const beat = prev !== undefined && want.length > 0 && ((heartbeatSec !== undefined && age >= heartbeatSec) || refreshDue);
     if (prev && sameQuotes(prev.orders, want) && !beat) {
@@ -168,7 +187,8 @@ export async function mmTick(d: MmDeps, s: MmState, wallNow: number, markets: re
       return;
     }
     const cls = o.urgent ? 0 : refreshDue || !prev ? 1 : 2;
-    actions.push({ id, want, cls, age, ...(ttlSec !== undefined ? { ttlSec } : {}), ...(o.expiresCap !== undefined ? { expiresCap: o.expiresCap } : {}) });
+    const lifeLeft = refreshDue && prev?.expiresAt !== undefined ? prev.expiresAt - wallNow : undefined;
+    actions.push({ id, want, cls, age, perp: o.perp === true, ...(refreshDue ? { refresh: true } : {}), ...(lifeLeft !== undefined ? { lifeLeft } : {}), ...(ttlSec !== undefined ? { ttlSec } : {}), ...(o.expiresCap !== undefined ? { expiresCap: o.expiresCap } : {}) });
   };
   const budget = d.maxRequotesPerTick ?? Number.POSITIVE_INFINITY;
   const exec = async (a: Action) => {
@@ -184,6 +204,21 @@ export async function mmTick(d: MmDeps, s: MmState, wallNow: number, markets: re
       // tick re-placed them (seen 18:53Z, 7 min before an hourly expiry).
       const sendNow = d.clock() ?? wallNow;
       const expiresAt = a.ttlSec !== undefined ? Math.floor(Math.min(sendNow + a.ttlSec, a.expiresCap ?? Number.POSITIVE_INFINITY)) : undefined;
+      if (expiresAt !== undefined && expiresAt - sendNow < MIN_QUOTE_LIFE_SEC) {
+        // Decided before T − stopBeforeExpiry, sent (nearly) after it in a long tick: the tx lands
+        // seconds later and the program refuses an expiry in the past (OrderExpired, 6035, seen
+        // 04:49Z on 3 Dec); the book is due to be empty anyway.
+        await d.engine.cancelAll(a.id);
+        s.placed.set(a.id, { orders: [], at: wallNow });
+        r.pulled++;
+        return;
+      }
+      const prev = s.placed.get(a.id);
+      if (prev?.orders.length && prev.expiresAt !== undefined && sendNow > prev.expiresAt) {
+        r.lapsed = (r.lapsed ?? 0) + 1;
+        r.lapsedSec = (r.lapsedSec ?? 0) + (sendNow - prev.expiresAt);
+        d.log.warn('quotes lapsed before their refresh', { market: a.id, emptyForSec: sendNow - prev.expiresAt });
+      }
       await d.engine.replaceQuotes(a.id, a.want, expiresAt !== undefined ? { expiresAt } : undefined);
       s.placed.set(a.id, { orders: a.want, at: wallNow, ...(expiresAt !== undefined ? { expiresAt } : {}) });
       r.requoted++;
@@ -197,16 +232,34 @@ export async function mmTick(d: MmDeps, s: MmState, wallNow: number, markets: re
   } catch (e) {
     r.errors.push(`prefetch: ${errMsg(e)}`);
   }
+  // A failed inventory read (an RPC 429) must not skip the book: that skipped its refresh too and
+  // let protection books go without quotes (3 Dec 04:46-04:56Z, 6 BTC books). The last inventory
+  // read is used instead; it changes only on fills, and the program checks margin on every order.
+  s.inventory ??= new Map();
+  const inventoryOf = async (id: string, read: () => Promise<number>): Promise<number> => {
+    try {
+      const v = await read();
+      s.inventory!.set(id, v);
+      return v;
+    } catch (e) {
+      const last = s.inventory!.get(id);
+      if (last === undefined) throw e;
+      r.errors.push(`${id}: inventory read failed, using the last one: ${errMsg(e)}`);
+      return last;
+    }
+  };
   const one = async (m: Market): Promise<void> => {
     if (!d.assets.includes(m.asset)) return;
     const q = quotes.get(m.asset) ?? null;
     try {
       if (m.kind === 'perp') {
-        const own = await d.engine.ownAccount(m.id);
-        const inv = own.perp?.marketId === m.id ? own.perp.size : 0;
+        const inv = await inventoryOf(m.id, async () => {
+          const own = await d.engine.ownAccount(m.id);
+          return own.perp?.marketId === m.id ? own.perp.size : 0;
+        });
         const cfg = d.perpCfg?.[m.asset] ?? DEFAULT_PERP_QUOTES[m.asset];
         if (!q && mode.get(m.asset) === 'hold') return; // resting quotes stay; they expire on their own
-        await apply(m.id, q ? perpQuotes(q.price, q.conf, inv, cfg) : [], minReq.perp, d.heartbeatSec, d.quoteTtlSec?.perp, { urgent: true });
+        await apply(m.id, q ? perpQuotes(q.price, q.conf, inv, cfg) : [], minReq.perp, d.heartbeatSec, d.quoteTtlSec?.perp, { urgent: true, perp: true });
         return;
       }
       const om = m as OutcomeMarket;
@@ -235,11 +288,14 @@ export async function mmTick(d: MmDeps, s: MmState, wallNow: number, markets: re
         await apply(om.id, [], 0, undefined, undefined, { urgent: om.expiry - now < 900 });
         return;
       }
-      const own = await d.engine.ownAccount(om.id);
-      const pos = own.outcomes.find((p) => p.marketId === om.id);
+      const inventory = await inventoryOf(om.id, async () => {
+        const own = await d.engine.ownAccount(om.id);
+        const pos = own.outcomes.find((p) => p.marketId === om.id);
+        return pos ? pos.yes - pos.no : 0;
+      });
       const cfg = d.outcomeCfg ?? DEFAULT_OUTCOME_QUOTES;
       const { orders } = outcomeQuotes(
-        { spot: q.price, conf: q.conf, strike: om.strike, side: om.side, sigma: sg, tauSeconds: om.expiry - now, inventory: pos ? pos.yes - pos.no : 0 },
+        { spot: q.price, conf: q.conf, strike: om.strike, side: om.side, sigma: sg, tauSeconds: om.expiry - now, inventory },
         cfg,
       );
       // Roll-close quotes on an expiring market with opted-in legs, from 2 min before the
@@ -266,28 +322,40 @@ export async function mmTick(d: MmDeps, s: MmState, wallNow: number, markets: re
   const order = [...markets].sort((a, b) => (a.kind === 'perp' ? -1 : b.kind === 'perp' ? 1 : a.expiry - b.expiry));
   const conc = Math.max(1, d.concurrency ?? 4);
   for (let i = 0; i < order.length; i += conc) await Promise.all(order.slice(i, i + conc).map(one));
-  // Phase 2: send. Urgent first, then refreshes, then changes; within a class the oldest first.
+  // Phase 2: send, in this order (fix, 3 Dec 04:46Z: keep-alive refreshes ahead of near-expiry
+  // price changes; the 10-minute series keeps 6 books permanently in their last 15 min):
+  //   perps                                          always
+  //   refreshes of live quotes, soonest to lapse first   with the rest, up to max(budget, catch-up)
+  //   other near-expiry actions (changes, new books)  always
+  //   the rest: new books, then changes, oldest first  the remaining allowance
   const expiryOf = new Map(markets.map((m) => [m.id, m.kind === 'outcome' ? m.expiry : 0]));
   actions.sort((x, y) => x.cls - y.cls || y.age - x.age || (expiryOf.get(x.id) ?? 0) - (expiryOf.get(y.id) ?? 0));
-  const urgent = actions.filter((a) => a.cls === 0);
-  const rest = actions.filter((a) => a.cls !== 0);
+  const perps = actions.filter((a) => a.perp);
+  const keepAlive = actions.filter((a) => !a.perp && a.refresh).sort((x, y) => (x.lifeLeft ?? 0) - (y.lifeLeft ?? 0));
+  const urgent = actions.filter((a) => !a.perp && !a.refresh && a.cls === 0);
+  const rest = [...keepAlive, ...actions.filter((a) => !a.perp && !a.refresh && a.cls !== 0)];
   // Catch-up: after a long gap (host asleep, MM restart) many books need a refresh at once. Let up
   // to CATCH_UP refreshes through per tick so protection books come back in a tick or two.
-  const refreshes = rest.filter((a) => a.cls === 1).length;
+  const refreshes = rest.filter((a) => a.refresh || a.cls === 1).length;
   const allowed = Math.max(budget, Math.min(d.catchUpPerTick ?? 30, refreshes));
-  const go = [...urgent, ...rest.slice(0, allowed)];
+  const sent = rest.slice(0, allowed);
+  const go = [...perps, ...sent.filter((a) => a.refresh), ...urgent, ...sent.filter((a) => !a.refresh)];
   if (rest.length > allowed) r.deferred = rest.length - allowed;
   for (let i = 0; i < go.length; i += conc) await Promise.all(go.slice(i, i + conc).map(exec));
   // Health signal for the watchdog: active books whose quotes lapsed on-chain (the 18:11Z incident).
   // Books inside their last 2 min are expected to be empty and don't count.
   const stopSec = (d.outcomeCfg ?? DEFAULT_OUTCOME_QUOTES).stopBeforeExpiry;
+  // Counted at the END of the tick (it used the tick start, so books that lapsed during a long tick
+  // never showed: 0 throughout the 04:46-04:56Z incident).
+  const endNow = d.clock() ?? wallNow;
   let expiredBooks = 0;
   for (const m of markets) {
     const p = s.placed.get(m.id);
-    if (!p?.orders.length || p.expiresAt === undefined || p.expiresAt > wallNow) continue;
-    if (m.kind === 'outcome' && (m.settled || m.expiry - wallNow <= stopSec)) continue;
+    if (!p?.orders.length || p.expiresAt === undefined || p.expiresAt > endNow) continue;
+    if (m.kind === 'outcome' && (m.settled || m.expiry - endNow <= stopSec)) continue;
     expiredBooks++;
   }
   r.expiredBooks = expiredBooks;
+  s.lastTickSec = Math.max(0, endNow - now);
   return r;
 }

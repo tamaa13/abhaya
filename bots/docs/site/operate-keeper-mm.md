@@ -83,7 +83,7 @@ The keeper ticks every **30 s**.
 | Job | Rule |
 |---|---|
 | Settlement | A separate watcher polls the configured Pyth price account **every second** from expiry. It settles on the first update with a publish time at or after expiry, with a priority send. If that update is more than 120 s after expiry, the program marks the settlement `late`. The 30 s tick picks up anything the watcher missed after 180 s. |
-| Predict listing | The next hourly expiry, 5 strikes per asset around spot. |
+| Hourly listing (Markets) | The next hourly expiry, 5 strikes per asset around spot. A 10-minute series, 3 strikes per asset around spot, runs alongside it. |
 | Protection listing | Daily (08:00 UTC) and weekly (Friday 08:00 UTC). 8 strikes per asset at fixed distances: SOL ±5 / 7.5 / 10 / 15%, BTC ±2.5 / 3.75 / 5 / 7.5%, rounded to about 0.25% of spot. |
 | Re-centring | When spot moves half a step (SOL 1.25%, BTC 0.625%), the missing target strikes are listed. Rungs left outside the ladder (SOL 2.5–20% from spot, BTC 1.25–10%) with no open position are closed after the market maker pulls its quotes, never within 6 minutes of expiry. |
 | Funding | Once per hour per perp. |

@@ -53,7 +53,8 @@ export const DEFAULT_SERIES: readonly SeriesConfig[] = [
   { series: 'predict-hourly', enabled: true, lookahead: 1, sides: 'above', ladder: { kind: 'sigma', opts: { levels: 2, sigmaStep: 0.5 } } },
   { series: 'protect-daily', enabled: true, lookahead: 1, sides: 'protect', ladder: { kind: 'pct', offsets: PROTECT_OFFSETS, recenter: RECENTER_TOL } },
   { series: 'protect-weekly', enabled: true, lookahead: 1, sides: 'protect', ladder: { kind: 'pct', offsets: PROTECT_OFFSETS, recenter: RECENTER_TOL } },
-  { series: 'demo-10m', enabled: false, lookahead: 2, sides: 'protect', ladder: { kind: 'sigma', opts: { levels: 2, sigmaStep: 0.75 } } },
+  // 10-minute series (DEMO_MODE=1; PM, 3 Dec: lean): 3 strikes per asset around spot, next expiry only.
+  { series: 'demo-10m', enabled: false, lookahead: 1, sides: 'protect', ladder: { kind: 'sigma', opts: { levels: 1, sigmaStep: 0.75 } } },
 ];
 
 function sideFor(policy: SidePolicy, strike: number, center: number): OutcomeSide {
