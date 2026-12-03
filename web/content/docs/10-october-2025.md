@@ -36,21 +36,21 @@ At 20:00 UTC the ticket is asked for a $500 long at 10x, the most SOL allows wit
 |---|---:|---:|
 | Minimum margin | $49.98 | $34.83 |
 | Highest leverage allowed | 10x | 14.3x |
-| Liquidation price | $193.55 | $162.40 |
+| Liquidation price | $193.54 | $162.39 |
 | Room before liquidation | 5.8% | 21.0% |
 | Protection, for 12 hours | — | $0.80 (0.16% of the position) |
 | After that night | Liquidated at 20:59 UTC | Open |
 
-Without protection the long was liquidated at 20:59 UTC, at $193.55. SOL closed back above that level at 21:30, 31 minutes later; the position was gone by then. With protection the liquidation price was $162.40, $14.45 under the night's low, and the long was never liquidated. Its closest call was not the low, where the contracts were worth the most, but 22:40, with SOL at $195.45, above the strike: the long had lost money and the contracts were worth little. Even then it had $22.28 of equity over maintenance margin.
+Without protection the long was liquidated at 20:59 UTC, at $193.54. SOL closed back above that level at 21:30, 31 minutes later; the position was gone by then. With protection the liquidation price was $162.39, $14.46 under the night's low, and the long was never liquidated. Its closest call was not the low, where the contracts were worth the most, but 22:40, with SOL at $195.45, above the strike: the long had lost money and the contracts were worth little. Even then it had $22.28 of equity over maintenance margin.
 
 ### Minute by minute
 
 | UTC | SOL | Without protection | With protection |
 |---|---|---:|---:|
 | 20:00 | $205.44, the order | $27.49 over | $35.09 over |
-| 20:59 | $193.06 at the minute's low | liquidated at $193.55 | $27.73 over |
+| 20:59 | $193.06 at the minute's low | liquidated at $193.54 | $27.73 over |
 | 21:25 | $176.85, the night's low | closed | $33.39 over |
-| 21:30 | $195.47 at the close, back above $193.55 | closed | $38.65 over |
+| 21:30 | $195.47 at the close, back above $193.54 | closed | $38.65 over |
 | 22:40 | $195.45 at the minute's low | closed | $22.28 over |
 | 23:40 | $194.13 at the close, where the record ends | closed | $24.06 over |
 
@@ -73,12 +73,10 @@ The same 12-hour term, each priced by the same rule. The ticket picks the cheape
 
 | Strike | Contracts | Cost | Minimum margin | Liquidation | After that night |
 |---|---:|---:|---:|---:|---|
-| Below $195.00 | 80 | $1.60 | $24.99 | $162.40 | Open |
-| **Below $190.00** (picked) | 80 | $0.80 | $34.83 | $162.40 | Open |
-| Below $185.00 | 80 | $0.80 | $47.03 | $162.40 | Open |
-| Below $174.50 | none | — | $49.98 | $193.55 | Liquidated at 20:59 UTC |
-
-Below $174.50 would pay only under $193.55, where the long has already been liquidated, so no number of these contracts moves its liquidation price; the ticket buys none.
+| Below $195.00 | 80 | $1.60 | $24.99 | $162.39 | Open |
+| **Below $190.00** (picked) | 80 | $0.80 | $34.83 | $162.39 | Open |
+| Below $185.00 | 80 | $0.80 | $47.03 | $162.39 | Open |
+| Below $174.50 | 150 | $1.50 | $49.98 | $190.85 | Liquidated at 21:12 UTC |
 
 ## BTC: one order, priced twice
 
@@ -88,21 +86,21 @@ At 20:00 UTC the ticket is asked for a $500 long at 20x, the most BTC allows wit
 |---|---:|---:|
 | Minimum margin | $24.51 | $18.11 |
 | Highest leverage allowed | 20x | 27x |
-| Liquidation price | $113,140 | $104,349 |
+| Liquidation price | $113,137 | $104,346 |
 | Room before liquidation | 3.1% | 10.6% |
 | Protection, for 12 hours | — | $0.40 (0.08% of the position) |
 | After that night | Liquidated at 20:56 UTC | Open |
 
-Without protection the long was liquidated at 20:56 UTC, at $113,140. BTC closed back above that level at 21:33, 37 minutes later; the position was gone by then. With protection the liquidation price was $104,349, $2,651 under the night's low, and the long was never liquidated. Its closest call was not the low, where the contracts were worth the most, but 23:35, with BTC at $113,869, above the strike: the long had lost money and the contracts were worth little. Even then it had $10.79 of equity over maintenance margin.
+Without protection the long was liquidated at 20:56 UTC, at $113,137. BTC closed back above that level at 21:33, 37 minutes later; the position was gone by then. With protection the liquidation price was $104,346, $2,654 under the night's low, and the long was never liquidated. Its closest call was not the low, where the contracts were worth the most, but 23:35, with BTC at $113,869, above the strike: the long had lost money and the contracts were worth little. Even then it had $10.79 of equity over maintenance margin.
 
 ### Minute by minute
 
 | UTC | BTC | Without protection | With protection |
 |---|---|---:|---:|
 | 20:00 | $116,732, the order | $14.71 over | $17.92 over |
-| 20:56 | $112,941 at the minute's low | liquidated at $113,140 | $14.89 over |
+| 20:56 | $112,941 at the minute's low | liquidated at $113,137 | $14.89 over |
 | 21:26 | $107,000, the night's low | closed | $10.86 over |
-| 21:33 | $113,449 at the close, back above $113,140 | closed | $16.79 over |
+| 21:33 | $113,449 at the close, back above $113,137 | closed | $16.79 over |
 | 23:35 | $113,869 at the minute's low | closed | $10.79 over |
 | 23:40 | $114,723 at the close, where the record ends | closed | $11.79 over |
 
@@ -121,12 +119,10 @@ The same 12-hour term, priced the same way.
 
 | Strike | Contracts | Cost | Minimum margin | Liquidation | After that night |
 |---|---:|---:|---:|---:|---|
-| Below $113,750 | 40 | $0.80 | $12.26 | $104,349 | Open |
-| **Below $112,250** (picked) | 40 | $0.40 | $18.11 | $104,349 | Open |
-| Below $111,000 | 40 | $0.40 | $23.16 | $104,349 | Open |
-| Below $108,000 | none | — | $24.51 | $113,140 | Liquidated at 20:56 UTC |
-
-Below $108,000 would pay only under $113,140, where the long has already been liquidated, so no number of these contracts moves its liquidation price; the ticket buys none.
+| Below $113,750 | 40 | $0.80 | $12.26 | $104,346 | Open |
+| **Below $112,250** (picked) | 40 | $0.40 | $18.11 | $104,346 | Open |
+| Below $111,000 | 40 | $0.40 | $23.16 | $104,346 | Open |
+| Below $108,000 | 74 | $0.74 | $24.51 | $112,087 | Liquidated at 21:13 UTC |
 
 ## How the figures were made
 
