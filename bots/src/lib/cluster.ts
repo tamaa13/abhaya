@@ -5,6 +5,8 @@
 import { Connection, Keypair } from '@solana/web3.js';
 import { existsSync, readFileSync } from 'node:fs';
 import { registerSecret } from './log.ts';
+import { sponsoredFeedAddress } from './sponsored.ts';
+import { configPda } from '../chain/layout.ts';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
@@ -55,15 +57,42 @@ export function sendRpcUrl(): string | undefined {
  * instead of web3.js backing off for up to 7.5 s (3 Dec: settlements landed 50 s late at 05:30Z,
  * and an MM tick skipped books, on public-RPC 429s). A quiet public RPC costs nothing extra.
  */
-export function fallbackOn429(fallbackUrl: string, onFallback: (method?: string) => void, f: typeof fetch = fetch): typeof fetch {
+/**
+ * Which 429'd reads may be retried on Helius (PM cut (a), 3 Dec): critical reads, i.e. those that
+ * touch the Pyth price feeds or the program Config (MM pricing, settlement, liquidation pricing),
+ * under a generous per-minute cap; other point reads under a small cap; never program scans or
+ * history calls (getProgramAccounts costs 10 credits; boundary discovery has its own path).
+ */
+export const NO_FALLBACK_METHODS: ReadonlySet<string> = new Set(['getProgramAccounts', 'getSignaturesForAddress', 'getTransaction', 'getParsedTokenAccountsByOwner', 'getTokenAccountsByOwner']);
+export interface FallbackPolicy {
+  critical: readonly string[];
+  capPerMin: number;
+  criticalCapPerMin: number;
+}
+export function fallbackKind(method: string | undefined, body: string, p: FallbackPolicy, used: { normal: number; critical: number }): 'critical' | 'normal' | null {
+  if (!method || NO_FALLBACK_METHODS.has(method)) return null;
+  if (p.critical.some((a) => body.includes(a))) return used.critical < p.criticalCapPerMin ? 'critical' : null;
+  return used.normal < p.capPerMin ? 'normal' : null;
+}
+
+export function fallbackOn429(fallbackUrl: string, onFallback: (method?: string) => void, f: typeof fetch = fetch, policy?: FallbackPolicy, nowMs: () => number = Date.now): typeof fetch {
+  const used = { normal: 0, critical: 0, minute: 0 };
   return (async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
     const r = await f(input, init);
     if (r.status !== 429) return r;
+    const body = typeof init?.body === 'string' ? init.body : '';
     let method: string | undefined;
     try {
-      method = typeof init?.body === 'string' ? (JSON.parse(init.body) as { method?: string }).method : undefined;
+      method = body ? (JSON.parse(body) as { method?: string }).method : undefined;
     } catch {
       method = undefined;
+    }
+    if (policy) {
+      const minute = Math.floor(nowMs() / 60_000);
+      if (minute !== used.minute) Object.assign(used, { normal: 0, critical: 0, minute });
+      const kind = fallbackKind(method, body, policy, used);
+      if (!kind) return r; // web3.js backs off and retries on the public RPC
+      used[kind]++;
     }
     onFallback(method);
     return f(fallbackUrl, init);
@@ -102,7 +131,14 @@ export async function connectGuarded(url = rpcUrl()): Promise<{ conn: Connection
   const sendHash = await sendConn.getGenesisHash();
   if (sendHash !== hash) throw new Error('refusing to run: the send RPC is not on the same cluster as SOLANA_RPC_URL (URL not shown: it holds an API key)');
   // services only (under the supervisor): one-off scripts keep the plain public reads
-  if (process.env.SVC_NAME && process.env.NO_READ_FALLBACK !== '1') conn = new Connection(url, { commitment: 'confirmed', fetch: fallbackOn429(s, countFallback) });
+  if (process.env.SVC_NAME && process.env.NO_READ_FALLBACK !== '1') {
+    const policy: FallbackPolicy = {
+      critical: [sponsoredFeedAddress('SOL').toBase58(), sponsoredFeedAddress('BTC').toBase58(), configPda().toBase58()],
+      capPerMin: Number(process.env.READ_FALLBACK_PER_MIN ?? 4),
+      criticalCapPerMin: Number(process.env.READ_FALLBACK_CRITICAL_PER_MIN ?? 20),
+    };
+    conn = new Connection(url, { commitment: 'confirmed', fetch: fallbackOn429(s, countFallback, fetch, policy) });
+  }
   return { conn, cluster, sendConn };
 }
 
