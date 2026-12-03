@@ -11,6 +11,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { SideSwitch } from "@/components/trade/SideSwitch";
 import { useTicket, type TicketOrder } from "@/components/trade/useTicket";
 import { Button, Choices, Label, Segmented, Switch } from "@/components/ui";
+import { CandleLoader, Skel } from "@/components/ui/Loading";
 import { CLIENT_MODE, client, summarize, useAccount, useVenue } from "@/lib/client";
 import { rollPlan } from "@/lib/client/rollPlan";
 import { cx } from "@/lib/cx";
@@ -201,23 +202,27 @@ export function ProTicket({ asset, pickedPrice }: { asset: Asset; /** a price cl
     });
 
   // ── the one action, and what stands in its way ───────────────────────────────────────────────────────────────────
-  let action: { label: string; onClick?: () => void; disabled?: boolean; hint?: string };
+  let action: { label: string; onClick?: () => void; disabled?: boolean; hint?: string; busy?: boolean };
   if (session.status !== "in") action = { label: "Sign in to trade", onClick: requestSignIn, disabled: session.status === "loading", hint: SIGN_IN_HINT };
   else if (!px) action = { label: "Waiting for the price", disabled: true };
   else if (kind === "limit") {
     if (!devnet) action = { label: "Resting orders need devnet", disabled: true, hint: "This build simulates the venue; limit orders rest on the program's book on devnet." };
     else if (!lt || lt.reason) action = { label: lt?.reason?.startsWith("Enter") ? lt.reason.replace(/\.$/, "") : "Check the order", disabled: true, hint: lt?.reason ?? undefined };
     else if (account.wallet < lt.deposit - 1e-6) action = { label: "Get test USDC", onClick: () => run(async () => void (await client.faucet())), hint: `This order takes ${usd(lt.deposit, true)} from your wallet.` };
-    else action = { label: busy ? "Placing…" : `Place ${postOnly ? "post-only " : ""}${side === "long" ? "bid" : "ask"}`, onClick: submit, disabled: busy, hint: "A resting order is backed by cash at the program's resting rate. Protection does not lower it; protect the position once it fills." };
+    else action = { label: busy ? "Placing" : `Place ${postOnly ? "post-only " : ""}${side === "long" ? "bid" : "ask"}`, busy, onClick: submit, disabled: busy, hint: "A resting order is backed by cash at the program's resting rate. Protection does not lower it; protect the position once it fills." };
   } else if (ro) {
     if (ro.reason) action = { label: "Reduce-only", disabled: true, hint: ro.reason };
     else if (!ro.size) action = { label: "Enter a size", disabled: true };
-    else action = { label: busy ? "Reducing…" : `Reduce by ${fmtSize(asset, ro.size)} ${asset}`, onClick: submit, disabled: busy, hint: "An immediate order that can only shrink the position." };
+    else action = { label: busy ? "Reducing" : `Reduce by ${fmtSize(asset, ro.size)} ${asset}`, busy, onClick: submit, disabled: busy, hint: "An immediate order that can only shrink the position." };
   } else action = tk.action; // the shared ticket's, every state of it; its "Open …" sends through sendMarket
 
   // (the simulated build sends market orders through the shared ticket's client.open, whose note is the ticket's own)
   const shown: { tone: "ok" | "bad"; text: string; sig?: string } | null = note ?? (!pro && tk.note ? { tone: tk.note.tone, text: tk.note.text } : null);
 
+  // a figure not known yet (the price or the account not read) is a bar; "—" only means there is none
+  const wait = !px || !!account.loading;
+  let wave = 0;
+  const fig = (v: React.ReactNode | null, w = "6ch") => (v !== null && v !== undefined ? v : wait ? <Skel w={w} wave={wave++} /> : "—");
   const row = (k: string, v: React.ReactNode, strong = false) => (
     <div className="flex items-baseline justify-between gap-4 py-1.5 text-[14px]">
       <span className="text-fg-2">{k}</span>
@@ -243,7 +248,7 @@ export function ProTicket({ asset, pickedPrice }: { asset: Asset; /** a price cl
       <label className="grid gap-1.5">
         <span className="flex items-baseline justify-between">
           <Label>Size</Label>
-          <span className="tabular text-[13px] text-fg-3">{size > 0 ? (unit === "usdc" ? `${fmtSize(asset, size)} ${asset}` : usd(notional, false)) : "\u00a0"}</span>
+          <span className="tabular text-[13px] text-fg-3">{size > 0 ? (unit === "usdc" ? `${fmtSize(asset, size)} ${asset}` : usd(notional, false)) : !px && Number(amount) > 0 ? <Skel w="8ch" /> : "\u00a0"}</span>
         </span>
         <span className="flex h-11 items-center border border-rule-strong px-3 focus-within:border-fg">
           <input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} className="tabular w-full bg-transparent text-[15px] outline-none" aria-label="Size" />
@@ -351,26 +356,26 @@ export function ProTicket({ asset, pickedPrice }: { asset: Asset; /** a price cl
         {/* (every kind of order has its rows from the first paint, a dash until its figures are known: they change text, never height) */}
         {kind === "limit" ? (
           <>
-            {row("Notional", lt ? usd(lt.notional, false) : "—")}
-            {row("Fills at once / rests", lt ? `${fmtSize(asset, lt.fills)} / ${fmtSize(asset, lt.rests)} ${asset}` : "—")}
-            {row("Cash it needs", lt ? usd(lt.cashNeeded, true) : "—")}
-            {row("Most leverage resting", lt ? lev(lt.maxRestingLeverage) : "—")}
-            {row("From your wallet", lt ? usd(lt.deposit, true) : "—", true)}
+            {row("Notional", fig(lt ? usd(lt.notional, false) : null, "5ch"))}
+            {row("Fills at once / rests", fig(lt ? `${fmtSize(asset, lt.fills)} / ${fmtSize(asset, lt.rests)} ${asset}` : null, "12ch"))}
+            {row("Cash it needs", fig(lt ? usd(lt.cashNeeded, true) : null))}
+            {row("Most leverage resting", fig(lt ? lev(lt.maxRestingLeverage) : null, "4ch"))}
+            {row("From your wallet", fig(lt && !account.loading ? usd(lt.deposit, true) : null), true)}
           </>
         ) : ro ? (
           <>
             {row("Closes", ro.size ? `${fmtSize(asset, ro.size)} ${asset}` : "—")}
-            {row("Worst price", roLimit ? fmtPrice(asset, roLimit) : "—")}
+            {row("Worst price", roLimit ? fmtPrice(asset, roLimit) : ro.size ? fig(null) : "—")}
           </>
         ) : (
           <>
-            {row("Notional", q ? usd(q.notional, false) : "—")}
-            {row("Entry (book)", q ? fmtPrice(asset, q.entry) : "—")}
-            {row("Margin", !q ? "—" : buying && w ? `${usd(q.without.margin, true)} → ${usd(w.margin, true)}` : usd(q.without.margin, true))}
-            {row("Liquidation", !q ? "—" : buying && w ? `${q.without.liquidation != null ? fmtPrice(asset, q.without.liquidation) : "—"} → ${w.liquidation != null ? fmtPrice(asset, w.liquidation) : "none in range"}` : q.without.liquidation != null ? fmtPrice(asset, q.without.liquidation) : "none in range")}
-            {protect && row("Protection", q && buying && w ? `${w.contracts} × ${cents(w.avgPrice)} = ${usd(w.cost, true)}` : "—")}
-            {row("Fee and spread", q ? usd(q.fee + q.spread, true) : "—")}
-            {row("From your wallet", q ? usd(deposit, true) : "—", true)}
+            {row("Notional", fig(q ? usd(q.notional, false) : null, "5ch"))}
+            {row("Entry (book)", fig(q ? fmtPrice(asset, q.entry) : null, "5ch"))}
+            {row("Margin", fig(!q || account.loading ? null : buying && w ? `${usd(q.without.margin, true)} → ${usd(w.margin, true)}` : usd(q.without.margin, true)))}
+            {row("Liquidation", !q || account.loading ? fig(null) : buying && w ? `${q.without.liquidation != null ? fmtPrice(asset, q.without.liquidation) : "—"} → ${w.liquidation != null ? fmtPrice(asset, w.liquidation) : "none in range"}` : q.without.liquidation != null ? fmtPrice(asset, q.without.liquidation) : "none in range")}
+            {protect && row("Protection", fig(q && buying && w ? `${w.contracts} × ${cents(w.avgPrice)} = ${usd(w.cost, true)}` : null, "12ch"))}
+            {row("Fee and spread", fig(q ? usd(q.fee + q.spread, true) : null, "5ch"))}
+            {row("From your wallet", fig(q && !account.loading ? usd(deposit, true) : null), true)}
           </>
         )}
       </div>
@@ -378,6 +383,7 @@ export function ProTicket({ asset, pickedPrice }: { asset: Asset; /** a price cl
       <div className="grid gap-2">
         <Button full arrow={!action.disabled} disabled={action.disabled} onClick={action.onClick}>
           {action.label}
+          {action.busy && <CandleLoader label={null} className="ml-2.5" />}
         </Button>
         {action.hint && <p className="text-[13px] leading-snug text-fg-2">{action.hint}</p>}
         {shown && (

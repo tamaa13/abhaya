@@ -6,6 +6,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { Label, Rule } from "@/components/ui";
+import { Skel } from "@/components/ui/Loading";
 import { CLIENT_MODE, useAccount, useVenue } from "@/lib/client";
 import { cx } from "@/lib/cx";
 import type { Asset } from "@/lib/engine/params";
@@ -41,7 +42,7 @@ export function ProTradeView({ asset }: { asset: Asset }) {
   const protectedLegs = account.legs.some((l) => l.market.asset === asset && l.qty !== 0);
   const bare = account.perps[asset] && protectedLegs ? bareLiquidation(account, venue, asset) : null;
 
-  const bookPane = <OrderBook asset={asset} book={book} rows={6} mine={mine} totalIn={totalIn} onTotalIn={setTotalIn} onPick={(price) => setPicked((p) => ({ price, n: (p?.n ?? 0) + 1 }))} />;
+  const bookPane = <OrderBook asset={asset} book={book} rows={6} loading={!px} mine={mine} totalIn={totalIn} onTotalIn={setTotalIn} onPick={(price) => setPicked((p) => ({ price, n: (p?.n ?? 0) + 1 }))} />;
   const tradesPane = <RecentTrades asset={asset} trades={trades} available={CLIENT_MODE === "devnet"} scanned={ps.scanned[asset]} />;
 
   return (
@@ -52,20 +53,22 @@ export function ProTradeView({ asset }: { asset: Asset }) {
         <div>
           <Label>Oracle price</Label>
           {/* (each figure holds its width from the first paint: a dash becoming a price moves nothing beside it) */}
-          <div className={cx("tabular text-[clamp(1.75rem,1.2rem+1.6vw,2.5rem)] font-bold leading-none tracking-[-0.03em]", asset === "BTC" ? "min-w-[8.5ch]" : "min-w-[5.5ch]")}>{px ? fmtPrice(asset, px) : "—"}</div>
+          <div className={cx("tabular text-[clamp(1.75rem,1.2rem+1.6vw,2.5rem)] font-bold leading-none tracking-[-0.03em]", asset === "BTC" ? "min-w-[8.5ch]" : "min-w-[5.5ch]")}>{px ? fmtPrice(asset, px) : <Skel w="4.4ch" />}</div>
         </div>
         <Stat k="Bid / ask" w={asset === "BTC" ? "min-w-[20ch]" : "min-w-[14ch]"}>
           {d.bids[0] && d.asks[0] ? (
             <>
               <span className="text-up">{fmtPrice(asset, d.bids[0].price)}</span> / <span className="text-down">{fmtPrice(asset, d.asks[0].price)}</span>
             </>
+          ) : !px ? (
+            <Skel w="11ch" />
           ) : (
             "—"
           )}
         </Stat>
-        <Stat k="Spread" w="min-w-[9ch]">{d.spreadBps != null ? `${d.spreadBps.toFixed(1)} bps` : "—"}</Stat>
-        <Stat k="Funding / h" w="min-w-[9ch]">{lf ? <span className={signTone(lf.ratePpm)}>{fundingText(lf.ratePpm)}</span> : "—"}</Stat>
-        <Stat k="Next funding" w="min-w-[8ch]">{next != null ? (next > 0 ? left(next * 1000) : "due") : "—"}</Stat>
+        <Stat k="Spread" w="min-w-[9ch]">{d.spreadBps != null ? `${d.spreadBps.toFixed(1)} bps` : !px ? <Skel w="6ch" wave={1} /> : "—"}</Stat>
+        <Stat k="Funding / h" w="min-w-[9ch]">{lf ? <span className={signTone(lf.ratePpm)}>{fundingText(lf.ratePpm)}</span> : pro && !ps.ready ? <Skel w="7ch" wave={2} /> : "—"}</Stat>
+        <Stat k="Next funding" w="min-w-[8ch]">{next != null ? (next > 0 ? left(next * 1000) : "due") : pro && !ps.ready ? <Skel w="6ch" wave={3} /> : "—"}</Stat>
       </div>
       <Rule strong className="mt-4" />
 
