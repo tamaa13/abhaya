@@ -1,7 +1,8 @@
-// The sign-in modal's logic that needs no browser and no SDK: what a failure is called in plain words, what counts as
-// an email address and a code, which wallets are offered and what each one's row does (connect, get it, or open this
-// page inside it), and when the hidden test-wallet button is allowed. Pure, so it is tested (signin.test.ts); the
-// modal is components/shell/SignInModal.tsx.
+// The sign-in modal's logic that needs no browser and no SDK: what a failure is called in plain words and what the
+// error itself said (for the Details line), what counts as an email address and a code, which wallets are offered
+// and what each one's row does (connect, get it, or open this page inside it), which of a wallet's accounts signs
+// in, the sign-in message's fields, and when the hidden test-wallet button is allowed. Pure, so it is tested
+// (signin.test.ts); the modal is components/shell/SignInModal.tsx.
 
 /** which step failed: sending the code, checking it, Google, or a wallet */
 export type SignInStep = "send" | "code" | "google" | "wallet";
@@ -40,6 +41,8 @@ export function explainSignIn(e: unknown, step: SignInStep, who?: WalletMoment):
   if (code === "max_accounts_reached") return "This build has reached its limit of accounts. Sign in with an account that already exists.";
   if (code === "allowlist_rejected") return "This account is not on the list for this build.";
   if (code === "session_storage_unavailable") return "This browser is blocking the storage sign-in needs. Leave private mode, or allow site data, and try again.";
+  // (the sign-in service already holds a session for this browser: signing in again is refused)
+  if (has("already authenticated", "already logged in")) return "This browser is already signed in. Reload the page.";
 
   if (step === "send") {
     if (code === "disallowed_plus_email") return "Addresses with a plus sign are not accepted. Use the plain address.";
@@ -77,10 +80,52 @@ export function explainSignIn(e: unknown, step: SignInStep, who?: WalletMoment):
       : `The request was closed in ${it}, so nothing changed. If ${it} is locked, unlock it first, then try again.`;
   }
   if (code === "4100" || has("not been authorized", "unauthorized")) return `${It} has not allowed this site yet. Open ${it}, approve the connection, then try again.`;
-  if (has("shared no account")) return `${It} shared no account. Open ${it}, choose an account, then try again.`;
-  if (code === "unable_to_sign" || code === "-32601" || code === "-32000" || has("sign message", "signmessage", "not supported", "method not found")) return `${It} could not sign the sign-in message. Try another wallet, or email.`;
+  // (the dialog's own findings about what the wallet handed over: SignInPrivy.tsx throws these)
+  if (has("shared no account")) return `${It} connected but shared no account. Open ${it}, choose an account, then try again.`;
+  if (has("no solana account")) return `${It} shared no Solana account. Switch to a Solana account in ${it}, then try again.`;
+  if (has("another account")) return `${It} signed with a different account from the one it connected. Choose one account in ${it}, then try again.`;
+  // (the Wallet Standard's reference wallets say these when the account they are handed is not the one they hold)
+  if (has("invalid account", "not connected")) return `${It} did not accept the account it was asked to sign with. Disconnect this site in ${it}, then try again.`;
+  // -32000: Phantom checks a message that reads as a sign-in before showing it, and refuses it without asking when a
+  // field does not match the page (https://docs.phantom.com/solana/signing-a-message)
+  if (code === "-32000" || code === "-32602") return `${It} refused the sign-in message before showing it to you. Nothing you did: use email or Google for now.`;
+  if (code === "unable_to_sign" || code === "-32601" || has("sign message", "signmessage", "not supported", "method not found")) return `${It} could not sign the sign-in message. Try another wallet, or email.`;
   if (who?.during === "service") return "The signature was not accepted by the sign-in service. Try again, or use email.";
+  if (who?.during === "sign") return `${It} did not sign the sign-in message. Try again, or use email.`;
   return `${It} did not connect. Open ${it}, unlock it if it asks, then try again.`;
+}
+
+/**
+ * What an error itself said, for the small "Details" line under a wallet's failure and for the console: its name, its
+ * code and its message, on one line. So that a report from a real browser says what happened. Nothing that could be a
+ * secret or a person is kept: anything long enough to be a signature, a token or a key is cut out, and so is anything
+ * shaped like an email address.
+ */
+export function errorDetails(e: unknown): string {
+  const x = (e && typeof e === "object" ? e : {}) as Loose;
+  const name = typeof x.name === "string" && x.name !== "Error" ? x.name : "";
+  const code = [x.code, x.privyErrorCode, x.status].find((c) => typeof c === "string" || typeof c === "number");
+  const message = typeof e === "string" ? e : typeof x.message === "string" ? x.message : "";
+  const said = [name, code === undefined ? "" : `code ${code}`, message].filter(Boolean).join(": ") || "the error said nothing";
+  return said
+    .replace(/[^\s@]+@[^\s@]+\.[^\s@]+/g, "[address removed]")
+    // (a token in three dotted parts, then any unbroken run too long to be a word or an error's own code)
+    .replace(/[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g, "[removed]")
+    .replace(/[A-Za-z0-9+/_=-]{32,}/g, "[removed]")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 220);
+}
+
+/**
+ * Did the wallet refuse to sign without asking its owner? Then a second way of asking is worth trying (solana:signIn,
+ * where the wallet writes the message itself). It did if its code says the input was at fault, or if it answered
+ * faster than anyone can read a prompt, and it was not the owner declining.
+ */
+export function refusedWithoutAsking(e: unknown, afterMs: number): boolean {
+  const { code, words } = read(e);
+  if (code === "4001" || ["reject", "declin", "denied", "cancel", "user closed"].some((p) => words.includes(p))) return false;
+  return code === "-32000" || code === "-32602" || afterMs < 700;
 }
 
 /** good enough to send a code to: something@something.tld, no spaces */
@@ -104,10 +149,12 @@ export function testWalletAllowed(search: string, remembered: string | null): bo
 type AnyWallet = { name: string; isPrivyWallet?: boolean; features: Record<string, unknown>; chains?: readonly string[] };
 
 /**
- * The wallets the modal offers, from what the page can see: wallets installed in this browser that can connect and
- * sign a message on Solana. Not the wallet the sign-in service makes for an email user, and not WalletConnect (the
- * service lists it whether or not anything is installed; it opens a third party's QR screen, and that path has not
- * been run end to end here). Phantom and Solflare first, then the rest by name.
+ * The wallets the modal offers, from what the page can see: wallets in this browser that say they are on Solana (a
+ * "solana:" chain), can connect, and can sign a message there. All three: a wallet that announces itself but only
+ * holds other chains (an Ethereum wallet, or the same wallet's entry for another chain) cannot sign in here and is
+ * not listed. Not the wallet the sign-in service makes for an email user, and not WalletConnect (the service lists
+ * it whether or not anything is installed; it opens a third party's QR screen, and that path has not been run end
+ * to end here). Phantom and Solflare first, then the rest by name.
  */
 export function walletChoices<W extends AnyWallet>(wallets: readonly W[]): W[] {
   const first = ["phantom", "solflare"];
@@ -118,10 +165,96 @@ export function walletChoices<W extends AnyWallet>(wallets: readonly W[]): W[] {
   const seen = new Set<string>();
   return wallets
     .filter((w) => !w.isPrivyWallet && !["privy", "walletconnect"].includes(w.name.toLowerCase().replace(/\s+/g, "")))
-    .filter((w) => "standard:connect" in w.features && "solana:signMessage" in w.features)
-    .filter((w) => !w.chains || w.chains.length === 0 || w.chains.some((c) => c.startsWith("solana:")))
+    .filter((w) => !!w.features && "standard:connect" in w.features && "solana:signMessage" in w.features)
+    .filter((w) => Array.isArray(w.chains) && w.chains.some((c) => typeof c === "string" && c.startsWith("solana:")))
     .filter((w) => (seen.has(w.name) ? false : (seen.add(w.name), true)))
     .sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
+}
+
+type AnyAccount = { address: string; chains?: readonly string[]; features?: readonly string[] };
+
+/**
+ * The account to sign in with, out of what a wallet shared: its first Solana account that can sign a message. A wallet
+ * for several chains may list an account of another chain first, and an address of another chain is no use here.
+ * (Accounts that do not say which chains they are for are taken as the wallet's own word that they are Solana's:
+ * the wallet was only listed because it is on Solana.) null: it shared none.
+ */
+export function solanaAccount<A extends AnyAccount>(accounts: readonly A[]): A | null {
+  const onSolana = (a: A) => !a.chains || a.chains.length === 0 || a.chains.some((c) => typeof c === "string" && c.startsWith("solana:"));
+  const signs = (a: A) => !a.features || a.features.length === 0 || a.features.includes("solana:signMessage");
+  const ok = accounts.filter((a) => a && typeof a.address === "string" && a.address.length > 0 && onSolana(a));
+  return ok.find(signs) ?? ok[0] ?? null;
+}
+
+/** what a sign-in message says, field by field (Sign-In with Solana: https://github.com/phantom/sign-in-with-solana) */
+export type SiwsInput = {
+  domain: string;
+  address: string;
+  statement?: string;
+  uri?: string;
+  version?: string;
+  chainId?: string;
+  nonce?: string;
+  issuedAt?: string;
+  expirationTime?: string;
+  notBefore?: string;
+  requestId?: string;
+  resources?: string[];
+};
+const SIWS_FIELDS: [label: string, key: Exclude<keyof SiwsInput, "domain" | "address" | "statement" | "resources">][] = [
+  ["URI", "uri"],
+  ["Version", "version"],
+  ["Chain ID", "chainId"],
+  ["Nonce", "nonce"],
+  ["Issued At", "issuedAt"],
+  ["Expiration Time", "expirationTime"],
+  ["Not Before", "notBefore"],
+  ["Request ID", "requestId"],
+];
+
+/** the message's text from its fields, as the standard lays it out (what a wallet's own solana:signIn writes) */
+export function siwsText(input: SiwsInput): string {
+  let text = `${input.domain} wants you to sign in with your Solana account:\n${input.address}`;
+  if (input.statement) text += `\n\n${input.statement}`;
+  const lines: string[] = [];
+  for (const [label, key] of SIWS_FIELDS) if (input[key]) lines.push(`${label}: ${input[key]}`);
+  if (input.resources) {
+    lines.push("Resources:");
+    for (const r of input.resources) lines.push(`- ${r}`);
+  }
+  if (lines.length) text += `\n\n${lines.join("\n")}`;
+  return text;
+}
+
+/**
+ * The fields of a sign-in message, read back from its text (the sign-in service hands over the text, with its nonce
+ * in it; a wallet's solana:signIn wants the fields). null unless the text is exactly such a message: one that, laid
+ * out again from the fields read, is the same text.
+ */
+export function siwsInput(message: string): SiwsInput | null {
+  const head = " wants you to sign in with your Solana account:";
+  const [first, address, blank, ...rest] = message.split("\n");
+  if (!first || !first.endsWith(head) || !address || (blank !== undefined && blank !== "")) return null;
+  const input: SiwsInput = { domain: first.slice(0, -head.length), address };
+  const isField = (line: string) => line === "Resources:" || SIWS_FIELDS.some(([label]) => line.startsWith(label + ": "));
+  let lines = rest;
+  if (lines.length && !isField(lines[0])) {
+    // (a statement is one line, then an empty one)
+    input.statement = lines[0];
+    if (lines.length > 1 && lines[1] !== "") return null;
+    lines = lines.slice(2);
+  }
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    if (line === "Resources:") {
+      input.resources = lines.slice(i + 1).map((l) => (l.startsWith("- ") ? l.slice(2) : ""));
+      break;
+    }
+    const field = SIWS_FIELDS.find(([label]) => line.startsWith(label + ": "));
+    if (!field) return null;
+    input[field[1]] = line.slice(field[0].length + 2);
+  }
+  return siwsText(input) === message ? input : null;
 }
 
 /**

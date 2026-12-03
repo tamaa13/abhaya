@@ -4,23 +4,28 @@
 // requires it the way Providers.tsx requires the provider), so the SDK stays out of the other build.
 //   Google   useLoginWithOAuth().initOAuth: the page leaves for Google and comes back signed in
 //   email    useLoginWithEmail(): sendCode, then loginWithCode (five tries per code)
-//   wallet   the wallets that have announced themselves to the page (lib/standardWallets.ts: known at once) and the
-//            sign-in service's own list of the same (useStandardWallets: it comes seconds later, once its wallet
-//            frame has loaded). The chosen one connects, signs a sign-in message (useLoginWithSiws) and is signed in
-//            with that signature. Phantom and Solflare are named whether or not they are here: a wallet that is here
-//            connects; one that is not is a link to where it is had (on a computer) or a link that opens this page
-//            inside its app (on a phone). While a wallet has been asked and has not answered, the panel says what it
-//            is waiting for and lets the visitor stop waiting. (lib/signin.ts has the rows, the links and the
-//            sentences, tested.)
+//   wallet   the wallets that have announced themselves to the page (lib/standardWallets.ts: the Wallet Standard's
+//            own handshake, known at once). Everything asked of a wallet is asked of that object, the page's own
+//            reference to it: connect (silent when the site is already trusted), then sign the sign-in message.
+//            The sign-in service is used for two things only: the message, which carries its nonce
+//            (generateSiwsMessage), and taking the signature (loginWithSiws). Its own list of wallets
+//            (useStandardWallets) is not used: it holds the same objects but arrives seconds later.
+//            If the wallet refuses the message without asking its owner and offers solana:signIn, it is asked that
+//            way instead: the wallet then writes the same message itself from the same fields.
+//            Phantom and Solflare are named whether or not they are here: a wallet that is here connects; one that
+//            is not is a link to where it is had (on a computer) or a link that opens this page inside its app (on
+//            a phone). While a wallet has been asked and has not answered, the panel says what it is waiting for and
+//            lets the visitor stop waiting. A failure is said in a plain sentence with the wallet's own words under
+//            it as Details (and in the console), so a report from a real browser says what happened.
+//            (lib/signin.ts has the rows, the links, the choice of account and the sentences, tested.)
 // Once Privy says the user is in, PrivySession.tsx reports it to lib/session and the modal closes itself.
 
 import { useLoginWithEmail, useLoginWithOAuth, useLoginWithSiws, usePrivy } from "@privy-io/react-auth";
-import { useStandardWallets } from "@privy-io/react-auth/solana";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Arrow } from "@/components/ui";
 import { signInTestWallet } from "@/lib/session";
-import { cleanCode, explainSignIn, looksLikePhone, pageToOpen, toBase64, validEmail, walletRows, type SignInStep, type WalletMoment } from "@/lib/signin";
-import { announcedWallets, noWallets, subscribeWallets } from "@/lib/standardWallets";
+import { cleanCode, errorDetails, explainSignIn, looksLikePhone, pageToOpen, refusedWithoutAsking, siwsInput, solanaAccount, toBase64, validEmail, walletRows, type SignInStep, type SiwsInput, type WalletMoment } from "@/lib/signin";
+import { announcedWallets, noWallets, subscribeWallets, type AnnouncedWallet } from "@/lib/standardWallets";
 import { Box, Field, GoogleMark, Lede, NotNow, Or, Problem, Quiet, Small, Solid, Title, type BodyProps } from "./SignInParts";
 
 /** seconds before another code may be asked for */
@@ -28,13 +33,17 @@ const AGAIN_AFTER = 20;
 
 type Busy = null | "google" | "send" | "again" | "code" | "test" | { wallet: string };
 
-// A wallet, as far as signing in needs one: the Wallet Standard's two features this uses. (The sign-in service's
-// entries and the ones the page heard from directly are the same kind of object.)
-type Account = { address: string };
-type Wallet = { name: string; features: Record<string, unknown>; chains?: readonly string[]; accounts: readonly Account[]; isPrivyWallet?: boolean };
-type Connecting = { connect(): Promise<{ accounts: readonly Account[] }> };
-type Signing = { signMessage(...inputs: { account: Account; message: Uint8Array }[]): Promise<readonly { signature: Uint8Array }[]> };
-type Trouble = { at: "google" | "email" | "code" | "wallet"; text: string } | null;
+// A wallet, as far as signing in needs one: the Wallet Standard's features this uses, read off the wallet each time
+// they are needed (a wallet may hand out a new features object on every reading).
+type Wallet = AnnouncedWallet;
+type Account = Wallet["accounts"][number];
+type Connecting = { connect(input?: { silent?: boolean }): Promise<{ accounts?: readonly Account[] } | undefined> };
+type Signing = { signMessage(...inputs: { account: Account; message: Uint8Array }[]): Promise<readonly { signedMessage?: Uint8Array; signature: Uint8Array }[]> };
+type SigningIn = { signIn(...inputs: SiwsInput[]): Promise<readonly { account?: Account; signedMessage: Uint8Array; signature: Uint8Array }[]> };
+const feature = <T,>(w: Wallet, key: string) => (w.features ? (w.features[key] as T | undefined) : undefined);
+const sameBytes = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((x, i) => x === b[i]);
+/** `detail`: what the error itself said, shown small under the sentence (a wallet's failures only) */
+type Trouble = { at: "google" | "email" | "code" | "wallet"; text: string; detail?: string } | null;
 
 export function SignInPrivy({ titleId, notice, offerTestWallet, onClose }: BodyProps) {
   const [step, setStep] = useState<"start" | "code">("start");
@@ -60,11 +69,9 @@ export function SignInPrivy({ titleId, notice, offerTestWallet, onClose }: BodyP
   const { sendCode, loginWithCode } = useLoginWithEmail();
   const { initOAuth } = useLoginWithOAuth();
   const { generateSiwsMessage, loginWithSiws } = useLoginWithSiws();
-  // the wallets in this browser: the sign-in service's entries where it has them (they come once its wallet frame
-  // has loaded), and before that the ones the page has heard from itself, which are known at once
-  const { wallets: listed } = useStandardWallets();
-  const announced = useSyncExternalStore(subscribeWallets, announcedWallets, noWallets);
-  const wallets: Wallet[] = [...(listed as unknown as Wallet[]), ...(announced as readonly Wallet[]).filter((a) => !listed.some((w) => w.name === a.name))];
+  // the wallets in this browser: the ones the page has heard from itself, known at once. They are the page's own
+  // references, and everything asked of a wallet goes to them.
+  const wallets = useSyncExternalStore(subscribeWallets, announcedWallets, noWallets);
   // (this body is only ever drawn in the browser, after a click: the page's own address and device can be read)
   const [here] = useState(() => ({ phone: looksLikePhone(navigator.userAgent, navigator.maxTouchPoints || 0), page: pageToOpen(window.location), origin: window.location.origin }));
   const rows = walletRows(wallets, here);
@@ -87,8 +94,12 @@ export function SignInPrivy({ titleId, notice, offerTestWallet, onClose }: BodyP
     [],
   );
 
-  /** one thing at a time. `act` is told when it is no longer the current attempt (the visitor stopped waiting for it). */
-  const run = async (what: Exclude<Busy, null>, at: NonNullable<Trouble>["at"], during: SignInStep, act: (gone: () => boolean) => Promise<void>, keepBusy = false, who?: () => WalletMoment) => {
+  /**
+   * One thing at a time. `act` is told when it is no longer the current attempt (the visitor stopped waiting for it).
+   * `who`, for a wallet: which one and what it was being asked for, and `also`: anything already tried that failed.
+   * A wallet's failure is said with what the error itself said under it, and the same goes to the console.
+   */
+  const run = async (what: Exclude<Busy, null>, at: NonNullable<Trouble>["at"], during: SignInStep, act: (gone: () => boolean) => Promise<void>, keepBusy = false, who?: () => WalletMoment & { also?: string }) => {
     if (acting.current) return;
     const mine = ++attempt.current;
     const gone = () => mine !== attempt.current;
@@ -101,7 +112,10 @@ export function SignInPrivy({ titleId, notice, offerTestWallet, onClose }: BodyP
     } catch (e) {
       if (gone()) return;
       failed = true;
-      setTrouble({ at, text: explainSignIn(e, during, who?.()) });
+      const w = who?.();
+      const detail = w ? [w.also, `while asked to ${w.during === "service" ? "sign in (the sign-in service)" : w.during}: ${errorDetails(e)}`].filter(Boolean).join(" · ") : undefined;
+      if (w) console.warn(`[abhaya sign-in] ${w.wallet}: ${detail}`);
+      setTrouble({ at, text: explainSignIn(e, during, w), detail });
     } finally {
       if (!gone()) {
         acting.current = false;
@@ -148,6 +162,8 @@ export function SignInPrivy({ titleId, notice, offerTestWallet, onClose }: BodyP
   const connect = (w: Wallet, name: string) => {
     // what the wallet is being asked for at this moment: said while it is awaited, and read if it fails
     let during: WalletMoment["during"] = "connect";
+    // a first way of asking that the wallet refused, kept for the Details line if the second fails too
+    let also: string | undefined;
     const now = (d: WalletMoment["during"]) => {
       during = d;
       setAsking(d);
@@ -158,27 +174,55 @@ export function SignInPrivy({ titleId, notice, offerTestWallet, onClose }: BodyP
       "wallet",
       "wallet",
       async (gone) => {
-        const connecting = w.features["standard:connect"] as Connecting | undefined;
-        const signing = w.features["solana:signMessage"] as Signing | undefined;
-        if (!connecting || !signing) throw new Error("not supported");
-        const account = (await connecting.connect()).accounts[0] ?? w.accounts[0];
+        const connecting = feature<Connecting>(w, "standard:connect");
+        if (!connecting || !feature<Signing>(w, "solana:signMessage")) throw new Error("not supported");
+        // 1. connect. A site the wallet already trusts is connected without a window; either way the wallet's own
+        //    list of accounts afterwards is what it will sign with.
+        const answer = await connecting.connect();
         // (the visitor stopped waiting: the wallet is asked for nothing more)
         if (gone()) return;
-        if (!account) throw new Error("the wallet shared no account");
-        // the wallet shows this message and signs it: that signature is the sign-in (no transaction, no fee)
+        const shared = [...(w.accounts ?? []), ...(answer?.accounts ?? [])];
+        const account = solanaAccount(shared);
+        if (!account) throw new Error(shared.length ? "no Solana account" : "the wallet shared no account");
+        // 2. the message to sign, with the sign-in service's nonce in it
         now("service");
         const message = await generateSiwsMessage({ address: account.address });
         if (gone()) return;
+        // 3. the wallet shows the message and signs it: that signature is the sign-in (no transaction, no fee)
         now("sign");
-        const [signed] = await signing.signMessage({ account, message: new TextEncoder().encode(message) });
+        const bytes = new TextEncoder().encode(message);
+        let signedText = message;
+        let signature: Uint8Array;
+        const asked = performance.now();
+        try {
+          const [signed] = (await feature<Signing>(w, "solana:signMessage")!.signMessage({ account, message: bytes })) ?? [];
+          if (!signed?.signature) throw new Error("the wallet returned no signature");
+          signature = signed.signature;
+          // (a wallet says which bytes it signed: if they are not the ones it was given, they are what was signed)
+          if (signed.signedMessage && !sameBytes(signed.signedMessage, bytes)) signedText = new TextDecoder().decode(signed.signedMessage);
+        } catch (e) {
+          // Refused without its owner being asked (Phantom does this to a sign-in message that fails its own check):
+          // ask the other way, where the wallet writes the message itself from the same fields.
+          const signingIn = feature<SigningIn>(w, "solana:signIn");
+          const fields = siwsInput(message);
+          if (gone() || !signingIn || !fields || !refusedWithoutAsking(e, performance.now() - asked)) throw e;
+          also = `signMessage was refused: ${errorDetails(e)}`;
+          console.warn(`[abhaya sign-in] ${name}: ${also}; asking with signIn`);
+          const [signed] = (await signingIn.signIn(fields)) ?? [];
+          if (!signed?.signature || !signed.signedMessage) throw new Error("the wallet returned no signature");
+          if (signed.account && signed.account.address !== account.address) throw new Error("signed with another account");
+          signature = signed.signature;
+          signedText = new TextDecoder().decode(signed.signedMessage);
+        }
         if (gone()) return;
+        // 4. the sign-in service checks the signature against the message and the address in it
         now("service");
-        await loginWithSiws({ message, signature: toBase64(signed.signature), walletClientType: w.name.toLowerCase() });
+        await loginWithSiws({ message: signedText, signature: toBase64(signature), walletClientType: w.name.toLowerCase() });
         if (gone()) return;
         setDone(true);
       },
       true,
-      () => ({ wallet: name, during }),
+      () => ({ wallet: name, during, also }),
     );
   };
 
@@ -364,6 +408,8 @@ export function SignInPrivy({ titleId, notice, offerTestWallet, onClose }: BodyP
           </div>
         )}
         <Problem>{trouble?.at === "wallet" ? trouble.text : null}</Problem>
+        {/* what the wallet's own error said, so that a report of this screen says what happened */}
+        {trouble?.at === "wallet" && trouble.detail && <p className="break-words font-mono text-[11px] leading-relaxed text-fg-3">Details: {trouble.detail}</p>}
         {offerTestWallet && (
           <Box onClick={testWallet} disabled={!idle}>
             {busy === "test" ? "Making a test wallet…" : "Use a test wallet kept in this browser"}
