@@ -20,12 +20,13 @@ import type { AccountState, Venue } from "@/lib/client/types";
 import { cx } from "@/lib/cx";
 import { ASSETS, type Asset } from "@/lib/engine/params";
 import type { Side } from "@/lib/engine/quote";
-import { left, lev, pct, pctSigned, price as fmtPrice, size as fmtSize, usd, usdSigned, when } from "@/lib/format";
+import { cents, left, lev, pct, pctSigned, price as fmtPrice, size as fmtSize, usd, usdSigned, when } from "@/lib/format";
 import { dayNote } from "@/lib/prices/legend";
 import { usePrices } from "@/lib/prices/store";
 import { CandleChart } from "./CandleChart";
 import { SideSwitch } from "./SideSwitch";
 import { useTicket } from "./useTicket";
+import { costPerDayMeans, fairlyPriced } from "@/lib/engine/quote";
 
 /** the leverages offered, of which those the market allows are shown */
 const PRESETS = [2, 5, 10, 20];
@@ -41,8 +42,9 @@ export function SimpleTradeView({ asset }: { asset: Asset }) {
   const t = useTicket(
     { asset, side, notional: put * leverage, leverage, protect, strike: null, expiry: null },
     { notional: (v) => setAmount(String(Math.max(1, Math.floor(v / leverage)))), leverage: (v) => setLeverage(presetAtMost(v)) },
+    { leverages: PRESETS },
   );
-  const { venue, px, plain, cap, q, w, buying, tooDear, dry, col, need, action, note } = t;
+  const { venue, px, plain, cap, q, w, buying, tooDear, dry, col, deposit, pay, action, note } = t;
   const prices = usePrices();
   const day = prices.day[asset];
   const change = day && px ? (px - day.open) / day.open : null;
@@ -64,8 +66,17 @@ export function SimpleTradeView({ asset }: { asset: Asset }) {
     ) : (
       "None is on offer right now. The position opens without it."
     )
+  ) : q?.unfair ? (
+    // (F9: the strikes that would do cost more than twice their value; the button offers the leverage fair protection allows)
+    `No fair protection for ${lev(leverage)} right now: the strikes on offer cost more than twice their value.`
+  ) : tooDear && q?.best && !fairlyPriced(q.best) ? (
+    "Not added: the strikes on offer cost more than twice their value right now."
   ) : tooDear && q?.best ? (
-    `Not added: right now it would cost ${pct(q.best.costPerDay, 2)} of the position a day.`
+    costPerDayMeans(q.best.market.series) ? (
+      `Not added: right now it would cost ${pct(q.best.costPerDay, 2)} of the position a day.`
+    ) : (
+      `Not added: right now it would cost ${usd(q.best.cost, true)}, ${q.best.contracts} contracts at ${cents(q.best.avgPrice)}, for ${left(q.best.left * 1000)}.`
+    )
   ) : q && w ? (
     "Nothing to protect at this leverage: the position is not liquidated within range."
   ) : q ? (
@@ -77,7 +88,9 @@ export function SimpleTradeView({ asset }: { asset: Asset }) {
   const liq = col ? (col.allowed ? (col.liquidation !== null ? fmtPrice(asset, col.liquidation) : "none in range") : "—") : "—";
   const other = !q ? null : buying ? q.without : w && w.contracts > 0 ? w : null;
   const liqOther = other && other.allowed && other.liquidation !== null ? `${fmtPrice(asset, other.liquidation)} ${buying ? "without protection" : "with protection"}` : buying && q && !q.without.allowed ? `not possible without protection (max ${lev(plain)})` : "";
-  const perDay = buying && w ? w.costPerDay * (q?.notional ?? 0) : null;
+  // per day only where a day means something (daily and weekly protection); a 10-minute contract is its total (F5)
+  const daily = !!w && costPerDayMeans(w.market.series);
+  const perDay = buying && w && daily ? w.costPerDay * (q?.notional ?? 0) : null;
 
   return (
     <div className="wrap grid gap-x-[clamp(32px,4.5vw,72px)] gap-y-10 pb-24 pt-7 lg:grid-cols-[minmax(0,1fr)_minmax(360px,420px)] lg:pt-8">
@@ -187,14 +200,23 @@ export function SimpleTradeView({ asset }: { asset: Asset }) {
         </div>
 
         <dl className="border-t border-rule-strong">
-          <Figure k="You pay now" sub={q ? `${usd(q.posted, true)} margin${buying && w ? ` + ${usd(w.cost, true)} protection` : ""} + ${usd(q.fee + q.spread + q.buffer, true)} fees and a buffer that stays yours` : "\u00a0"}>
-            {q ? usd(need, true) : !px ? <Skel w="5.2ch" /> : "—"}
+          {/* (what leaves the wallet, to the cent: the transaction deposits exactly this, and the parts under it sum to it.
+               lib/engine/money, E2E run 3 F1) */}
+          <Figure
+            k="You pay now"
+            sub={
+              pay
+                ? `${usd(pay.margin, true)} margin${pay.protection > 0 ? ` + ${usd(pay.protection, true)} protection` : ""} + ${usd(pay.costs, true)} fees and a buffer that stays yours${pay.fromAccount > 0 ? ` − ${usd(pay.fromAccount, true)} already in your account` : ""}`
+                : "\u00a0"
+            }
+          >
+            {q && pay ? usd(deposit, true) : !px ? <Skel w="5.2ch" /> : "—"}
           </Figure>
           <Figure k="Liquidation price" sub={liqOther || "\u00a0"}>
             {!px ? <Skel w="4.4ch" wave={1} /> : liq}
           </Figure>
-          <Figure k="Protection cost" sub={buying && w ? `${pct(w.costPerDay, 2)} of the position a day, for ${left(w.left * 1000)}` : "\u00a0"}>
-            {perDay !== null ? `${usd(perDay, true)} a day` : !px && protect ? <Skel w="8ch" wave={2} /> : "—"}
+          <Figure k="Protection cost" sub={buying && w ? (daily ? `${pct(w.costPerDay, 2)} of the position a day, for ${left(w.left * 1000)}` : `${w.contracts} contracts at ${cents(w.avgPrice)} each, for ${left(w.left * 1000)}`) : "\u00a0"}>
+            {perDay !== null ? `${usd(perDay, true)} a day` : buying && w ? usd(w.cost, true) : !px && protect ? <Skel w="8ch" wave={2} /> : "—"}
           </Figure>
         </dl>
 

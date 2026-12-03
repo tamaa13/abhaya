@@ -17,6 +17,7 @@ import { depth, take, topOf, walk, type Level, type OutcomeMarket } from "@/lib/
 import { liquidationPrice, margin, type Portfolio } from "./margin";
 import { yesFairValue } from "./model";
 import { ASSET_INFO, BUFFER, COST_CAP, DAY_S, plainCap, protectedCap, type Asset } from "./params";
+import { payOf, type Pay } from "./money";
 
 export type Side = "long" | "short";
 
@@ -49,6 +50,9 @@ export type Protection = Column & {
   contracts: number;
   /** model value of one contract now */
   fair: number;
+  /** what one contract costs on the book (on average for `contracts`, else the best ask) over its model value: at most
+   *  FAIR_MULTIPLE is fairly priced (E2E run 3, F9) */
+  markup: number;
   /** what the book charges for `contracts`: total, and per contract on average */
   cost: number;
   avgPrice: number;
@@ -105,14 +109,34 @@ export type Quote = {
   best: Protection | null;
   /** strikes are listed but none has anything on offer (their books hold no live ask): protection cannot be bought right now */
   dry: boolean;
-  /** USDC this order takes: posted margin + buffer + fee + spread (+ protection) */
+  /** protection is needed for this leverage and is on offer, but only at more than FAIR_MULTIPLE times its value: the
+   *  ticket says so and offers `fairMaxLeverage` instead of buying it (a strike picked by hand is still bought) */
+  unfair: boolean;
+  /** the most leverage this order can have with fairly priced protection (the plain limit when there is none) */
+  fairMaxLeverage: number;
+  /** USDC this order takes: posted margin + buffer + fee + spread (+ protection), in whole cents (lib/engine/money) */
   need: { without: number; with: number };
-  /** of which from the wallet, after what is already free in the margin account */
+  /** of which from the wallet, after what is already free in the margin account: what the transaction deposits */
   deposit: { without: number; with: number };
+  /** the same, part by part, each in whole cents: what the ticket lists, summing to `need` and to `deposit` */
+  pay: { without: Pay; with: Pay };
 };
 
 const EPS = 1e-9;
 export const PROTECT_SERIES: readonly ExpirySeries[] = ["protect-daily", "protect-weekly", "demo-10m"];
+/**
+ * A strike is fairly priced when the book asks at most this many times its model value. The program's outcome tick
+ * is a fixed 1¢ (OUTCOME_TICK_E6), so a contract worth 0.003¢ can only be sold at the 1¢ floor, some 300 times its
+ * value: the ticket never buys that by itself (E2E run 3, F9). With the floor, "fair" means a model value of 0.5¢ or more.
+ */
+export const FAIR_MULTIPLE = 2;
+export const fairlyPriced = (o: Protection) => o.markup <= FAIR_MULTIPLE + 1e-9;
+/**
+ * Whether a cost per day says anything about protection of this series: only for the daily and the weekly. A
+ * 10-minute contract's cost "per day" reads as hundreds of percent and means nothing (E2E run 3, F5); it is shown as
+ * its total and its price per contract.
+ */
+export const costPerDayMeans = (series: ExpirySeries) => series === "protect-daily" || series === "protect-weekly";
 
 /** the keeper renews protection in the last tenth of its period (at least two minutes): bots/README.md, "Auto-roll" */
 /** the keeper renews a leg inside the last min(6 h, life / 4) before it ends (program INTERFACE v0.5); life is taken as one period of its series */
@@ -158,7 +182,9 @@ export function quote(t: TicketInput, account: AccountState, v: Venue): Quote | 
    * less than what leaves the account in cash (the fee and the protection's price): the program requires the account's
    * cash to stay at zero or above, whatever the contracts it holds are worth
    */
-  const depositFor = (cost: number) => Math.max(0, posted + buffer + fee + spread + cost - freeBefore, fee + cost - Math.max(0, account.collateral));
+  // (in whole cents, by the one rule the ticket shows and the transaction deposits: lib/engine/money, E2E run 3 F1)
+  const payFor = (cost: number): Pay => payOf({ posted, cost, costs: buffer + fee + spread, free: freeBefore, cashFloor: fee + cost - Math.max(0, account.collateral) });
+  const depositFor = (cost: number) => payFor(cost).deposit;
   /** collateral after the order: what is there, plus the deposit, less the fee and the protection's cost */
   const collateralAfter = (cost: number) => account.collateral + depositFor(cost) - fee - cost;
 
@@ -264,13 +290,15 @@ export function quote(t: TicketInput, account: AccountState, v: Venue): Quote | 
     }
     const fill = take(asks, contracts);
     const left = m.expiry - v.now;
+    const fairOne = yesFairValue({ spot: price, strike: m.strike, sigma: v.sigma[t.asset], tauSeconds: Math.max(0, left), side: m.side });
     const col = column(after(m, contracts), fill.cost);
     return {
       ...col,
       maxLeverage: Math.min(col.maxLeverage, protectedCap(P)),
       market: m,
       contracts,
-      fair: yesFairValue({ spot: price, strike: m.strike, sigma: v.sigma[t.asset], tauSeconds: Math.max(0, left), side: m.side }),
+      fair: fairOne,
+      markup: fairOne > 1e-12 ? (fill.filled > 0 ? fill.cost / fill.filled : (asks[0]?.price ?? Infinity)) / fairOne : Infinity,
       cost: fill.cost,
       avgPrice: fill.filled > 0 ? fill.cost / fill.filled : 0,
       fills: walk(asks, contracts),
@@ -295,18 +323,24 @@ export function quote(t: TicketInput, account: AccountState, v: Venue): Quote | 
   const offered = options.filter((o) => o.available > EPS);
   const usable = offered.filter((o) => o.allowed && o.fillable && o.contracts > 0);
   const byCost = (x: Protection, y: Protection) => x.cost - y.cost;
-  // the cheapest that reaches the room target; failing that, the one that leaves the most room
-  const best = usable.filter((o) => o.reached).sort(byCost)[0] ?? [...usable].sort((x, y) => (y.room ?? 0) - (x.room ?? 0))[0] ?? offered.filter((o) => o.allowed).sort(byCost)[0] ?? offered[0] ?? null;
+  // the cheapest that reaches the room target; failing that, the one that leaves the most room. Fairly priced strikes
+  // first (F9): an overpriced one is only "what it would take", never the default.
+  const pick = (pool: Protection[]) => pool.filter((o) => o.reached).sort(byCost)[0] ?? [...pool].sort((x, y) => (y.room ?? 0) - (x.room ?? 0))[0] ?? null;
+  const fairUsable = usable.filter(fairlyPriced);
+  const best = pick(fairUsable) ?? pick(usable) ?? offered.filter((o) => o.allowed).sort(byCost)[0] ?? offered[0] ?? null;
   // In force: the strike picked by hand; else the best one, if it reaches the target at no more than the cost cap.
   // Past the plain limit the order exists only with protection, so there the best one is in force whatever it costs
   // (as long as it makes the order admissible and can be bought): the ticket shows its price, and another strike
   // can be picked.
   const mandatory = t.leverage > plainCap(P) + 1e-9;
-  const byDefault = best && best.fillable && best.contracts > 0 && (mandatory ? best.allowed : best.reached && best.costPerDay <= COST_CAP + 1e-12) ? best : null;
+  const byDefault = best && best.fillable && best.contracts > 0 && fairlyPriced(best) && (mandatory ? best.allowed : best.reached && best.costPerDay <= COST_CAP + 1e-12) ? best : null;
+  // the most leverage fairly priced protection allows this order (a strike's maxLeverage is what its margin allows)
+  const fairMaxLeverage = Math.max(plainCap(P), ...offered.filter((o) => fairlyPriced(o) && o.fillable && o.contracts > 0).map((o) => Math.floor(Math.min(o.maxLeverage, protectedCap(P)) * 2 + 1e-9) / 2));
+  const unfair = mandatory && !byDefault && usable.length > 0 && fairUsable.length === 0;
   const chosen = offered.find((o) => o.market.strike === t.strike) ?? byDefault;
 
-  const needWithout = posted + buffer + fee + spread;
-  const needWith = needWithout + (chosen?.cost ?? 0);
+  const payWithout = payFor(0);
+  const payWith = payFor(chosen?.cost ?? 0);
   return {
     asset: t.asset,
     side: t.side,
@@ -329,8 +363,11 @@ export function quote(t: TicketInput, account: AccountState, v: Venue): Quote | 
     with: chosen,
     best,
     dry: options.length > 0 && offered.length === 0,
-    need: { without: needWithout, with: needWith },
-    deposit: { without: depositFor(0), with: depositFor(chosen?.cost ?? 0) },
+    unfair,
+    fairMaxLeverage,
+    need: { without: payWithout.total, with: payWith.total },
+    deposit: { without: payWithout.deposit, with: payWith.deposit },
+    pay: { without: payWithout, with: payWith },
   };
 }
 

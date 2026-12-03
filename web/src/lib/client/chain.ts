@@ -27,6 +27,7 @@ import { getSigner } from "@/lib/session";
 import type { Book, OutcomeMarket } from "@/lib/venue/sim";
 import { EMPTY_ACCOUNT, type AbhayaClient, type AccountEvent, type AccountState, type EventKind, type OpenOrder, type OutcomeOrder, type Receipt, type Venue } from "./types";
 import { health, protectionOf, summarize, type Health } from "./view";
+import { upCents } from "@/lib/engine/money";
 
 export const FAUCET_AMOUNT = 1000;
 // How often the chain is read. Every read costs the RPC plan this runs on (a program-account scan ten credits, any
@@ -633,7 +634,8 @@ function marginFor(risk: Record<Asset, AssetRisk>, extraMarkets: PublicKey[], ex
   return marginAccounts(markets, [...assets].map((a) => risk[a].oracle), makers);
 }
 
-const cents = (x: number) => Math.ceil(x * 100 - 1e-9) / 100;
+// (the deposit is already whole cents from the quote; the one rule of lib/engine/money keeps it so: E2E run 3, F1)
+const cents = upCents;
 
 async function doFaucet(): Promise<Receipt> {
   const sig = await send("The faucet", async (c) => (state.user ? [await faucet(c, FAUCET_AMOUNT)] : [await initUser(c), await faucet(c, FAUCET_AMOUNT)]));

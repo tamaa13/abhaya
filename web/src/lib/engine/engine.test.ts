@@ -10,6 +10,7 @@ import * as engine from "./margin";
 import * as model from "./model";
 import { BUFFER, COST_CAP, marginParams, plainCap, protectedCap } from "./params";
 import { payoff, quote } from "./quote";
+import { payOf } from "./money";
 
 const NOW = 1_796_220_000; // 2 Dec 2026 13:20 UTC
 const SIGMA = { SOL: 0.737, BTC: 0.582 };
@@ -81,7 +82,9 @@ for (const side of ["long", "short"] as const) {
     assert.equal(w.fills.reduce((s, l) => s + l.size, 0), w.contracts);
     // a fresh account pays everything from the wallet: margin, the price-move buffer, fee, spread, protection
     assert.ok(close(q.buffer, BUFFER * q.notional));
-    assert.ok(close(q.deposit.with, q.posted + q.buffer + q.fee + q.spread + w.cost));
+    // what leaves the wallet is the sum of the parts in whole cents (lib/engine/money, E2E run 3 F1): at most 3¢ over the float sum
+    assert.equal(q.deposit.with, q.pay.with.total);
+    assert.ok(q.deposit.with >= q.posted + q.buffer + q.fee + q.spread + w.cost - 1e-9 && q.deposit.with <= q.posted + q.buffer + q.fee + q.spread + w.cost + 0.03 + 1e-9);
     // one contract fewer does not reach the room target: the count is the fewest
     const fewer = quote({ asset: "SOL", side, notional: 500, leverage: 10, expiry: w.market.expiry, strike: w.market.strike }, EMPTY_ACCOUNT, v)!.with!;
     assert.equal(fewer.contracts, w.contracts);
@@ -143,7 +146,8 @@ test("account summary: equity counts legs at min(model, bid); maintenance equity
   const w = (q.with ?? q.best)!;
   const account: AccountState = {
     ...EMPTY_ACCOUNT,
-    collateral: q.posted + q.buffer + q.spread,
+    // (what the order leaves in the account: the deposit, in whole cents, less the fee and the protection's price)
+    collateral: payOf({ posted: q.posted, cost: w.cost, costs: q.buffer + q.fee + q.spread, free: 0, cashFloor: 0 }).deposit - q.fee - w.cost,
     perps: { SOL: { asset: "SOL", size: q.size, entry: q.entry, openedAt: 0, bareLiquidation: null } },
     legs: [{ market: w.market, qty: w.contracts, cost: w.cost, openedAt: 0 }],
   };
@@ -159,7 +163,10 @@ test("10 Oct 2025: the bare 10x SOL long is liquidated at 20:59 UTC; the ticket'
   const n = night("SOL");
   assert.equal(n.price, 205.44);
   // the closed form for a bare long: equity m + q(S - S0) meets maintenance 0.05 q S, with m = (1/L + buffer) of the position
-  assert.ok(close(n.quote.without.liquidation!, (205.44 * (1 - 1 / 10 - BUFFER)) / 0.95, 1e-6), "S0 (1 - 1/L - buffer) / 0.95");
+  // (the deposit is whole cents, up to 3¢ over the float sum: the account holds that much more, and the price is at most that much lower)
+  const closed = (205.44 * (1 - 1 / 10 - BUFFER)) / 0.95;
+  const slack = 0.03 / (0.95 * n.quote.size);
+  assert.ok(n.quote.without.liquidation! <= closed + 1e-9 && n.quote.without.liquidation! >= closed - slack, "S0 (1 - 1/L - buffer) / 0.95, less the deposit's cents");
   assert.ok(n.bare.liquidated);
   assert.equal(new Date(n.bars[n.bare.liquidated!.i].t).toISOString(), "2025-10-10T20:59:00.000Z");
   assert.equal(n.low.price, 176.85);
@@ -229,23 +236,39 @@ test("ticket: the deposit never leaves the account short of cash, whatever the c
   assert.ok(q.deposit.without >= q.need.without - summarize(held, v).free - 1e-9);
 });
 
-test("ticket: past the plain limit protection is not optional: the default strike is in force whatever it costs", () => {
+test("ticket: past the plain limit protection is not optional: a fairly priced default is in force; an overpriced one is not bought by itself", () => {
   // a venue where protection is dear: at 10x it is not pre-selected (over 1% of the position a day)
   const v = venue(72.4);
   const dear = { ...v, book: (m: Parameters<typeof v.book>[0]) => ({ ...v.book(m), asks: v.book(m).asks.map((l) => ({ ...l, price: Math.min(0.99, l.price * 12) })) }) };
   const q10 = quote({ asset: "SOL", side: "long", notional: 500, leverage: 10, expiry: null, strike: null }, EMPTY_ACCOUNT, dear)!;
   assert.ok(q10.best && q10.best.costPerDay > COST_CAP);
   assert.equal(q10.with, null, "at the plain limit a dear protection is offered, not pre-selected");
-  // at 15x the order only exists with protection: the best strike is in force, at its real price
+  // at 15x the order only exists with protection. Fairly priced (the venue as it is), the best strike is in force
+  const f15 = quote({ asset: "SOL", side: "long", notional: 500, leverage: 15, expiry: null, strike: null }, EMPTY_ACCOUNT, v)!;
+  assert.ok(f15.with, "past the plain limit a fairly priced protection is in force by default");
+  assert.equal(f15.with!.allowed, true);
+  assert.ok(f15.with!.cost > 0 && f15.need.with > f15.need.without);
+  assert.equal(f15.unfair, false);
+  // at twelve times its value it is not bought by itself (E2E run 3, F9: never a silent overpay): the quote says why,
+  // and what fairly priced protection allows (here none: the plain limit)
   const q15 = quote({ asset: "SOL", side: "long", notional: 500, leverage: 15, expiry: null, strike: null }, EMPTY_ACCOUNT, dear)!;
-  assert.ok(q15.with, "past the plain limit a protection is in force by default");
-  assert.equal(q15.with!.allowed, true);
-  assert.ok(q15.with!.cost > 0 && q15.need.with > q15.need.without);
-  // an account with funds already free would pass the margin check at 15x without protection: the quote still puts
-  // protection in force, so what the ticket sends is the protected order
+  assert.equal(q15.with, null, "no overpriced protection in force by default");
+  assert.equal(q15.unfair, true);
+  assert.equal(q15.fairMaxLeverage, 10);
+  // picked by hand it is bought, at its real price
+  const s15 = q15.options.find((o) => o.allowed && o.contracts > 0)!;
+  const p15 = quote({ asset: "SOL", side: "long", notional: 500, leverage: 15, expiry: s15.market.expiry, strike: s15.market.strike }, EMPTY_ACCOUNT, dear)!;
+  assert.ok(p15.with && p15.with.contracts > 0 && p15.with.cost > 0 && p15.need.with > p15.need.without);
+  // an account with funds already free would pass the margin check at 15x without protection: still no protection
+  // is put in force at that price, and the quote says why, so the ticket offers less leverage and sends nothing
+  // unprotected above the plain limit (R2-1)
   const rich: AccountState = { ...EMPTY_ACCOUNT, collateral: 300 };
   const r15 = quote({ asset: "SOL", side: "long", notional: 500, leverage: 15, expiry: null, strike: null }, rich, dear)!;
-  assert.ok(r15.with && r15.with.contracts > 0);
+  assert.equal(r15.with, null);
+  assert.equal(r15.unfair, true);
+  // fairly priced, the rich account gets its protection in force as before
+  const rf15 = quote({ asset: "SOL", side: "long", notional: 500, leverage: 15, expiry: null, strike: null }, rich, v)!;
+  assert.ok(rf15.with && rf15.with.contracts > 0);
   // with nothing on offer there is nothing to put in force (the ticket then refuses to send above the limit)
   const empty = { ...v, book: (m: Parameters<typeof v.book>[0]) => ({ ...v.book(m), asks: [] }) };
   assert.equal(quote({ asset: "SOL", side: "long", notional: 500, leverage: 15, expiry: null, strike: null }, rich, empty)!.with, null);
