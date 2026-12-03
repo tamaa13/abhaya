@@ -3,8 +3,10 @@
 // its size and the running total, with a depth bar tinted faintly in its side's direction colour (asks down, bids up;
 // the only colour, as on Agate's Pro). A click on a level hands its price to the ticket. Expired quotes are already
 // out of the book the venue gives (program v0.5 "live book"). Each side always has `rows` rows, from the first paint:
-// bars (components/ui/Loading) until the book is read, blank rows below its levels, so data arriving never changes
-// a height. The bars sit in rows built like the real ones (a line of text each), so they are exactly as tall.
+// bars (components/ui/Loading) until the book is read, so data arriving never changes a height. It reads like a book:
+// the asks stack up against the spread with "Asks" right under them, the bids hang from the spread with "Bids" right
+// over them, and the blank rows are at the outer ends (above the asks, below the bids). The two labels sit against
+// the spread line, so they never move. The bars sit in rows built like the real ones, so they are exactly as tall.
 
 import { Label } from "@/components/ui";
 import { Skel, SrStatus } from "@/components/ui/Loading";
@@ -43,7 +45,7 @@ export function OrderBook({ asset, book, rows = 10, mine = [], totalIn = "asset"
     return (
       <div className="relative">
         {side === "ask" ? [...pads, ...real] : [...real, ...pads]}
-        {!loading && !real.length && <p className="absolute inset-x-0 top-0 py-[3px] text-[13px] text-fg-3">{empty}</p>}
+        {!loading && !real.length && <p className={cx("absolute inset-x-0 py-[3px] text-[13px] text-fg-3", side === "ask" ? "bottom-0" : "top-0")}>{empty}</p>}
       </div>
     );
   };
@@ -75,16 +77,16 @@ export function OrderBook({ asset, book, rows = 10, mine = [], totalIn = "asset"
         </button>
       </div>
       <div className="relative isolate">
-        <Label className="block pb-1">Asks</Label>
         {sideOf(asks, "ask", "No asks on the book.")}
-        <div className="my-1.5 flex items-baseline justify-between border-y border-rule py-1.5 text-[13px] tabular">
+        <Label className="block pt-1">Asks</Label>
+        <div className="my-1 flex items-baseline justify-between border-y border-rule py-1.5 text-[13px] tabular">
           <Label>Spread</Label>
           <span className="text-fg-2">
             {d.spread != null ? `${fmtPrice(asset, d.spread)} · ${d.spreadBps!.toFixed(1)} bps` : loading ? <Skel w="10ch" /> : "—"}
           </span>
         </div>
+        <Label className="block pb-1">Bids</Label>
         {sideOf(d.bids, "bid", "No bids on the book.")}
-        <Label className="block pt-1">Bids</Label>
         {loading && <SrStatus>Loading the order book</SrStatus>}
       </div>
     </div>
