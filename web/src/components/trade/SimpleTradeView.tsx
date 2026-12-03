@@ -1,6 +1,7 @@
 "use client";
 // Trade, the Simple way (lib/mode.ts; a first visit lands here): the price and how it has moved today, a plain
-// chart with both liquidation prices on it, a short ticket, and the open positions as cards.
+// chart of 15-minute candles with the order's two liquidation prices named on it, a short ticket, and the open
+// positions as cards.
 //
 // The ticket asks three things: long or short, how much to put in, and how many times over. Protect is on to begin
 // with and chooses its own contract (the ticket's default strike and the nearest term; the Pro view lets the reader
@@ -101,9 +102,13 @@ export function SimpleTradeView({ asset }: { asset: Asset }) {
         <div className="max-lg:order-2 max-lg:-mt-4 lg:mt-7">
           <Rule strong />
           <div className="mt-4">
-            <CandleChart asset={asset} levels={t.levels} band={t.band} fixed="15m" crosshair={false} levelsMode="always" explore={false} />
+            {/* (the price has the plot's height; a liquidation level beyond it is named at the edge it lies beyond, and
+                the switch over the chart brings both into the scale) */}
+            <CandleChart asset={asset} levels={t.levels} band={t.band} fixed="15m" crosshair={false} explore={false} />
           </div>
-          <p className="mt-4 max-w-[62ch] text-[14px] leading-snug text-fg-2">The two dashed lines are where this order would be liquidated: without protection, and with it. The band between them is the room protection buys.</p>
+          <p className="mt-4 max-w-[62ch] text-[14px] leading-snug text-fg-2">
+            The two liquidation prices of this order, without protection and with it, are named at the edge of the chart when they lie beyond it. “Show liquidation levels” brings both into view, with the room protection buys between them.
+          </p>
         </div>
         <div className="max-lg:order-4">
           <Positions account={t.account} venue={venue} summary={t.summary} signedIn={t.session.status === "in"} />

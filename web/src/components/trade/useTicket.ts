@@ -27,8 +27,15 @@ export type TicketState = {
 };
 export type TicketAction = { label: string; onClick?: () => void; disabled?: boolean; hint?: string };
 
-/** `set`: how the action changes the ticket when what stands in the way is its size or its leverage */
-export function useTicket(t: TicketState, set: { notional(v: number): void; leverage(v: number): void }) {
+/** the order the button sends: what `client.open` takes */
+export type TicketOrder = Parameters<typeof client.open>[0];
+
+/**
+ * `set`: how the action changes the ticket when what stands in the way is its size or its leverage.
+ * `opts.send`: another way to send the order when the button is pressed (the Pro ticket's, which adds an expiry and
+ * its own auto-renew ceiling); everything before the sending, and what the button says, stays the same.
+ */
+export function useTicket(t: TicketState, set: { notional(v: number): void; leverage(v: number): void }, opts?: { send?: (o: TicketOrder) => Promise<{ text: string }> }) {
   const venue = useVenue();
   const session = useSession();
   const account = useAccount();
@@ -72,14 +79,15 @@ export function useTicket(t: TicketState, set: { notional(v: number): void; leve
     setBusy(true);
     setNote(null);
     try {
-      const r = await client.open({
+      const order: TicketOrder = {
         asset,
         side,
         size: q.size,
         limit: q.perpLimit ?? q.price,
         deposit,
         protect: buying && w ? { market: w.market, contracts: w.contracts, limit: w.limit ?? 0.99 } : null,
-      });
+      };
+      const r = await (opts?.send ? opts.send(order) : client.open(order));
       setNote({ tone: "ok", text: `${r.text}.`, link: true });
     } catch (e) {
       setNote({ tone: "bad", text: e instanceof Error ? e.message : "The order did not go through." });
