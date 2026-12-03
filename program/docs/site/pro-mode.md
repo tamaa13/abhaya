@@ -9,13 +9,13 @@ code:
   - program/programs/abhaya/src/instructions/trade.rs
 ---
 
-Trade has two views of the same account: **Simple** (size, leverage and a Protect switch) and **Pro**. Switch between them with **Simple / Pro** in the header; the app remembers your choice. Positions, orders and protection are the same in both.
+Trade has two views of the same account: **Simple** (size, leverage and a Protect switch) and **Pro**. Switch between them with **Simple / Pro** at the right of the SOL-PERP / BTC-PERP row on Trade; the app remembers your choice. Positions, orders and protection are the same in both.
 
 ## The screen
 
 | Part | What it shows |
 |---|---|
-| Header | The oracle price the program margins at, the best bid and ask, the spread in basis points, this hour's funding rate and the time to the next funding |
+| Price line | The oracle price the program margins at, the best bid and ask, the spread in basis points, this hour's funding rate and the time to the next funding |
 | Chart | The same chart as Simple, with your position's liquidation price with protection and without it |
 | Order book | Asks above the spread, bids below, each with its size and the running total (in the asset or in USD). A dot marks your own orders. Click a level to put its price in the ticket |
 | Trades | The latest fills on this perp, read from the program's own `Fill` events. Buy or Sell is the side that took liquidity |
@@ -37,7 +37,7 @@ Colour only ever says direction (bids and buys in one colour, asks and sells in 
 | **Post-only** (limit) | The order only rests. If it would trade at once, the program refuses it |
 | **Order expiry** | None, 1 min, 5 min, 1 h or 1 day. See below |
 | **Protect** (market) | The protection's expiry, then its strike from the listed ladder, each with the contracts it takes, its cost and its cost per day |
-| **Auto-renew** | The keeper renews the protection before it ends, at no more than the cap per renewal. The cap starts at three times today's cost, and never under $5 |
+| **Auto-renew** | The keeper renews the protection before it ends, at no more than the cap per renewal. The cap starts at three times what the protection cost, and never under $5. The rule is the same as Simple's: if you switched auto-renew off for this protection while its position was open, adding to it keeps it off, unless you type a cap here |
 
 The summary under the fields depends on the order:
 - **Market:** notional, entry from the book, margin and liquidation without and with protection, the protection's contracts and cost, fee and spread, and what comes from your wallet.

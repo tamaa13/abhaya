@@ -33,7 +33,7 @@ On **Trade → SOL-PERP**, in **Simple** (what Trade opens with):
    - **Protection cost** a day.
 5. Press **Open long with protection**. One signature, one transaction: it deposits what the order needs, buys the protection, opens the perp and switches auto-renew on with a cap.
 
-The **Simple / Pro** switch in the header changes the screen to [Pro](/docs/pro-mode): there you pick the strike and the expiry yourself, set any leverage up to the cap with a slider, place limit orders that rest on the book, and see the book, the trades and your open orders.
+The **Simple / Pro** switch, at the right of the SOL-PERP / BTC-PERP row on Trade, changes the screen to [Pro](/docs/pro-mode): there you pick the strike and the expiry yourself, set any leverage up to the cap with a slider, place limit orders that rest on the book, and see the book, the trades and your open orders.
 
 A real run on devnet (3 Dec 2026, E2E run 1) with 1,000 USDC at 15x, a leverage you set with Pro's slider: the ticket showed margin $100.00 without and $63.73 with protection. The program's `ProtectedOpened` event recorded 99.998804 and 63.729805 ([tx](https://explorer.solana.com/tx/2eF5EXC8kyTni2rwLGNKCHSCJUDMHigM1ByYtVe26SdxCoG4Vzy58nFgcARwwf4D1Zsorz7eLMj6eyeKSJhNJPn6?cluster=devnet)).
 
