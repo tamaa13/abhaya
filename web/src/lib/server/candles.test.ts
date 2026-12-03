@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Candle } from "@/lib/prices/timeframes";
-import { WANT, candleSources, fromLine, usable } from "./candles";
+import { SET_ASIDE_MS, WANT, askOrder, candleSources, firstAnswer, fromLine, sameAsk, usable } from "./candles";
 
 const H = 3600_000;
 const NOW = Date.UTC(2026, 11, 3, 3, 30);
@@ -121,4 +121,77 @@ test("an answer is used only if it is fit: a newest page must have a run of cand
   assert.equal(usable(run(400, NOW - 10 * H, m15), "15m", NOW, NOW).length, 300);
   // an older page may be empty: the history starts there
   assert.deepEqual(usable([], "1D", 1590000000000, NOW), []);
+});
+
+test("a size is never left with nobody to ask: sources set aside after a failure are asked last, not never", () => {
+  const tiers = [["Coinbase", "Binance", "Mirror"], ["CoinGecko", "DefiLlama"]];
+  // nothing has failed: the exchanges together, then the feeds
+  assert.deepEqual(askOrder(tiers, () => false), [["Coinbase", "Binance", "Mirror"], ["CoinGecko", "DefiLlama"]]);
+  // Binance was refused a moment ago: it waits, behind everyone else
+  assert.deepEqual(askOrder(tiers, (s) => s === "Binance"), [["Coinbase", "Mirror"], ["CoinGecko", "DefiLlama"], ["Binance"]]);
+  // 1-minute candles where the app is hosted: only Coinbase has them, and Coinbase has just failed once.
+  // (Before, it was skipped for five minutes and the size went dark.) It is asked all the same.
+  const hosted = [["Coinbase"], [] as string[]];
+  assert.deepEqual(askOrder(hosted, () => true), [["Coinbase"]]);
+  // everything has failed: everything is asked, in its usual order
+  assert.deepEqual(askOrder(tiers, () => true), tiers);
+  assert.ok(SET_ASIDE_MS <= 60_000, "a failed source is not set aside for longer than an answer is kept");
+});
+
+test("Coinbase's 4-hour candles survive its second page failing: the first page alone still makes them", async () => {
+  const start = Date.UTC(2026, 11, 1, 0);
+  const hour = (k: number): number[] => [(start + k * H) / 1000, 99, 102, 100, 101, 10];
+  const newer = Array.from({ length: 300 }, (_, k) => hour(k)).reverse();
+  let calls = 0;
+  const up = upstream((url) => {
+    calls += 1;
+    if (url.includes("start=")) throw new Error("HTTP 429");
+    return newer;
+  });
+  const out = (await named(up.sources, "Coinbase").read("SOL", "4h", null)) as Candle[];
+  assert.equal(calls, 2);
+  assert.equal(out.length, 75);
+});
+
+test("the route repeats what it was asked, and the page checks it: asset, size and page", () => {
+  const ask = { asset: "SOL" as const, tf: "4h" as const, before: null };
+  assert.ok(sameAsk({ asset: "SOL", tf: "4h", before: null }, ask));
+  assert.ok(sameAsk({ asset: "SOL", tf: "4h" }, ask));
+  assert.ok(!sameAsk({ asset: "SOL", tf: "1h", before: null }, ask));
+  assert.ok(!sameAsk({ asset: "BTC", tf: "4h", before: null }, ask));
+  assert.ok(!sameAsk({ asset: "SOL", tf: "4h", before: 1796000000000 }, ask));
+  assert.ok(!sameAsk(null, ask));
+});
+
+test("a source that hangs does not hold the others back: the next ones are asked after a short wait, and the first good answer wins", async () => {
+  const after = <T,>(ms: number, v: T) => new Promise<T>((r) => setTimeout(() => r(v), ms));
+  const never = () => new Promise<string>(() => {});
+  const fail = (ms: number) => new Promise<string>((_, reject) => setTimeout(() => reject(new Error("refused")), ms));
+  const asked: string[] = [];
+  const ask = (plan: Record<string, () => Promise<string>>) => (s: string) => {
+    asked.push(s);
+    return plan[s]();
+  };
+  // the exchanges answer at once: the feeds are never asked
+  asked.length = 0;
+  assert.equal(await firstAnswer([["exchange"], ["feed"]], ask({ exchange: () => after(5, "candles"), feed: () => after(1, "prices") }), 40), "candles");
+  assert.deepEqual(asked, ["exchange"]);
+  // the exchange hangs: the feed is asked after the wait, and its answer is used
+  asked.length = 0;
+  const t0 = Date.now();
+  assert.equal(await firstAnswer([["exchange"], ["feed"]], ask({ exchange: never, feed: () => after(5, "prices") }), 40), "prices");
+  assert.deepEqual(asked, ["exchange", "feed"]);
+  assert.ok(Date.now() - t0 < 400);
+  // the exchange is refused at once: the feed is asked at once, without the wait
+  asked.length = 0;
+  const t1 = Date.now();
+  assert.equal(await firstAnswer([["exchange"], ["feed"]], ask({ exchange: () => fail(1), feed: () => after(5, "prices") }), 5000), "prices");
+  assert.ok(Date.now() - t1 < 1000);
+  // slow but good beats a hedge that fails: the first GOOD answer wins
+  assert.equal(await firstAnswer([["exchange"], ["feed"]], ask({ exchange: () => after(60, "candles"), feed: () => fail(1) }), 10), "candles");
+  // within a group, one failure is not the group's
+  assert.equal(await firstAnswer([["a", "b"]], ask({ a: () => fail(1), b: () => after(10, "b's") }), 40), "b's");
+  // everyone fails, or there is no one to ask: null, not a hang
+  assert.equal(await firstAnswer([["a"], ["b"]], ask({ a: () => fail(1), b: () => fail(20) }), 5), null);
+  assert.equal(await firstAnswer([], ask({}), 5), null);
 });
