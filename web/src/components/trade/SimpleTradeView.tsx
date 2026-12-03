@@ -24,7 +24,6 @@ import { dayNote } from "@/lib/prices/legend";
 import { usePrices } from "@/lib/prices/store";
 import { CandleChart } from "./CandleChart";
 import { SideSwitch } from "./SideSwitch";
-import { AssetTabs } from "./TradeShell";
 import { useTicket } from "./useTicket";
 
 /** the leverages offered, of which those the market allows are shown */
@@ -80,21 +79,20 @@ export function SimpleTradeView({ asset }: { asset: Asset }) {
   const perDay = buying && w ? w.costPerDay * (q?.notional ?? 0) : null;
 
   return (
-    <div className="wrap grid gap-x-[clamp(32px,4.5vw,72px)] gap-y-10 pb-24 pt-8 lg:grid-cols-[minmax(0,1fr)_minmax(360px,420px)] lg:pt-10">
+    <div className="wrap grid gap-x-[clamp(32px,4.5vw,72px)] gap-y-10 pb-24 pt-7 lg:grid-cols-[minmax(0,1fr)_minmax(360px,420px)] lg:pt-8">
       {/* ── the market ─────────────────────────────────────────────────────────────────────────── */}
       <section className="min-w-0 max-lg:contents">
         <div className="max-lg:order-1">
-          <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2">
-            <AssetTabs asset={asset} />
-            <span className="label text-fg-2" title={venue.source === "devnet" ? "The Pyth price the program reads on devnet. Margin and liquidation use it." : "The live price this build runs on: Coinbase's last price, or the devnet oracle when Coinbase cannot be reached."}>
-              Mark price{venue.source === "devnet" ? " · Pyth oracle" : ""}
-            </span>
-          </div>
-          <div className="mt-5 flex flex-wrap items-end gap-x-6 gap-y-3">
+          {/* what the large figure is: the price positions are marked and liquidated at */}
+          <span className="label text-fg-2" title={venue.source === "devnet" ? "The Pyth price the program reads on devnet. Margin and liquidation use it." : "The live price this build runs on: Coinbase's last price, or the devnet oracle when Coinbase cannot be reached."}>
+            Mark price{venue.source === "devnet" ? " · Pyth oracle" : ""}
+          </span>
+          <div className="mt-4 flex flex-wrap items-end gap-x-6 gap-y-3">
             {/* (until the price is read, a dash set exactly as the number will be: the line is as tall with either) */}
             <h1 className="text-[clamp(3.5rem,1.6rem+7.4vw,8rem)] font-bold leading-[0.86] tracking-[-0.055em] text-fg">{px ? <Odometer value={fmtPrice(asset, px)} /> : <Odometer value="—" className="text-fg-3" />}</h1>
             <p title={dayTitle} className="tabular pb-1 text-[15px] leading-tight text-fg-2 lg:pb-2.5">
-              <span className={cx("font-medium", dirTone(change ?? 0))}>{change !== null ? pctSigned(change) : "—"}</span> in 24 hours
+              {/* (as wide with a dash as with a figure: the words after it do not move when it arrives) */}
+              <span className={cx("inline-block min-w-[4.7ch] font-medium", dirTone(change ?? 0))}>{change !== null ? pctSigned(change) : "—"}</span> in 24 hours
             </p>
           </div>
         </div>
