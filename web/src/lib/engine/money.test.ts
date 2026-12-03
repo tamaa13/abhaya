@@ -8,7 +8,7 @@ import { EMPTY_ACCOUNT, type AccountState } from "@/lib/client/types";
 import { usd } from "@/lib/format";
 import { mockVenue } from "@/lib/venue/mock";
 import { downCents, payOf, sumCents, upCents, type Pay } from "./money";
-import { costPerDayMeans, quote, type TicketInput } from "./quote";
+import { costPerDayMeans, FAIR_MULTIPLE, fairlyPriced, quote, type TicketInput } from "./quote";
 
 const NOW = 1_796_220_000; // 2 Dec 2026 13:20 UTC
 const venue = mockVenue({ SOL: 72.4137, BTC: 59_412.77 }, { SOL: 0.737, BTC: 0.582 }, NOW, true);
@@ -90,4 +90,27 @@ test("F5: a cost per day is meant only for daily and weekly protection", () => {
   assert.equal(costPerDayMeans("protect-weekly"), true);
   assert.equal(costPerDayMeans("demo-10m"), false);
   assert.equal(costPerDayMeans("predict-hourly"), false);
+});
+
+test("F9: the ticket never defaults to protection priced over twice its value, and says so instead of overpaying", () => {
+  // as the venue is: whatever it pre-selects is fairly priced
+  for (const t of tickets) {
+    const q = quote(t, { ...EMPTY_ACCOUNT, wallet: 10_000 }, venue);
+    if (q?.with) assert.ok(fairlyPriced(q.with), `${t.asset} ${t.side} ${t.notional} ${t.leverage}x: default at ${q.with.markup.toFixed(2)}x its value`);
+  }
+  // every contract asks the 1¢ floor while worth far less (a calm market: σ tiny), as on devnet's far rungs at 13:16
+  const calm = mockVenue({ SOL: 72.4137, BTC: 59_412.77 }, { SOL: 0.05, BTC: 0.04 }, NOW, true);
+  const floor = { ...calm, book: (m: Parameters<typeof calm.book>[0]) => ({ ...calm.book(m), asks: [{ price: 0.01, size: 100_000 }], bids: [] }) };
+  const t: TicketInput = { asset: "SOL", side: "long", notional: 1000, leverage: 20, expiry: null, strike: null };
+  const q = quote(t, { ...EMPTY_ACCOUNT, wallet: 10_000 }, floor)!;
+  assert.equal(q.with, null, "nothing bought by itself at 1¢ for a contract worth far less");
+  if (q.options.some((o) => o.allowed && o.contracts > 0)) {
+    assert.equal(q.unfair, true, "the ticket knows why: only overpriced protection would do");
+    assert.ok(q.fairMaxLeverage < 20, `offers less than 20x (${q.fairMaxLeverage}x)`);
+    // a strike picked by hand is still bought, and its markup is there to be shown
+    const s = q.options.find((o) => o.allowed && o.contracts > 0)!;
+    const picked = quote({ ...t, expiry: s.market.expiry, strike: s.market.strike }, { ...EMPTY_ACCOUNT, wallet: 10_000 }, floor)!;
+    assert.equal(picked.with?.market.id, s.market.id);
+    assert.ok(picked.with!.markup > FAIR_MULTIPLE);
+  }
 });

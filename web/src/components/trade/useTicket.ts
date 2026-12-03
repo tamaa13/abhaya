@@ -36,7 +36,11 @@ export type TicketOrder = Parameters<typeof client.open>[0];
  * `opts.send`: another way to send the order when the button is pressed (the Pro ticket's, which adds an expiry and
  * its own auto-renew ceiling); everything before the sending, and what the button says, stays the same.
  */
-export function useTicket(t: TicketState, set: { notional(v: number): void; leverage(v: number): void }, opts?: { send?: (o: TicketOrder) => Promise<{ text: string }> }) {
+/**
+ * `opts.leverages`: the leverages the screen offers (Simple's presets), so what the ticket offers instead is one of them;
+ * `opts.canPick`: the reader can pick a strike by hand (Pro), and the ticket says so when it will not pick one itself.
+ */
+export function useTicket(t: TicketState, set: { notional(v: number): void; leverage(v: number): void }, opts?: { send?: (o: TicketOrder) => Promise<{ text: string }>; leverages?: readonly number[]; canPick?: boolean }) {
   const venue = useVenue();
   const session = useSession();
   const account = useAccount();
@@ -117,7 +121,14 @@ export function useTicket(t: TicketState, set: { notional(v: number): void; leve
   else if (!px) action = { label: "Waiting for the price", disabled: true };
   else if (!q || !col) action = { label: "Enter an amount", disabled: true };
   else if (opposite) action = { label: `Close your ${held!.size > 0 ? "long" : "short"} first`, disabled: true, hint: `You have a ${asset} ${held!.size > 0 ? "long" : "short"} open. Close it before opening a ${side}.` };
-  else if (!q.perpFillable) {
+  else if (q.unfair && strike === null) {
+    // Protection is needed at this leverage, and the only strikes that would make the order work cost more than
+    // twice their value (the 1¢ tick: E2E run 3, F9). Never a silent overpay: say so, and offer the most leverage
+    // that fairly priced protection allows.
+    const most = opts?.leverages ? ([...opts.leverages].reverse().find((l) => l <= q.fairMaxLeverage + 1e-9) ?? plain) : q.fairMaxLeverage;
+    const dear = q.best ? ` The strikes that would do cost ${Math.round(q.best.markup)}× their value${opts?.canPick ? "; pick one by hand to buy it anyway" : ""}.` : "";
+    action = { label: `Lower leverage to ${lev(most)}`, onClick: () => set.leverage(most), hint: `No fair protection for ${lev(leverage)} right now: ${lev(most)} is the most with protection.${dear}` };
+  } else if (!q.perpFillable) {
     const max = Math.floor(q.perpAvailable * q.price);
     action = { label: `Lower the size to ${usd(max)}`, onClick: () => set.notional(max), hint: `The book has ${fmtSize(asset, q.perpAvailable)} ${asset} on offer right now.` };
   } else if (!col.allowed)

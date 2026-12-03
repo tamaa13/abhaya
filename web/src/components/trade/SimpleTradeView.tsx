@@ -26,7 +26,7 @@ import { usePrices } from "@/lib/prices/store";
 import { CandleChart } from "./CandleChart";
 import { SideSwitch } from "./SideSwitch";
 import { useTicket } from "./useTicket";
-import { costPerDayMeans } from "@/lib/engine/quote";
+import { costPerDayMeans, fairlyPriced } from "@/lib/engine/quote";
 
 /** the leverages offered, of which those the market allows are shown */
 const PRESETS = [2, 5, 10, 20];
@@ -42,6 +42,7 @@ export function SimpleTradeView({ asset }: { asset: Asset }) {
   const t = useTicket(
     { asset, side, notional: put * leverage, leverage, protect, strike: null, expiry: null },
     { notional: (v) => setAmount(String(Math.max(1, Math.floor(v / leverage)))), leverage: (v) => setLeverage(presetAtMost(v)) },
+    { leverages: PRESETS },
   );
   const { venue, px, plain, cap, q, w, buying, tooDear, dry, col, deposit, pay, action, note } = t;
   const prices = usePrices();
@@ -65,6 +66,11 @@ export function SimpleTradeView({ asset }: { asset: Asset }) {
     ) : (
       "None is on offer right now. The position opens without it."
     )
+  ) : q?.unfair ? (
+    // (F9: the strikes that would do cost more than twice their value; the button offers the leverage fair protection allows)
+    `No fair protection for ${lev(leverage)} right now: the strikes on offer cost more than twice their value.`
+  ) : tooDear && q?.best && !fairlyPriced(q.best) ? (
+    "Not added: the strikes on offer cost more than twice their value right now."
   ) : tooDear && q?.best ? (
     costPerDayMeans(q.best.market.series) ? (
       `Not added: right now it would cost ${pct(q.best.costPerDay, 2)} of the position a day.`

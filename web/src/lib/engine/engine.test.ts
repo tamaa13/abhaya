@@ -236,23 +236,39 @@ test("ticket: the deposit never leaves the account short of cash, whatever the c
   assert.ok(q.deposit.without >= q.need.without - summarize(held, v).free - 1e-9);
 });
 
-test("ticket: past the plain limit protection is not optional: the default strike is in force whatever it costs", () => {
+test("ticket: past the plain limit protection is not optional: a fairly priced default is in force; an overpriced one is not bought by itself", () => {
   // a venue where protection is dear: at 10x it is not pre-selected (over 1% of the position a day)
   const v = venue(72.4);
   const dear = { ...v, book: (m: Parameters<typeof v.book>[0]) => ({ ...v.book(m), asks: v.book(m).asks.map((l) => ({ ...l, price: Math.min(0.99, l.price * 12) })) }) };
   const q10 = quote({ asset: "SOL", side: "long", notional: 500, leverage: 10, expiry: null, strike: null }, EMPTY_ACCOUNT, dear)!;
   assert.ok(q10.best && q10.best.costPerDay > COST_CAP);
   assert.equal(q10.with, null, "at the plain limit a dear protection is offered, not pre-selected");
-  // at 15x the order only exists with protection: the best strike is in force, at its real price
+  // at 15x the order only exists with protection. Fairly priced (the venue as it is), the best strike is in force
+  const f15 = quote({ asset: "SOL", side: "long", notional: 500, leverage: 15, expiry: null, strike: null }, EMPTY_ACCOUNT, v)!;
+  assert.ok(f15.with, "past the plain limit a fairly priced protection is in force by default");
+  assert.equal(f15.with!.allowed, true);
+  assert.ok(f15.with!.cost > 0 && f15.need.with > f15.need.without);
+  assert.equal(f15.unfair, false);
+  // at twelve times its value it is not bought by itself (E2E run 3, F9: never a silent overpay): the quote says why,
+  // and what fairly priced protection allows (here none: the plain limit)
   const q15 = quote({ asset: "SOL", side: "long", notional: 500, leverage: 15, expiry: null, strike: null }, EMPTY_ACCOUNT, dear)!;
-  assert.ok(q15.with, "past the plain limit a protection is in force by default");
-  assert.equal(q15.with!.allowed, true);
-  assert.ok(q15.with!.cost > 0 && q15.need.with > q15.need.without);
-  // an account with funds already free would pass the margin check at 15x without protection: the quote still puts
-  // protection in force, so what the ticket sends is the protected order
+  assert.equal(q15.with, null, "no overpriced protection in force by default");
+  assert.equal(q15.unfair, true);
+  assert.equal(q15.fairMaxLeverage, 10);
+  // picked by hand it is bought, at its real price
+  const s15 = q15.options.find((o) => o.allowed && o.contracts > 0)!;
+  const p15 = quote({ asset: "SOL", side: "long", notional: 500, leverage: 15, expiry: s15.market.expiry, strike: s15.market.strike }, EMPTY_ACCOUNT, dear)!;
+  assert.ok(p15.with && p15.with.contracts > 0 && p15.with.cost > 0 && p15.need.with > p15.need.without);
+  // an account with funds already free would pass the margin check at 15x without protection: still no protection
+  // is put in force at that price, and the quote says why, so the ticket offers less leverage and sends nothing
+  // unprotected above the plain limit (R2-1)
   const rich: AccountState = { ...EMPTY_ACCOUNT, collateral: 300 };
   const r15 = quote({ asset: "SOL", side: "long", notional: 500, leverage: 15, expiry: null, strike: null }, rich, dear)!;
-  assert.ok(r15.with && r15.with.contracts > 0);
+  assert.equal(r15.with, null);
+  assert.equal(r15.unfair, true);
+  // fairly priced, the rich account gets its protection in force as before
+  const rf15 = quote({ asset: "SOL", side: "long", notional: 500, leverage: 15, expiry: null, strike: null }, rich, v)!;
+  assert.ok(rf15.with && rf15.with.contracts > 0);
   // with nothing on offer there is nothing to put in force (the ticket then refuses to send above the limit)
   const empty = { ...v, book: (m: Parameters<typeof v.book>[0]) => ({ ...v.book(m), asks: [] }) };
   assert.equal(quote({ asset: "SOL", side: "long", notional: 500, leverage: 15, expiry: null, strike: null }, rich, empty)!.with, null);
