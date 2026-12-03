@@ -2,9 +2,10 @@
 // The landing's first screen and its film, as one pinned stage.
 //
 //   the chart   SOL on the evening of 10 Oct 2025 in five-minute candles, each drawn as a small machined candle (a
-//               body and its wick pins, as in the film). First visit: one candle appears in the middle of the paper
-//               and the view pulls back until the candles make the chart; then the words come in. Left alone, the
-//               evening plays on, a candle every 1.3 s, through the crash to 22:30, and starts over.
+//               body and its wick pins, as in the film). Every load of the page opens on it in stages (a grid, one
+//               candle, five, close on that candle, out to a field of them, the field settling into the chart);
+//               then the words come in. Left alone, the evening plays on, a candle every 1.3 s, through the crash
+//               to 22:30, and starts over.
 //   the dive    scrolling goes into the chart, onto the 20:55 candle, the one whose wick dips under the liquidation
 //               price, while the ground turns dark. It ends on the underside of that candle's body and its wick.
 //   the film    there the film takes over: its first frame is the same candle from the same place (the rendered
@@ -60,9 +61,9 @@ const BEATS: [number, number][] = [
   [0.886, 2],
 ];
 const TICK_MS = 1300;
-/** the opening on a first visit: one candle alone for HOLD_MS, then the view pulls back until LOADER_MS */
-const LOADER_MS = 2600;
-const HOLD_MS = 750;
+/** how long the opening on a first visit takes, and how long before its end the words start to come in */
+const LOADER_MS = 3100;
+const WORDS_LEAD_MS = 250;
 
 // A candle's metal, across its width: [stop, colour]. Aluminium for a candle that closed up, graphite for one that
 // closed down, polished steel for the wick pins. The graphite and the steel are the tones of the film's first frame
@@ -125,7 +126,11 @@ export function HeroStory({ data, c, words }: { data: StoryData; c: StoryCopy; w
 
     // ── what is playing ──────────────────────────────────────────────────────────────────────────────────────────
     const runLoader = !reduce && root.dataset.loader === "run";
-    const t0 = performance.now();
+    // (t0: when this began. The opening is timed from it; hurrying the opening moves it back.)
+    let t0 = performance.now();
+    let hurry = false;
+    let lastTick = 0;
+    const opening = () => runLoader && performance.now() - t0 < LOADER_MS;
     /** when each candle came onto the chart (ms; -1: not yet) */
     const born: number[] = cs.map((_, i) => (reduce || (!runLoader && i < FIRST) ? 0 : -1));
     let shownTo = reduce ? n : runLoader ? 0 : FIRST; // candles on the chart
@@ -155,9 +160,16 @@ export function HeroStory({ data, c, words }: { data: StoryData; c: StoryCopy; w
       slot = W / n;
       bw = slot * 0.62;
       pw = Math.max(1.5, bw * 0.3);
+      rowH = slot * 1.75;
       top = H * (W < 768 ? 0.5 : 0.45);
       bottom = H * 0.9;
       colours();
+      const seed = real(SEED);
+      cy0 = (seed[0] + seed[1]) / 2;
+      reach = Math.max(2, Math.round((H * 0.26) / rowH));
+      density = slot < 20 ? 0.22 : 0.36;
+      if (opening()) buildSprites();
+      else sprite = null;
       // the notes that are written on the chart sit where the chart has their prices
       if (lineBare.current) lineBare.current.style.top = `${Y(data.bare)}px`;
       if (lineCovered.current) lineCovered.current.style.top = `${Y(data.covered)}px`;
@@ -182,18 +194,62 @@ export function HeroStory({ data, c, words }: { data: StoryData; c: StoryCopy; w
     };
 
     // ── drawing a candle ─────────────────────────────────────────────────────────────────────────────────────────
-    const metal = (x0: number, x1: number, stops: [number, string][]) => {
-      const g = cx.createLinearGradient(x0, 0, x1, 0);
+    type Ctx2 = CanvasRenderingContext2D;
+    const metal = (c: Ctx2, x0: number, x1: number, stops: [number, string][]) => {
+      const g = c.createLinearGradient(x0, 0, x1, 0);
       for (const [o, col] of stops) g.addColorStop(o, col);
       return g;
     };
-    /** a candle through the camera: zoom z about the world point (fx, fy), which lands on the screen at (sx, sy) */
-    const candle = (i: number, z: number, wx: number, wy: number, sx: number, sy: number, alpha: number, lift: number, edge: number) => {
+    /**
+     * A candle, given where its parts are on the canvas: its middle x, its body's width, the body's top and bottom,
+     * the high and the low its pins reach, and the pins' width.
+     */
+    const shape = (c: Ctx2, x: number, w: number, b0: number, b1: number, h0: number, l1: number, p: number, up: boolean, alpha: number, edge: number) => {
+      c.globalAlpha = alpha;
+      const fine = w >= 5;
+      // the wick pins, behind the body
+      c.fillStyle = fine ? metal(c, x - p / 2, x + p / 2, STEEL) : "#4a4a4d";
+      if (b0 - h0 > 0.5) c.fillRect(x - p / 2, h0, p, b0 - h0 + 1);
+      if (l1 - b1 > 0.5) c.fillRect(x - p / 2, b1 - 1, p, l1 - b1 + 1);
+      // the body
+      c.fillStyle = fine ? metal(c, x - w / 2, x + w / 2, up ? ALU : GRAPHITE) : up ? "#d6d6d2" : "#2f2f32";
+      c.fillRect(x - w / 2, b0, w, b1 - b0);
+      if (fine) {
+        if (w > 120) {
+          // close up, the face is brushed: fine streaks down it (the same ones every frame; they come in with size)
+          c.globalAlpha = alpha * (up ? 0.05 : 0.06) * clamp01((w - 120) / 200);
+          c.fillStyle = up ? "#000" : "#fff";
+          for (let k = 0; k < 110; k += 1) {
+            const r = Math.sin(k * 127.1 + 3.7) * 43758.5453;
+            c.fillRect(x - w / 2 + (r - Math.floor(r)) * w, b0, 1 + (k % 3), b1 - b0);
+          }
+          c.globalAlpha = alpha;
+        }
+        // its bevels: a band along the top and one along the bottom, catching the light (as in the film's frames,
+        // where the graphite's lower edge is a shade lighter than its face)
+        const bev = Math.max(1, Math.min(w * 0.02, (b1 - b0) * 0.3));
+        c.fillStyle = up ? "rgba(255,255,255,0.55)" : "rgba(255,255,255,0.08)";
+        c.fillRect(x - w / 2, b0, w, bev);
+        c.fillStyle = up ? "rgba(0,0,0,0.18)" : "rgba(255,255,255,0.05)";
+        c.fillRect(x - w / 2, b1 - bev, w, bev);
+        // a turned collar where a pin leaves the body
+        const col = Math.max(1, w * 0.024);
+        c.fillStyle = "#17191a";
+        if (l1 - b1 > 0.5) c.fillRect(x - p * 0.57, b1, p * 1.14, col);
+        if (b0 - h0 > 0.5) c.fillRect(x - p * 0.57, b0 - col, p * 1.14, col);
+      }
+      // an edge, so aluminium reads on paper and graphite on a dark ground
+      if (edge > 0.01) {
+        c.globalAlpha = alpha * edge;
+        c.strokeStyle = `rgba(${ink}, ${up ? 0.34 : 0.3})`;
+        c.lineWidth = 1;
+        c.strokeRect(x - w / 2 + 0.5, b0 + 0.5, w - 1, b1 - b0 - 1);
+      }
+      c.globalAlpha = 1;
+    };
+    /** where candle i's parts are in the chart at rest: the body's top and bottom, its high, its low (world y) */
+    const real = (i: number): [number, number, number, number] => {
       const k = cs[i];
-      const x = (X(i) - wx) * z + sx;
-      const w = bw * z;
-      if (x + w < -8 || x - w > W + 8) return;
-      const up = k[4] >= k[1];
       let yb0 = Y(Math.max(k[1], k[4]));
       let yb1 = Y(Math.min(k[1], k[4]));
       // (a candle that closed about where it opened is still a plate you can see: a dollar thick, as in the film)
@@ -203,44 +259,170 @@ export function HeroStory({ data, c, words }: { data: StoryData; c: StoryCopy; w
         yb0 = mid - least / 2;
         yb1 = mid + least / 2;
       }
+      return [yb0, yb1, Y(k[2]), Y(k[3])];
+    };
+    /** a candle through the camera: zoom z about the world point (wx, wy), which lands on the screen at (sx, sy) */
+    const candle = (i: number, z: number, wx: number, wy: number, sx: number, sy: number, alpha: number, lift: number, edge: number) => {
+      const x = (X(i) - wx) * z + sx;
+      const w = bw * z;
+      if (x + w < -8 || x - w > W + 8) return;
+      const [yb0, yb1, yh, yl] = real(i);
       const ty = (y: number) => (y - wy) * z + sy + lift;
-      const b0 = ty(yb0);
-      const b1 = ty(yb1);
-      const h0 = ty(Y(k[2]));
-      const l1 = ty(Y(k[3]));
-      if (Math.min(h0, b0) > H + 8 || Math.max(l1, b1) < -8) return;
+      if (Math.min(ty(yh), ty(yb0)) > H + 8 || Math.max(ty(yl), ty(yb1)) < -8) return;
+      shape(cx, x, w, ty(yb0), ty(yb1), ty(yh), ty(yl), Math.max(1, pw * z), cs[i][4] >= cs[i][1], alpha, edge);
+    };
+
+    // ── the opening, on every load of the page ───────────────────────────────────────────────────────────────────
+    // Staged like a loading screen that turns out to be the page (Tama, 3 Dec: the reference's stages, our unit):
+    //   a grid of cells on the paper; one cell darkens and a candle stands in it; then a plus of five;
+    //   the view goes right into that candle (brushed graphite, its steel pin, the bevel), and out again through the
+    //   scales: one candle, a few, a field of them scattered over the grid;
+    //   the field settles into the evening's chart: each column's own candle comes from wherever it was to its place
+    //   and takes its real size, the others leave; and the words come in.
+    // The field's candles are all one size (a unit); only the settling gives them the evening's prices.
+    // (ms. The settling begins while the view is still easing out, so the one runs into the other.)
+    const T = { one: 250, plus: 620, push: [900, 1280], pull: [1480, 2450], settle: [2330, LOADER_MS - 20] } as const;
+    // (how much of the field holds a candle: less where the cells are small, as on a phone, or it turns to texture)
+    let density = 0.36;
+    let rowH = 1;
+    let cy0 = 0; // the middle of the field's middle row (world y): where the seed candle's own body is
+    let reach = 3; // how many rows from the middle a column's own candle may wait
+    const hash = (a: number, b: number) => {
+      const r = Math.sin(a * 12.9898 + b * 78.233) * 43758.5453;
+      return r - Math.floor(r);
+    };
+    /** a unit candle's parts around its cell's middle y */
+    const unit = (cy: number): [number, number, number, number] => [cy - bw * 0.62, cy + bw * 0.62, cy - bw * 0.96, cy + bw * 1.12];
+    /** the row in which a column's own candle waits before it settles (the seed and the one before it: the middle) */
+    const rowOf = (c: number) => (c >= SEED - 1 ? 0 : Math.round((hash(c * 7.31, 3.7) * 2 - 1) * reach));
+    const inPlus = (c: number, r: number) => Math.abs(c - SEED) + Math.abs(r) === 1;
+    /** is there a candle in this cell of the field (apart from the columns' own, which are placed by rowOf) */
+    const filled = (c: number, r: number) => inPlus(c, r) || hash(c, r) < density;
+    /** which metal a candle of the field has: graphite around the seed (the five read as one dark figure), a fixed
+     *  scatter elsewhere */
+    const cellUp = (c: number, r: number) => !inPlus(c, r) && hash(c + 0.5, r - 0.5) > 0.56;
+    let sprite: { up: HTMLCanvasElement; down: HTMLCanvasElement; pad: number; w: number; h: number; top: number } | null = null;
+    const buildSprites = () => {
+      // (the unit candle drawn once per metal, at twice the screen's density: the field is then a few hundred images)
+      const pad = 2;
+      const [b0, b1, h0, l1] = unit(0);
+      const w = bw + pad * 2;
+      const h = l1 - h0 + pad * 2;
+      const k = dpr * 2;
+      const make = (up: boolean) => {
+        const cv = document.createElement("canvas");
+        cv.width = Math.max(1, Math.ceil(w * k));
+        cv.height = Math.max(1, Math.ceil(h * k));
+        const c = cv.getContext("2d");
+        if (c) {
+          c.setTransform(k, 0, 0, k, 0, 0);
+          shape(c, w / 2, bw, b0 - h0 + pad, b1 - h0 + pad, pad, l1 - h0 + pad, pw, up, 1, 1);
+        }
+        return cv;
+      };
+      sprite = { up: make(true), down: make(false), pad, w, h, top: h0 };
+    };
+    /** the opening at `e` ms: returns false once it is over */
+    const drawLoader = (e: number): boolean => {
+      if (e >= LOADER_MS) return false;
+      // three scales: the grid's cells large on the screen (about nine across; on a phone, six), the one candle
+      // closer than the screen is wide (on a tall phone, closer still: its body fills the width), and the chart
+      const zA = Math.max(W / 9.5, 64) / slot;
+      const zM = Math.max((0.6 * W) / bw, (0.62 * H) / (1.24 * bw));
+      const F = { x: X(SEED), y: cy0 + bw * 0.62 }; // where the seed's lower pin leaves its body
+      const sA = { x: W / 2, y: H / 2 + bw * 0.62 * zA };
+      const sM = { x: W / 2, y: H * 0.56 };
+      let z = zA;
+      let sx = sA.x;
+      let sy = sA.y;
+      if (e >= T.push[0] && e < T.pull[0]) {
+        const t = ease((e - T.push[0]) / (T.push[1] - T.push[0]));
+        z = Math.exp(Math.log(zA) + (Math.log(zM) - Math.log(zA)) * t);
+        sx = sA.x + (sM.x - sA.x) * t;
+        sy = sA.y + (sM.y - sA.y) * t;
+      } else if (e >= T.pull[0]) {
+        const t = ease((e - T.pull[0]) / (T.pull[1] - T.pull[0]));
+        z = Math.exp(Math.log(zM) * (1 - t));
+        sx = sM.x + (F.x - sM.x) * t;
+        sy = sM.y + (F.y - sM.y) * t;
+      }
+      const leaving = ease((e - T.settle[0]) / ((T.settle[1] - T.settle[0]) * 0.62));
+      const tx = (x: number) => (x - F.x) * z + sx;
+      const ty = (y: number) => (y - F.y) * z + sy;
+      // the cells in view
+      const c0 = Math.floor((F.x - sx / z) / slot) - 1;
+      const c1 = Math.ceil((F.x + (W - sx) / z) / slot) + 1;
+      const r0 = Math.floor((F.y - sy / z - cy0) / rowH) - 1;
+      const r1 = Math.ceil((F.y + (H - sy) / z - cy0) / rowH) + 1;
+      // the grid: plainer while its cells are large, fainter once they are many
+      // (and nearly gone where they are a few pixels across)
+      const grid = clamp01(e / 220) * (1 - leaving) * (0.1 + 0.1 * clamp01(Math.log(z) / Math.log(zA))) * Math.min(1, Math.max(0.35, (slot * z) / 40));
+      if (grid > 0.004) {
+        cx.globalAlpha = grid;
+        cx.fillStyle = `rgb(${ink})`;
+        for (let c = c0; c <= c1 + 1; c += 1) cx.fillRect(Math.round(tx(c * slot)), 0, 1, H);
+        for (let r = r0; r <= r1 + 1; r += 1) cx.fillRect(0, Math.round(ty(cy0 + (r - 0.5) * rowH)), W, 1);
+        cx.globalAlpha = 1;
+      }
+      // the cells that darken before a candle stands in them: the middle one, then the four around it
+      const tint = 1 - clamp01((e - T.push[0]) / 260);
+      if (tint > 0.01) {
+        cx.fillStyle = `rgb(${ink})`;
+        for (const [dc, dr, at] of [[0, 0, T.one - 150], [-1, 0, T.plus - 130], [1, 0, T.plus - 130], [0, -1, T.plus - 130], [0, 1, T.plus - 130]] as const) {
+          const a = clamp01((e - at) / 160) * tint * (dc === 0 && dr === 0 ? 0.09 : 0.055);
+          if (a <= 0.002) continue;
+          cx.globalAlpha = a;
+          const x0 = Math.round(tx((SEED + dc) * slot)) + 1;
+          const y0 = Math.round(ty(cy0 + (dr - 0.5) * rowH)) + 1;
+          cx.fillRect(x0, y0, Math.round(tx((SEED + dc + 1) * slot)) - x0, Math.round(ty(cy0 + (dr + 0.5) * rowH)) - y0);
+        }
+        cx.globalAlpha = 1;
+      }
       const p = Math.max(1, pw * z);
-      cx.globalAlpha = alpha;
-      const fine = w >= 5;
-      // the wick pins, behind the body
-      cx.fillStyle = fine ? metal(x - p / 2, x + p / 2, STEEL) : "#4a4a4d";
-      if (b0 - h0 > 0.5) cx.fillRect(x - p / 2, h0, p, b0 - h0 + 1);
-      if (l1 - b1 > 0.5) cx.fillRect(x - p / 2, b1 - 1, p, l1 - b1 + 1);
-      // the body
-      cx.fillStyle = fine ? metal(x - w / 2, x + w / 2, up ? ALU : GRAPHITE) : up ? "#d6d6d2" : "#2f2f32";
-      cx.fillRect(x - w / 2, b0, w, b1 - b0);
-      if (fine) {
-        // its bevels: a band along the top and one along the bottom, catching the light (as in the film's frames,
-        // where the graphite's lower edge is a shade lighter than its face)
-        const bev = Math.max(1, Math.min(w * 0.02, (b1 - b0) * 0.3));
-        cx.fillStyle = up ? "rgba(255,255,255,0.55)" : "rgba(255,255,255,0.08)";
-        cx.fillRect(x - w / 2, b0, w, bev);
-        cx.fillStyle = up ? "rgba(0,0,0,0.18)" : "rgba(255,255,255,0.05)";
-        cx.fillRect(x - w / 2, b1 - bev, w, bev);
-        // a turned collar where a pin leaves the body
-        const col = Math.max(1, w * 0.024);
-        cx.fillStyle = "#17191a";
-        if (l1 - b1 > 0.5) cx.fillRect(x - p * 0.57, b1, p * 1.14, col);
-        if (b0 - h0 > 0.5) cx.fillRect(x - p * 0.57, b0 - col, p * 1.14, col);
+      const bornAt = (c: number, r: number) => {
+        const dc = c - SEED;
+        if (dc === 0 && r === 0) return T.one;
+        if (inPlus(c, r)) return T.plus;
+        return Math.min(T.settle[0] - 180, T.pull[0] + 90 + Math.hypot(dc, r * 1.5) * 30);
+      };
+      // the field: candles that are not part of the chart to come. They leave as it settles.
+      const out = 1 - leaving;
+      if (out > 0.01) {
+        for (let r = r0; r <= r1; r += 1) {
+          for (let c = c0; c <= c1; c += 1) {
+            if (c >= 0 && c < FIRST && rowOf(c) === r) continue; // (a column's own candle: below)
+            if (!filled(c, r)) continue;
+            const a = clamp01((e - bornAt(c, r)) / 180) * out;
+            if (a <= 0.01) continue;
+            const up = cellUp(c, r);
+            const cy = cy0 + r * rowH;
+            const x = tx((c + 0.5) * slot);
+            const drift = (r < 0 ? -1 : 1) * 16 * leaving * z;
+            // (drawn as shapes while they are large, as images of one once they are many and small)
+            if (z > 1.6 || !sprite) {
+              const [u0, u1, uh, ul] = unit(cy);
+              shape(cx, x, bw * z, ty(u0) + drift, ty(u1) + drift, ty(uh) + drift, ty(ul) + drift, p, up, a, 1);
+            } else {
+              cx.globalAlpha = a;
+              cx.drawImage(up ? sprite.up : sprite.down, x - (sprite.w / 2) * z, ty(cy + sprite.top) - sprite.pad * z + drift, sprite.w * z, sprite.h * z);
+            }
+          }
+        }
+        cx.globalAlpha = 1;
       }
-      // an edge, so aluminium reads on paper and graphite on a dark ground
-      if (edge > 0.01) {
-        cx.globalAlpha = alpha * edge;
-        cx.strokeStyle = `rgba(${ink}, ${up ? 0.34 : 0.3})`;
-        cx.lineWidth = 1;
-        cx.strokeRect(x - w / 2 + 0.5, b0 + 0.5, w - 1, b1 - b0 - 1);
+      // each column's own candle: from the cell it waited in to its place in the evening, and to its real size
+      // (the ones nearest the seed first)
+      for (let c = Math.max(0, c0); c < FIRST && c <= c1; c += 1) {
+        const r = rowOf(c);
+        const a = clamp01((e - bornAt(c, r)) / 180);
+        if (a <= 0.01) continue;
+        const go = ease((e - T.settle[0] - (SEED - c) * 13) / (T.settle[1] - T.settle[0] - SEED * 13));
+        const [u0, u1, uh, ul] = unit(cy0 + r * rowH);
+        const [q0, q1, qh, ql] = real(c);
+        const m = (from: number, to: number) => ty(from + (to - from) * go);
+        shape(cx, tx((c + 0.5) * slot), bw * z, m(u0, q0), m(u1, q1), m(uh, qh), m(ul, ql), p, cs[c][4] >= cs[c][1], a, 1);
       }
-      cx.globalAlpha = 1;
+      return true;
     };
 
     /** the chart for this moment: the loader's pull-back, the evening as far as it has played, and the dive */
@@ -253,7 +435,8 @@ export function HeroStory({ data, c, words }: { data: StoryData; c: StoryCopy; w
       let wy = 0;
       let sx = 0;
       let sy = 0;
-      const lt = runLoader ? clamp01((now - t0 - HOLD_MS) / (LOADER_MS - HOLD_MS)) : 1;
+      // (the opening draws itself, until it is over and the chart is simply there)
+      if (dive <= 0 && runLoader && drawLoader(now - t0)) return 0;
       if (dive > 0) {
         const L = landing(set, W, H);
         const k = cs[data.crash];
@@ -263,19 +446,10 @@ export function HeroStory({ data, c, words }: { data: StoryData; c: StoryCopy; w
         z = Math.exp(Math.log(L.wick / pw) * e);
         sx = wx + (L.x - wx) * e;
         sy = wy + (L.y - wy) * e;
-      } else if (lt < 1) {
-        // the loader: from close on one candle in the middle of the screen out to the chart
-        const k = cs[SEED];
-        wx = X(SEED);
-        wy = Y((Math.max(k[1], k[4]) + k[3]) / 2);
-        const e = ease(lt);
-        z = Math.exp(Math.log(W < 768 ? 5 : 3.4) * (1 - e));
-        sx = W / 2 + (wx - W / 2) * e;
-        sy = H * 0.5 + (wy - H * 0.5) * e;
       }
       const ty = (y: number) => (y - wy) * z + sy;
       // the two liquidation prices, as lines across the chart (they belong to the chart: they leave with it)
-      const lines = (1 - clamp01(dive / 0.3)) * (runLoader ? clamp01((now - t0 - LOADER_MS + 400) / 500) : 1);
+      const lines = (1 - clamp01(dive / 0.3)) * (runLoader ? clamp01((now - t0 - LOADER_MS) / 500) : 1);
       if (lines > 0.01) {
         cx.globalAlpha = lines * 0.7;
         cx.strokeStyle = `rgb(${ink})`;
@@ -306,21 +480,20 @@ export function HeroStory({ data, c, words }: { data: StoryData; c: StoryCopy; w
         if (a <= 0.01) continue;
         candle(i, z, wx, wy, sx, sy, a, -(1 - e) * 26 * Math.min(z, 3), edge);
       }
-      return lt;
+      return 1;
     };
 
     // ── the evening playing by itself ────────────────────────────────────────────────────────────────────────────
     const play = (now: number, dive: number) => {
       if (reduce) return false;
       if (runLoader && now - t0 < LOADER_MS) {
-        // the loader brings the first candles in as the view pulls back: the one in the middle first, then outward
-        // the one candle first, by itself; the others once the view starts to pull back, nearest first
-        for (let i = 0; i < FIRST; i += 1) if (born[i] < 0 && now - t0 > (i === SEED ? 120 : HOLD_MS - 80 + Math.abs(i - SEED) * 95)) born[i] = now;
+        // (the opening has the chart's first candles in hand until it is over)
         shownTo = FIRST;
         nextTick = t0 + LOADER_MS + 900;
         return true;
       }
-      for (let i = 0; i < FIRST; i += 1) if (born[i] < 0) born[i] = now;
+      // (they are there when it ends: they settled into place, they do not arrive a second time)
+      for (let i = 0; i < FIRST; i += 1) if (born[i] < 0) born[i] = now - 1000;
       if (dive > 0.02) {
         // going in: the candle the dive lands on is there, whether or not the evening had reached it
         fadeFrom = -1;
@@ -364,7 +537,8 @@ export function HeroStory({ data, c, words }: { data: StoryData; c: StoryCopy; w
     let owed = 0;
     // for measuring how it plays (read by the smoothness script): film frames painted, ticks the film had to wait
     // for a frame to be decoded while on screen, and ticks it was on screen with nothing painted (must stay 0)
-    const stats = { painted: 0, waited: 0, blank: 0 };
+    // (and when the first-visit opening began and ended, so its frames can be timed apart from the page's loading)
+    const stats = { painted: 0, waited: 0, blank: 0, openingAt: 0, openingEnd: 0 };
     (window as unknown as { __abhayaStory?: typeof stats }).__abhayaStory = stats;
     /** write a style only when it changes (the film lays a dozen things out every frame) */
     const memo = new WeakMap<HTMLElement, Record<string, string>>();
@@ -490,10 +664,20 @@ export function HeroStory({ data, c, words }: { data: StoryData; c: StoryCopy; w
     // ── one frame of the whole thing ─────────────────────────────────────────────────────────────────────────────
     const tick = (now: number) => {
       raf = 0;
+      // the opening, hurried: its clock runs six times as fast, so whatever is left of it plays out in half a second
+      if (hurry && lastTick && now - t0 < LOADER_MS) t0 -= (now - lastTick) * 5;
+      lastTick = now;
       const target = reduce ? 0 : scrolled();
       const dlt = target - scrollShown;
       scrollShown = Math.abs(dlt) < 0.0004 ? target : scrollShown + dlt * 0.16;
       const st = storyAt(scrollShown);
+      if (runLoader && !released) {
+        // (a page that comes up already scrolled has no opening to play: the script in Hero.tsx sees that coming
+        //  when it can; this is for when it could not)
+        if (storyAt(target).dive > 0.02) t0 = Math.min(t0, now - LOADER_MS);
+        if (!wordsIn && now - t0 >= LOADER_MS - WORDS_LEAD_MS) bringWords();
+        if (now - t0 >= LOADER_MS) release();
+      }
       const playing = play(now, st.dive);
       if (st.dive > 0.01 && !reduce) store.start();
 
@@ -552,6 +736,47 @@ export function HeroStory({ data, c, words }: { data: StoryData; c: StoryCopy; w
       if (!raf && alive) raf = requestAnimationFrame(tick);
     };
 
+    // ── the opening's end ────────────────────────────────────────────────────────────────────────────────────────
+    // While the opening plays the words are held back and the page does not scroll (html[data-loader="run"] and
+    // html[data-lock], both set before the first paint by the script in Hero.tsx). This file says when that ends:
+    // the words are let in as the candles settle (data-loader "in": the rule in globals.css plays them out of a
+    // blur), and the page is released when the chart is there. A scroll, a key or a press hurries the opening: it is
+    // not cut, it plays out six times as fast. The script in Hero.tsx ends both by itself if this never runs.
+    let released = !runLoader;
+    let wordsIn = !runLoader;
+    const bringWords = () => {
+      wordsIn = true;
+      if (root.dataset.loader === "run") root.dataset.loader = "in";
+    };
+    const release = () => {
+      released = true;
+      bringWords();
+      delete root.dataset.lock;
+      sprite = null;
+      stats.openingEnd = performance.now();
+    };
+    const skip = (ev: Event) => {
+      if (hurry || !opening()) return;
+      if (ev instanceof KeyboardEvent && ["Shift", "Control", "Alt", "Meta", "CapsLock"].includes(ev.key)) return;
+      hurry = true;
+      kick();
+    };
+    // (which mount has the opening in hand: see the clean-up at the end)
+    const held = window as unknown as { __abhayaLoader?: { t: number; end: () => void }; __abhayaOpening?: object };
+    const me = {};
+    if (runLoader) {
+      // (this file has the opening in hand from here: the script's own end waits for it, with room to spare)
+      held.__abhayaOpening = me;
+      const guard = held.__abhayaLoader;
+      if (guard) {
+        window.clearTimeout(guard.t);
+        guard.t = window.setTimeout(guard.end, LOADER_MS + 1500);
+      }
+      stats.openingAt = t0;
+    }
+    const SKIPS = ["wheel", "touchmove", "keydown", "pointerdown"] as const;
+    if (runLoader) for (const k of SKIPS) window.addEventListener(k, skip, { passive: true });
+
     const onResize = () => {
       const next = narrow.matches ? MOBILE : DESKTOP;
       if (next !== set) {
@@ -579,6 +804,7 @@ export function HeroStory({ data, c, words }: { data: StoryData; c: StoryCopy; w
     );
     const themed = new MutationObserver(() => {
       colours();
+      if (sprite) buildSprites();
       kick();
     });
     themed.observe(root, { attributes: true, attributeFilter: ["data-theme"] });
@@ -590,12 +816,21 @@ export function HeroStory({ data, c, words }: { data: StoryData; c: StoryCopy; w
     kick();
     return () => {
       alive = false;
+      // Leaving mid-opening: the next page must not inherit a held-back, locked document. Not at once, though: in
+      // development React mounts this, unmounts it and mounts it again, and the second mount takes the opening over.
+      if (!released)
+        window.setTimeout(() => {
+          if (held.__abhayaOpening !== me) return;
+          delete root.dataset.lock;
+          if (root.dataset.loader === "run") root.dataset.loader = "in";
+        }, 80);
       store.dispose();
       cancelAnimationFrame(raf);
       window.clearTimeout(timer);
       window.clearTimeout(warm);
       themed.disconnect();
       ro.disconnect();
+      for (const k of SKIPS) window.removeEventListener(k, skip);
       window.removeEventListener("scroll", kick);
       window.removeEventListener("resize", onResize);
       document.removeEventListener("visibilitychange", kick);
