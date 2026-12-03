@@ -46,5 +46,16 @@ test("the stop-loss and more-margin section says what the engine says, in plain 
   for (let i = n.open + 1; i < n.stop.i; i += 1) assert.ok(n.bars[i].low > n.stop.level);
   assert.ok(part.includes(`a stop at $${n.stop.level.toFixed(2)}`));
   assert.ok(part.includes(`$${n.marginForSameLiq.toFixed(2)} of margin`));
+  // pinned, so the figures can be checked by hand from the prices the prose names: size x (price - entry)
+  const end = n.bars[n.heldEnd.i];
+  assert.equal(n.quote.size, 2.433);
+  assert.equal(n.quote.entry.toFixed(3), "205.543");
+  assert.equal(n.stop.fill, 195);
+  assert.equal(end.close, 194.13);
+  assert.equal((n.quote.size * (n.stop.fill - n.quote.entry)).toFixed(2), n.stop.result.toFixed(2));
+  assert.equal(n.stop.result.toFixed(2), "-25.65");
+  assert.equal(n.heldEnd.pnl.toFixed(2), (n.quote.size * (end.close - n.quote.entry)).toFixed(2));
+  assert.equal(n.heldEnd.pnl.toFixed(2), "-27.77");
+  for (const named of ["bought at an average of $205.543", "would have sold at $195.00", "where the record ends, SOL was $194.13"]) assert.ok(part.includes(named), named);
   assert.ok(!part.includes("—"), "no em dash in the prose");
 });

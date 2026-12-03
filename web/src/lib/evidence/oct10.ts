@@ -60,7 +60,7 @@ export type Night = {
   low: { i: number; price: number };
   /** the objection "why not a stop-loss": a stop at the protection's strike, the bar it would have fired in (the first
    *  whose low reaches it) and the result it locks in at that price, before slippage and fees */
-  stop: { level: number; i: number | null; result: number };
+  stop: { level: number; i: number | null; fill: number; result: number };
   /** the long with protection at the end of the record: its perp result, what its contracts count for then (the lower
    *  of model value and the book's bid, as the engine counts them), and the two less what the contracts cost */
   heldEnd: { i: number; pnl: number; legs: number; result: number };
@@ -153,7 +153,11 @@ export function night(asset: Asset = "SOL"): Night {
     covered: run(withLegs(protection), protection.liquidation),
     alternatives: q.options.map((p) => ({ protection: p, fate: run(withLegs(p), p.liquidation) })),
     low,
-    stop: { level, i: stopAt, result: q.size * (level - q.entry) },
+    // (it sells at its level, or at the minute's opening price if the price opened already past it, as a liquidation does)
+    stop: (() => {
+      const fill = stopAt === null ? level : Math.min(level, bars[stopAt].open);
+      return { level, i: stopAt, fill, result: q.size * (fill - q.entry) };
+    })(),
     heldEnd: { i: end, pnl: pnlEnd, legs: legsEnd, result: pnlEnd + legsEnd - protection.cost },
     marginForSameLiq,
   };
