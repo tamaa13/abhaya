@@ -156,7 +156,7 @@ In the default (mock) client nothing talks to Solana. Every item below is a stan
 | order books | the market maker's quote function at zero inventory and zero oracle confidence | `src/lib/venue/sim.ts` | the books inside the Market accounts |
 | σ per asset | 30-day realized vol of hourly closes (Coinbase, else Binance, else Binance's public data mirror), computed like the bots' vol service (`/api/sigma`); 0.737 / 0.582 if no source answers | `src/app/api/sigma/route.ts`, `src/lib/engine/params.ts` | the program's Config (`sigma_bps`) |
 | live prices | Coinbase public market data through `/api/prices`; when Coinbase does not answer (it is blocked on some networks) the route reads the Pyth price accounts the devnet program reads instead, which have no 24-hour figures, and says so in its answer (`source`) | `src/app/api/prices/*` | the program's oracle (Pyth) |
-| sign-in and wallet | a demo session with a placeholder address; no wallet, no signing (Privy is only loaded in the devnet build) | `src/lib/session.ts` | the devnet build |
+| sign-in and wallet | a practice account with a placeholder address (the app shows no "demo" label: the sign-in panel says the market and the account are simulated); no wallet, no signing (Privy is only loaded in the devnet build) | `src/lib/session.ts` | the devnet build |
 | faucet | adds $1,000 to the mock wallet | `src/lib/client/mock.ts` | the program's `faucet` instruction through a server relay |
 | the landing's settlement price | none: in both builds it is read from the Pyth price accounts the devnet program reads (`/api/oracle`), and the page says so when they cannot be read | `src/app/api/oracle/route.ts` | — |
 

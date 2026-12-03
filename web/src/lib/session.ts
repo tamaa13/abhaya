@@ -120,8 +120,9 @@ export async function signIn(email?: string) {
     else await signInTestWallet();
     return;
   }
-  const address = "Demo" + Array.from({ length: 40 }, () => B58[Math.floor(Math.random() * 58)]).join("");
-  set({ status: "in", address, label: email || "demo session", kind: "demo" });
+  // (a placeholder that looks like an address; nothing is ever sent with it)
+  const address = Array.from({ length: 44 }, () => B58[Math.floor(Math.random() * 58)]).join("");
+  set({ status: "in", address, label: email || "practice account", kind: "demo" });
 }
 export function signOut() {
   const was = state.kind;
