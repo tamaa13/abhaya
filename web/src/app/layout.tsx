@@ -3,6 +3,7 @@ import localFont from "next/font/local";
 import type { ReactNode } from "react";
 import { BANNER_SCRIPT } from "@/lib/banner";
 import { MODE_SCRIPT } from "@/lib/mode";
+import { SITE_DESCRIPTION, SITE_NAME, SITE_TITLE, SITE_URL } from "@/lib/siteMeta";
 import { THEME_SCRIPT } from "@/lib/theme";
 import "./globals.css";
 
@@ -19,10 +20,14 @@ const apfel = localFont({
   fallback: ["Avenir Next", "system-ui", "sans-serif"],
 });
 
+// (the icons are files next to this one: icon.svg, icon.png, apple-icon.png; the link preview's image is
+//  opengraph-image.png and twitter-image.png; lib/siteMeta.ts says what a shared link shows)
 export const metadata: Metadata = {
-  title: { default: "Abhaya: perps that don't get liquidated by a sudden wick", template: "%s · Abhaya" },
-  description:
-    "Open a SOL or BTC perp on Solana and add protection in the same margin account. The protection lowers your margin and moves your liquidation price away. Devnet.",
+  metadataBase: new URL(SITE_URL),
+  title: { default: SITE_TITLE, template: "%s · Abhaya" },
+  description: SITE_DESCRIPTION,
+  openGraph: { type: "website", siteName: SITE_NAME, title: SITE_TITLE, description: SITE_DESCRIPTION },
+  twitter: { card: "summary_large_image", title: SITE_TITLE, description: SITE_DESCRIPTION },
 };
 
 export const viewport: Viewport = { themeColor: "#f6f5f1", colorScheme: "light" };
