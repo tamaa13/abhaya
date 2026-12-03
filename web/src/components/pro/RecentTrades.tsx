@@ -1,8 +1,9 @@
 "use client";
 // The perp's recent trades, read from the program's Fill events in the market's own transactions (devnet). The side is
-// the taker's: an arrow, and the price in the up or down colour. Each row links to its transaction.
+// the taker's: Buy or Sell in words, and the price in the up or down colour (never colour alone). Each row links to its transaction.
 
 import { Label } from "@/components/ui";
+import { cx } from "@/lib/cx";
 import type { Asset } from "@/lib/engine/params";
 import { clock, price as fmtPrice, size as fmtSize } from "@/lib/format";
 import type { Trade } from "./lib/math";
@@ -30,9 +31,8 @@ export function RecentTrades({ asset, trades, available, scanned = 0, rows = 14 
             className="rowtint grid grid-cols-[1fr_1fr_auto] items-center gap-2 py-[3px] text-right text-[13px] tabular [--tint-bleed:0px]"
           >
             <span className="flex items-center gap-1.5 text-left">
-              <span aria-hidden className="inline-block w-2 text-fg-3">{t.side === "long" ? "↑" : "↓"}</span>
+              <span className={cx("label w-8 shrink-0", t.side === "long" ? "text-up" : "text-down")}>{t.side === "long" ? "Buy" : "Sell"}</span>
               <span className={t.side === "long" ? "text-up" : "text-down"}>{fmtPrice(asset, t.price)}</span>
-              <span className="sr-only">{t.side === "long" ? "buy" : "sell"}</span>
             </span>
             <span className="text-fg-2">{fmtSize(asset, t.size)}</span>
             <span className="w-[52px] text-fg-3">{clock(t.at * 1000)}</span>
