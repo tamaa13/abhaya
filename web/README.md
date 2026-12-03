@@ -17,7 +17,7 @@ pnpm typecheck
 | `/trade/sol`, `/trade/btc` | the ticket: long/short, size, leverage, the Protect switch, and the same order priced without and with protection (margin, liquidation price, room, cost per day, payoff) |
 | `/markets` | the contracts behind Protect: the daily and weekly protection ladders the ticket buys from (both sides of the price) and the hourly questions, one order form for all of them. It was `/predict` until 3 Dec 2026; that path redirects here |
 | `/portfolio` | equity, margin, positions, protection countdown and auto-renew, contracts held on their own, history |
-| `/` | landing, light: the claim over the 10 Oct 2025 tape (which is also the first-visit loader), the scroll film of that evening, the night in one number, three cards, the settlement price live, auto-renew and one-signature panels, questions, footer |
+| `/` | landing, light: the claim over the evening of 10 Oct 2025 as a chart of machined candles (it opens from one candle on a first visit and plays on by itself), a dive into that chart to the scroll film of the same evening, then the night in one number, three cards, the settlement price live, auto-renew and one-signature panels, questions, footer |
 | `/docs`, `/docs/<slug>` | the documentation: Markdown pages from three folders of the repository, with a sidebar, "On this page", copy and previous/next |
 
 ## One engine for every number
@@ -219,17 +219,31 @@ four link columns (`src/components/site/`, and `band`, `frame`, `cross`, `dots` 
 default; the moon in the nav switches the document to dark and the choice is kept in the browser. The app is always
 dark: its layout carries the theme itself.
 
-**The hero** is on paper: the claim in the display face, two buttons, and under them SOL on the evening of 10 Oct
-2025 as one ink line (Coinbase one-minute candles), with the two liquidation prices of a 10x long opened at 20:00 UTC
-drawn across it: dashed where it ends without protection, solid where it would with it. The line goes through the
-first and stops 14.45 above the second (`src/components/landing/TapeChart.tsx`; every figure from
-`src/lib/evidence/oct10`). On a first visit in a tab that same drawing is the loader: a cover of paper hides the
-rest while the lines draw, then lifts (`data-loader` on `<html>`, set before paint by the script in `Hero.tsx`; the
-`ld-*` rules in `globals.css`). No spinner, no second copy of the chart. Skipped on later visits, under reduced
-motion and without JavaScript.
+**The hero and the film are one pinned screen** (`src/components/landing/HeroStory.tsx`; Tama, 3 Dec 2026: the
+reference site's pattern, with our own unit, the machined candle).
 
-**The film** is the landing's second part: a scroll-driven film of a machined object, the same evening as a row of
-15-minute candles standing on pins (the form and storyboard Tama approved on 2 Dec).
+- *The chart.* On paper: the claim, two buttons, and SOL on the evening of 10 Oct 2025 in five-minute candles
+  (19:50 to 22:30 UTC, from Coinbase's one-minute prices), each drawn as a small machined candle: aluminium when it
+  closed up, graphite when it closed down, steel wick pins, a candle thinner than a dollar drawn a dollar thick. The
+  two liquidation prices of a 10x long opened at 20:00 UTC run across it. It is a 2D canvas: 32 candles, shaded with
+  gradients whose graphite and steel are the tones sampled from the film's first frame.
+- *First visit.* One candle appears in the middle of the paper, the 20:55 one whose wick dips under the liquidation
+  price; the view pulls back until the candles make the chart; the words come in out of a blur (`data-loader` on
+  `<html>`, set before paint by the script in `Hero.tsx`). No spinner. Skipped on later visits and under reduced
+  motion.
+- *Left alone.* The evening plays on: a candle every 1.3 s, through the fall to 22:30, then it starts over.
+- *Scrolling* dives into the chart onto that 20:55 candle while the ground turns dark, and ends on the underside of
+  its body and its wick. There the film takes over: its first frame is the same candle from the same place.
+  The page's candle is five minutes long and the film's is fifteen (20:45 to 21:00): they share their close and their
+  low, so their lower halves are the same, and at the hand-over the frame shows only that (the body's upper end and
+  the wick's tip are out of frame in both).
+- *Reduced motion.* The finished chart, still; no dive, no pinned track; the film's last frame follows as a still
+  with its figures (`FilmStill.tsx`).
+
+**The film** is a scroll-driven sequence of frames of a machined object, the same evening as a row of 15-minute
+candles standing on pins (the form and storyboard Tama approved on 2 Dec). Since 3 Dec it opens on a close-up of the
+crash candle and pulls back to the row as it stands at 20:59 (36 new frames; 18 for the phone framing), then
+continues with the first cut from that frame on: 133 frames in all, 67 on a phone.
 
 - *What it shows.* Bodies are bars from open to close, brushed aluminium when the candle closed up and graphite when it
   closed down; wicks are polished pins to the high and the low; each candle stands on a dark pin with a groove per
@@ -244,14 +258,22 @@ motion and without JavaScript.
   (`src/content/hero-film.json`).
 - *How it is made.* `assets/blender/candles.py` (Blender 5.2, Cycles, 320 samples and OpenImageDenoise, AgX, a 110 mm
   lens, softboxes only: no emissive material, no glow, no compositing). It is self-contained: it needs Blender, this
-  folder and the fixture in `bots/fixtures`. `--shot film` renders 151 frames at 1600x1000, `--shot film --portrait
-  --frames 76` the phone framing at 720x1080, `--shot track` the label positions; `film_encode.py` flattens the frames
-  over the hero's ground and writes WebP into `public/hero/film/`.
-- *How it plays* (`src/components/landing/FilmSection.tsx`, `film.ts`). The section is pinned and scroll drives the
-  whole film, from the first candle lowered onto its pin to the whole row; the quiet opening takes the first quarter
-  of the scroll. Its frames are fetched once the section is within two screens: the first frame, then every 4th, then
-  the rest; a frame not loaded yet shows its nearest neighbour. Five captions follow the film at the frame's inner
-  edge. Under reduced motion there is no scrubbing: the last frame is shown as a still with its labels.
+  folder and the fixture in `bots/fixtures`. `--shot film` renders the first cut (151 frames at 1600x1000; `--portrait
+  --frames 76` the phone framing at 720x1080), `--shot open` the opening (36 frames; 18 with `--portrait`), `--shot
+  track` the label positions for the film as the page plays it; `film_encode.py` puts the opening and the first cut
+  from its 20:59 frame on in order, flattens the frames over the film's ground and writes WebP into
+  `public/hero/film/` (3.0 MB for the desktop set, 0.8 MB for the phone's).
+- *How it plays* (`HeroStory.tsx`, `film.ts`, `frames.ts`). Scroll drives it; the frame on screen follows the scroll's
+  frame a part of the way each tick, and a position between two frames is drawn as the two blended, so it never
+  steps. Every frame's file is fetched once (the opening first); only the frames around the film's place are kept
+  decoded (`createImageBitmap`; 22 ahead and 10 behind on a desktop, 14 and 6 on a phone) and the rest released, and
+  the film only moves through decoded frames: if scroll runs ahead of decoding it holds, it never skips. Five
+  captions follow it at the frame's inner edge, and its figures are HTML laid on the object at positions exported
+  from the film's own camera.
+- *How smooth it is* is measured, not judged: `python3 scripts/hero-smoothness.py <url>` times every frame of the
+  chart left alone and of one scripted scroll through the story, on a desktop, the same with the CPU slowed four
+  times, and a phone. On 3 Dec 2026, on a production build on this machine (GPU-rendered Chromium): 120 fps on
+  average, no frame over 20 ms, worst 10.4 ms, nothing blank and nothing waited for, in all three.
 
 `forms.py`, `concepts*.py` and `hero.py` are earlier, rejected rounds, kept for the record: they import helpers from
 another repository of the same owner and do not run from this one alone (`public/hero/wick.webp` is the last of

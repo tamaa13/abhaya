@@ -550,7 +550,7 @@ def smoother(x):
 
 def make_camera(res):
     cd = bpy.data.cameras.new("cam")
-    cd.lens, cd.sensor_width, cd.clip_start, cd.clip_end = 110.0, 36.0, 0.5, 600.0
+    cd.lens, cd.sensor_width, cd.clip_start, cd.clip_end = 110.0, 36.0, 0.05, 600.0   # (the opening is a macro: nothing near may be clipped)
     cam = link(bpy.data.objects.new("cam", cd))
     bpy.context.scene.camera = cam
     return cam
@@ -618,6 +618,59 @@ def aim(cam, pts, res, fill, progress):
     cam.location = c + direction(el, yaw) * dist
     cam.rotation_euler = (c - cam.location).to_track_quat("-Z", "Y").to_euler()
     cam.data.shift_x, cam.data.shift_y = mix(a[5], b[5]), mix(a[6], b[6])
+    bpy.context.view_layer.update()
+
+
+# The opening (3 Dec 2026). The page now reaches the film by diving into its own chart of candles, onto one candle:
+# the 20:45 one, whose wick dips under the liquidation price. So the film opens on that. The rig stands as it does at
+# 20:59 (the first four candles in place); the camera starts straight on and so close that the underside of that
+# candle's body and its wick fill the frame, then pulls back to the first cut's 20:59 view (its key at 0.36), and the
+# first cut carries on from there. The film the page plays is OPEN frames of this, then the first cut from REST_S on.
+OPEN = {False: 36, True: 18}                     # frames of the opening: landscape, portrait
+REST_S = 0.36                                    # the first cut's progress the opening ends on
+CRASH = 3                                        # the candle the page dives onto
+
+
+def crash_junction(L):
+    """where the crash candle's wick leaves its body: the point the page's dive ends on"""
+    c = L.cs[CRASH]
+    return Vector((L.x[CRASH], 0.0, min(L.Z(c["o"]), L.Z(c["c"]))))
+
+
+def macro(L, portrait):
+    """The opening's first view: the target and the width of the frame there. The wick is a third of the frame's
+    width, so the body is wider than the frame. The body's underside sits just above the middle of a landscape frame
+    (48% down) and low in a portrait one (84% down, that frame being one and a half times as tall), with the wick
+    running out of the bottom. In both the wick's tip and the glass are out of frame (the glass's front edge is
+    nearer the camera, so it looks higher than it is: a drafted frame is how these two numbers were found). The page's
+    own candle is drawn to another price scale, and its tip is out of frame there too, so nothing shows the
+    difference when one takes over from the other."""
+    width = 2 * L.r_wick / 0.33
+    h = width * (1.5 if portrait else 0.625)
+    j = crash_junction(L)
+    return Vector((j.x, 0.0, j.z + (0.34 * h if portrait else -0.02 * h))), width
+
+
+def aim_open(cam, L, pts, res, fill, u):
+    """The camera of the opening, u = 0 (the macro) .. 1 (the first cut's key at REST_S). The distance grows by a
+    ratio, as a pull-back should, and the junction drifts evenly across the frame from where it starts to where the
+    first cut has it."""
+    portrait = res[0] < res[1]
+    aim(cam, pts, res, fill, REST_S)             # (builds the keys)
+    end = next(k for k in _keys[portrait] if abs(k[0] - REST_S) < 1e-9)
+    across = TAN_HALF * min(1.0, res[0] / res[1])
+    c0, w0 = macro(L, portrait)
+    d0, d1 = w0 / (2 * across), end[4]
+    j = crash_junction(L)
+    e = smoother(u)
+    dist = math.exp(math.log(d0) + (math.log(d1) - math.log(d0)) * e)
+    # the target, as an offset from the junction in units of the frame's width: that offset goes evenly from start to end
+    o0, o1 = (c0 - j) / (2 * across * d0), (end[3] - j) / (2 * across * d1)
+    c = j + (o0 + (o1 - o0) * e) * (2 * across * dist)
+    el, yaw = end[1] * e, end[2] * e
+    cam.location = c + direction(el, yaw) * dist
+    cam.rotation_euler = (c - cam.location).to_track_quat("-Z", "Y").to_euler()
+    cam.data.shift_x, cam.data.shift_y = end[5] * e, end[6] * e
     bpy.context.view_layer.update()
 
 
@@ -727,12 +780,15 @@ def main():
     studio(-L.base_h - 0.03, (min(zs) + max(zs)) / 2)
     cam = make_camera(res)
 
-    def shoot(path, progress, state):
+    def shoot(path, progress, state, opening=False):
         for i, group in enumerate(candles):
             for ob in group:
                 ob.hide_render = state[i] is None
                 ob.location.z = state[i] or 0.0
-        aim(cam, pts, res, fill, progress)
+        if opening:
+            aim_open(cam, L, pts, res, fill, progress)
+        else:
+            aim(cam, pts, res, fill, progress)
         bpy.context.scene.render.filepath = path
         bpy.ops.render.render(write_still=True)
         print("[candles] wrote", path, flush=True)
@@ -744,14 +800,23 @@ def main():
         zl, b_half = L.z_liq, L.slot / 2 + 0.19
         sc = bpy.context.scene
         doc = {}
-        for name, r, n in (("desktop", (1600, 1000), 151), ("mobile", (720, 1080), 76)):
+        for name, r, n_cut in (("desktop", (1600, 1000), 151), ("mobile", (720, 1080), 76)):
             sc.render.resolution_x, sc.render.resolution_y, sc.render.resolution_percentage = r[0], r[1], 100
             f_ = args.fill or (0.90 if r[0] < r[1] else 0.62)
-            pts3 = {"glass": [], "glassEnd": [], "wick": [], "low": [], "steel": [], "base": []}
+            n_open = OPEN[r[0] < r[1]]
+            rest = round(REST_S * (n_cut - 1))       # the first cut's frame the opening ends on
+            n = n_open + n_cut - rest
+            keys = ("glass", "glassEnd", "wick", "low", "steel", "base", "wickL", "wickR", "bodyB")
+            pts3 = {k: [] for k in keys}
+            cj = crash_junction(L)
             for f in range(n):
-                s_ = f / (n - 1)
-                st = film_state(s_, L.n)
-                aim(cam, pts, r, f_, s_)
+                if f < n_open:
+                    st = film_state(REST_S, L.n)
+                    aim_open(cam, L, pts, r, f_, f / n_open)
+                else:
+                    s_ = (rest + f - n_open) / (n_cut - 1)
+                    st = film_state(s_, L.n)
+                    aim(cam, pts, r, f_, s_)
                 where = {
                     # the blade's front edge: beside the first crash candle (for the close frames) and past the last
                     # candle (for the wide ones), so the figure never sits on a candle
@@ -762,6 +827,11 @@ def main():
                     "steel": Vector((L.x[low], 0.0, 0.0)),
                     # under the base's front, below the low: where the steel's own figure is written, on the dark ground
                     "base": Vector((L.x[low], -L.depth / 2, -L.base_h - 0.03)),
+                    # the crash candle where the page's dive lands on it: the two sides of its wick just under the
+                    # body, and the middle of the body's lower front edge
+                    "wickL": Vector((cj.x - L.r_wick, 0.0, cj.z - 0.02)),
+                    "wickR": Vector((cj.x + L.r_wick, 0.0, cj.z - 0.02)),
+                    "bodyB": Vector((cj.x, -L.w / 2, cj.z)),
                 }
                 for k, v in where.items():
                     if v is None:
@@ -769,12 +839,25 @@ def main():
                     else:
                         q = world_to_camera_view(sc, cam, v)
                         pts3[k].append([round(q.x, 4), round(1.0 - q.y, 4)])
-            doc[name] = {"frames": n, "w": r[0], "h": r[1], "points": pts3}
+            doc[name] = {"frames": n, "open": n_open, "w": r[0], "h": r[1], "points": pts3}
         doc["note"] = "Written by web/assets/blender/candles.py --shot track. Do not edit by hand."
         doc["arrive"] = ARRIVE
         path = os.path.normpath(os.path.join(HERE, "..", "..", "src", "content", "hero-film.json"))
         json.dump(doc, open(path, "w"), separators=(",", ":"))
         print("[candles] wrote", path, flush=True)
+        return
+    if args.shot == "open":
+        # the opening's frames: oNNN.png beside the first cut's fNNN.png
+        portrait = res[0] < res[1]
+        out = os.path.join(HERE, ".render", "film", "mobile" if portrait else "desktop")
+        os.makedirs(out, exist_ok=True)
+        n = OPEN[portrait]
+        last = n - 1 if args.end < 0 else args.end
+        for f in range(args.start, last + 1):
+            path = os.path.join(out, f"o{f:03d}{args.tag}.png")
+            if os.path.exists(path) and not args.overwrite:
+                continue
+            shoot(path, f / n, film_state(REST_S, L.n), opening=True)
         return
     if args.shot == "film":
         out = os.path.join(HERE, ".render", "film", "mobile" if res[0] < res[1] else "desktop")
