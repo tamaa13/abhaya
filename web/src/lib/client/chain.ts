@@ -278,6 +278,7 @@ async function fast() {
     const before = state.user;
     // (the chart follows the oracle the program reads, whether or not the outside price source answers)
     for (const a of ASSETS) if (oracle[a] && oracle[a]!.publishTime !== state.oracle[a]?.publishTime) feed(a, oracle[a]!.price);
+    if (owner && state.owner && owner.toBase58() === state.owner) readFor = state.owner;
     set({ oracle, markets, user, wallet, stale: false });
     noteSettleable(markets, oracle);
     if (state.owner && user) rememberLegs(state.owner, user.legs);
@@ -411,6 +412,8 @@ export function chainVenue(now: number): Venue {
   return v;
 }
 
+/** the owner whose account has been read at least once (until then its figures are unknown, not zero) */
+let readFor: string | null = null;
 let accountMemo: { version: number; a: AccountState } | null = null;
 function account(): AccountState {
   if (accountMemo?.version === version) return accountMemo.a;
@@ -422,7 +425,7 @@ function account(): AccountState {
       const sk = state.skips[l.market.id];
       return st || sk ? { ...l, ...(sk ? { skipped: sk } : {}), ...(st ? { settled: { price: st.price, lag: st.publishTime - l.market.expiry, late: st.late } } : {}) } : l;
     });
-    a = { wallet: state.wallet, collateral: u?.collateral ?? 0, perps: u?.perps ?? {}, legs, events: state.events, ...(u && u.debt > 0 ? { debt: u.debt } : {}) };
+    a = { wallet: state.wallet, collateral: u?.collateral ?? 0, perps: u?.perps ?? {}, legs, events: state.events, ...(u && u.debt > 0 ? { debt: u.debt } : {}), ...(readFor !== state.owner ? { loading: true } : {}) };
     // where each perp would be liquidated with none of its legs: what "protection saved it" is judged against
     if (u && Object.keys(u.perps).length) {
       const v = chainVenue(Math.floor(Date.now() / 1000));

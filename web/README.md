@@ -135,9 +135,18 @@ and `ABHAYA_FEE_PAYER_SECRET`.
     (`src/lib/standardWallets.ts`), so the list is there at once, and everything asked of a wallet is asked of that
     object, the page's own reference to it: connect (silent when the site is already trusted), then sign the
     message, with the wallet's first Solana account. Privy is used for two things only: the message, which carries
-    its nonce, and taking the signature. If a wallet refuses the message without asking its owner (Phantom documents
-    doing so to a sign-in message that fails its check, with code -32000) and offers `solana:signIn`, it is asked
-    that way instead, and writes the same message itself from the same fields. While a wallet has been asked and has
+    its nonce, and taking the signature. *The message names mainnet, on purpose.* It has a "Chain ID" line, and a
+    Phantom reads the message before showing it and refuses, without asking its owner, one that names another
+    network than the wallet is on (code -32000, "the chain ID does not match the provided chain ID for
+    verification": a real Phantom on production, 3 Dec 2026, when the line said devnet as this app's cluster does).
+    Every ordinary Phantom is on mainnet. Privy will not take a message without the line (400), but writes it for
+    whichever network it is asked for and accepts either, so the wallet is asked with mainnet's message first, and
+    only if it refuses that unasked (its Testnet Mode is on) with devnet's, then testnet's; if it refuses them all
+    and offers `solana:signIn`, it is asked that way last. Nothing on chain depends on that line: the signature only
+    proves who holds the address, and every transaction still goes to devnet through this app's RPC route and relay.
+    Under the rows, a Phantom owner is told that Phantom is on mainnet unless its Testnet Mode is on, and where that
+    is, because what Phantom shows before a signature is worked out on its own network (said for Phantom only: it is
+    the one wallet this was measured and documented for). While a wallet has been asked and has
     not answered, the panel says what it is waiting for and offers *Stop waiting*. A failure is a plain sentence
     with the wallet's own words under it as *Details* (name, code, message; anything long enough to be a signature,
     a token or a key is cut out), and the same line goes to the console, so a report from a real browser says what
@@ -159,8 +168,12 @@ and `ABHAYA_FEE_PAYER_SECRET`.
     origin before it is shown): connect, sign, Privy accepts the signature, the header shows the wallet's own
     address; and the same through `solana:signIn` when the message is refused unasked. Also run: a closed request
     at each step, a wallet that never answers, one that shares no account, and an Ethereum-only wallet (not
-    listed). A real Phantom on production, before this path, failed at once with no prompt; why was not determined
-    from here, which is what the Details line is for. **Not yet run:** a real person's email
+    listed). The stand-in refuses a Chain ID that is not its network exactly as the real Phantom did: with the old
+    devnet message it fails as production did, and with this flow it signs in on mainnet at the first asking and
+    with Testnet Mode on at the second (siws/authenticate 200 each time). **Not yet run:** the real Phantom with
+    this flow; whether a Phantom on mainnet will sign this app's devnet transactions after signing in (its
+    documentation says it warns when it cannot simulate a transaction, and that Testnet Mode is how test networks
+    are used; it does not say it refuses); a real person's email
     inbox; a real Google account (only the hand-over to Google was checked); the real Phantom and Solflare
     extensions; and a real phone, so the two open-in-app links are built as documented but were not followed on a
     device. A **test wallet** (a devnet keypair made in the browser and kept in its localStorage,
@@ -300,6 +313,17 @@ page between sections with a small cross where they meet, sections alternating b
 heads with the heading on the left in the display face and a short line on the right, three cards each with a small
 mock of the product, half-and-half panels, a questions accordion, a closing line with two buttons, and a footer of
 four link columns (`src/components/site/`, and `band`, `frame`, `cross`, `dots` in `globals.css`).
+
+**Waiting** is drawn, not written (Tama, 3 Dec 2026: no sentence on the screen while something loads, and no
+spinner). One kit, `src/components/ui/Loading.tsx`, in the motif of the landing's opening, small candles whose pins
+extend and whose bodies grow one after another: `ChartSkeleton` where a chart's candles will be (the Trade chart with
+no candles yet; the Pro screen while its code arrives, or before the page's script runs for a browser that chose
+Pro); `CandleLoader`, three small candles in a line of text (a button that is sending, earlier candles being read,
+another candle size being read while the previous one stays dimmed); `Skel` and `SkelRows`, bars where figures and
+rows will be (the ticket's figures and the big price before the price is read, Markets' ladders before they are
+read, Portfolio before the account is read: an account that has not been read is marked `loading` and its figures
+are bars, not $0.00). Each is the size of what replaces it, so nothing moves when it does; each says what it stands
+for to a screen reader only; with reduced motion nothing moves. A failure still says so in words, with Retry.
 
 **Light and dark**, for the whole site (`src/lib/theme.ts`, tested). One choice, made with the moon or sun in either
 header and kept in the browser. Until it is made, the landing and the docs are light and the app (Trade, Markets,

@@ -666,17 +666,76 @@ html[data-loader="in"] .ld-words {
 }
 
 /* ── Simple or Pro (lib/mode.ts) ────────────────────────────────────────────────────────────────────────────────────
-   The Trade page is built on the server for Simple. In a browser that chose Pro (data-mode on <html>, set before
-   paint), the Simple screen is held back for the moment it takes the page's script to swap in the Pro one: an
-   animation that keeps it hidden for at most two seconds, so that a page whose script never runs still shows. */
-html[data-mode="pro"] [data-trade="simple"] {
-  animation: ab-held 10ms 2s backwards;
+   The Trade page is built on the server for Simple, with the Pro screen "on its way" beside it, not shown. In a
+   browser that chose Pro (data-mode on <html>, set before paint), the two change places until the page's script runs
+   and mounts the Pro screen itself: such a visitor never sees the Simple screen, and never a blank one. */
+[data-trade="simple"] > [data-screen="pro-wait"] {
+  display: none;
 }
-@keyframes ab-held {
-  from {
-    visibility: hidden;
+html[data-mode="pro"] [data-trade="simple"] > [data-screen="simple"] {
+  display: none;
+}
+html[data-mode="pro"] [data-trade="simple"] > [data-screen="pro-wait"] {
+  display: block;
+}
+
+/* ── waiting (components/ui/Loading.tsx) ────────────────────────────────────────────────────────────────────────────
+   What is coming is drawn in its place: small candles whose pins extend and whose bodies grow, one after another
+   (the landing's opening, in miniature), and bars where figures will be. No sentence, no spinner, no hue, no glow.
+   cl     one part of a candle (a pin or a body) inside an svg.cl-run: it grows from its middle, holds, fades, and
+          begins again; --cl-d staggers the parts so the candles come one after another. cl-slow: a whole plot of them.
+   skel   a bar: ink at a tenth, breathing slowly; a column of them is staggered by the caller, so it ripples.
+   With reduced motion nothing moves: the candles and the bars are simply there. */
+.cl-run {
+  --cl-t: 1350ms;
+}
+.cl-run.cl-slow {
+  --cl-t: 2900ms;
+}
+.cl-run .cl {
+  transform-box: fill-box;
+  transform-origin: 50% 50%;
+  animation: ab-cl var(--cl-t) cubic-bezier(0.3, 0.7, 0.3, 1) var(--cl-d, 0ms) infinite both;
+}
+@keyframes ab-cl {
+  0% {
+    transform: scaleY(0);
+    opacity: 0;
   }
-  to {
-    visibility: visible;
+  10% {
+    opacity: 1;
+  }
+  26% {
+    transform: scaleY(1);
+  }
+  78% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+  100% {
+    transform: scaleY(1);
+    opacity: 0;
+  }
+}
+.skel {
+  display: inline-block;
+  vertical-align: baseline;
+  border-radius: 2px;
+  background-color: color-mix(in oklab, var(--fg) 11%, transparent);
+  animation: ab-skel 1500ms ease-in-out infinite;
+}
+@keyframes ab-skel {
+  0%,
+  100% {
+    opacity: 0.5;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cl-run .cl,
+  .skel {
+    animation: none;
   }
 }

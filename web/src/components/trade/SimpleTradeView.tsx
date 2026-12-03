@@ -13,6 +13,7 @@
 import Link from "next/link";
 import { useState, type ReactNode } from "react";
 import { Arrow, Button, Label, Rule, Status, Switch, dirTone } from "@/components/ui";
+import { CandleLoader, Skel, SrStatus } from "@/components/ui/Loading";
 import { Odometer } from "@/components/ui/Odometer";
 import { client, protectionOf, type Summary } from "@/lib/client";
 import type { AccountState, Venue } from "@/lib/client/types";
@@ -88,11 +89,20 @@ export function SimpleTradeView({ asset }: { asset: Asset }) {
             Mark price{venue.source === "devnet" ? " · Pyth oracle" : ""}
           </span>
           <div className="mt-4 flex flex-wrap items-end gap-x-6 gap-y-3">
-            {/* (until the price is read, a dash set exactly as the number will be: the line is as tall with either) */}
-            <h1 className="text-[clamp(3.5rem,1.6rem+7.4vw,8rem)] font-bold leading-[0.86] tracking-[-0.055em] text-fg">{px ? <Odometer value={fmtPrice(asset, px)} /> : <Odometer value="—" className="text-fg-3" />}</h1>
+            {/* (until the price is read, a bar in a box exactly as tall as the number will be: the line is as tall with either) */}
+            <h1 className="text-[clamp(3.5rem,1.6rem+7.4vw,8rem)] font-bold leading-[0.86] tracking-[-0.055em] text-fg">
+              {px ? (
+                <Odometer value={fmtPrice(asset, px)} />
+              ) : (
+                <span className="inline-flex h-[1em] items-center">
+                  <Skel w="2.5em" h="0.7em" />
+                  <SrStatus>Reading the price</SrStatus>
+                </span>
+              )}
+            </h1>
             <p title={dayTitle} className="tabular pb-1 text-[15px] leading-tight text-fg-2 lg:pb-2.5">
               {/* (as wide with a dash as with a figure: the words after it do not move when it arrives) */}
-              <span className={cx("inline-block min-w-[4.7ch] font-medium", dirTone(change ?? 0))}>{change !== null ? pctSigned(change) : "—"}</span> in 24 hours
+              <span className={cx("inline-block min-w-[4.7ch] font-medium", dirTone(change ?? 0))}>{change !== null ? pctSigned(change) : <Skel w="4.4ch" />}</span> in 24 hours
             </p>
           </div>
         </div>
@@ -122,7 +132,7 @@ export function SimpleTradeView({ asset }: { asset: Asset }) {
           <label htmlFor="amount" className="label text-fg-2">
             Amount
           </label>
-          <span className="tabular text-[13px] text-fg-2">{q ? `a position of ${fmtSize(asset, q.size)} ${asset} (about ${usd(Math.round(q.notional))})` : "\u00a0"}</span>
+          <span className="tabular text-[13px] text-fg-2">{q ? `a position of ${fmtSize(asset, q.size)} ${asset} (about ${usd(Math.round(q.notional))})` : !px ? <Skel w="24ch" /> : "\u00a0"}</span>
         </div>
         <div className="mt-2 flex h-14 items-center border border-rule-strong focus-within:border-fg">
           <input
@@ -178,18 +188,19 @@ export function SimpleTradeView({ asset }: { asset: Asset }) {
 
         <dl className="border-t border-rule-strong">
           <Figure k="You pay now" sub={q ? `${usd(q.posted, true)} margin${buying && w ? ` + ${usd(w.cost, true)} protection` : ""} + ${usd(q.fee + q.spread + q.buffer, true)} fees and a buffer that stays yours` : "\u00a0"}>
-            {q ? usd(need, true) : "—"}
+            {q ? usd(need, true) : !px ? <Skel w="5.2ch" /> : "—"}
           </Figure>
           <Figure k="Liquidation price" sub={liqOther || "\u00a0"}>
-            {liq}
+            {!px ? <Skel w="4.4ch" wave={1} /> : liq}
           </Figure>
           <Figure k="Protection cost" sub={buying && w ? `${pct(w.costPerDay, 2)} of the position a day, for ${left(w.left * 1000)}` : "\u00a0"}>
-            {perDay !== null ? `${usd(perDay, true)} a day` : "—"}
+            {perDay !== null ? `${usd(perDay, true)} a day` : !px && protect ? <Skel w="8ch" wave={2} /> : "—"}
           </Figure>
         </dl>
 
         <Button full arrow className="mt-5" onClick={action.onClick} disabled={action.disabled || !action.onClick}>
           {action.label}
+          {action.busy && <CandleLoader label={null} className="ml-2.5" />}
         </Button>
         {/* (two lines kept for what stands in the way of the action: the lines under it do not move when it comes or goes) */}
         <p className="mt-2.5 min-h-[2lh] text-[13px] leading-snug text-fg-2">{action.hint}</p>
@@ -285,7 +296,13 @@ function Positions({ account, venue, summary: s, signedIn }: { account: AccountS
                 )}
               </p>
               <Button variant="line" small className="mt-4" onClick={() => close(a)} disabled={busy === a}>
-                {busy === a ? "Closing…" : "Close"}
+                {busy === a ? (
+                  <>
+                    Closing <CandleLoader label={null} size={12} className="ml-2" />
+                  </>
+                ) : (
+                  "Close"
+                )}
               </Button>
             </li>
           );

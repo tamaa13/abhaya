@@ -25,7 +25,8 @@ export type TicketState = {
   strike: number | null;
   expiry: number | null;
 };
-export type TicketAction = { label: string; onClick?: () => void; disabled?: boolean; hint?: string };
+/** `busy`: it is being done right now (the button shows the small candles beside its words, not an ellipsis) */
+export type TicketAction = { label: string; onClick?: () => void; disabled?: boolean; hint?: string; busy?: boolean };
 
 /** the order the button sends: what `client.open` takes */
 export type TicketOrder = Parameters<typeof client.open>[0];
@@ -136,11 +137,12 @@ export function useTicket(t: TicketState, set: { notional(v: number): void; leve
       hint: dry ? `No protection is on offer right now. Up to ${lev(plain)} the position can be opened without it.` : `Pick a strike under Protect, or lower the leverage to ${lev(plain)} or less.`,
     };
   else if (account.wallet < deposit - 1e-6)
-    action = { label: busy ? "Sending test USDC…" : "Get test USDC", onClick: drip, disabled: busy, hint: `This order takes ${usd(deposit, true)} from your wallet. It holds ${usd(account.wallet, true)}. The faucet adds $1,000 of test USDC.` };
+    action = { label: busy ? "Sending test USDC" : "Get test USDC", busy, onClick: drip, disabled: busy, hint: `This order takes ${usd(deposit, true)} from your wallet. It holds ${usd(account.wallet, true)}. The faucet adds $1,000 of test USDC.` };
   else
     action = {
       // (with Protect switched on and no protection in force, the button says what is sent: the position alone)
-      label: busy ? "Opening…" : buying ? `Open ${side} with protection` : protect ? `Open ${side} without protection` : `Open ${side}`,
+      label: busy ? "Opening" : buying ? `Open ${side} with protection` : protect ? `Open ${side} without protection` : `Open ${side}`,
+      busy,
       onClick: submit,
       disabled: busy,
       hint: buying ? "One signature opens the position and its protection together." : protect && dry ? "No protection is on offer right now, so this opens the position without it." : tooDear ? "This opens the position without protection." : protect && w ? "At this leverage the position is not liquidated within the engine's range, so there is nothing to protect." : undefined,

@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { useState, useRef } from "react";
 import { Arrow, Button, Label, Rule, Status, Switch, dirTone } from "@/components/ui";
+import { CandleLoader, Skel, SkelRows, SrStatus } from "@/components/ui/Loading";
 import { Odometer } from "@/components/ui/Odometer";
 import { client, protectionOf, settleState, skippedLine, summarize, useAccount, useVenue, type AccountEvent, type Leg } from "@/lib/client";
 import { cx } from "@/lib/cx";
@@ -57,6 +58,8 @@ export function PortfolioView() {
   const nearest = rooms.length ? Math.min(...rooms) : null;
   const state = !positions.length ? { tone: "idle" as const, word: "No position" } : nearest !== null && nearest < 0.02 ? { tone: "bad" as const, word: "Close to liquidation" } : { tone: "ok" as const, word: "Safe" };
 
+  // (signed in, and the account not read yet: what it holds is drawn as on its way)
+  const wait = !!account.loading;
   return (
     <div className="wrap pb-24 pt-8 lg:pt-10">
       <div className="flex items-baseline justify-between gap-6">
@@ -64,13 +67,21 @@ export function PortfolioView() {
         <Status tone={state.tone}>{state.word}</Status>
       </div>
       <h1 className="mt-4 text-[clamp(3.5rem,1.6rem+7.4vw,8rem)] font-bold leading-[0.86] tracking-[-0.055em] text-fg">
-        <Odometer value={usd(s.equity, true)} />
+        {/* (the account has not been read yet: its figures are on their way, they are not zero) */}
+        {wait ? (
+          <span className="inline-flex h-[1em] items-center">
+            <Skel w="3.4em" h="0.7em" />
+            <SrStatus>Reading your account</SrStatus>
+          </span>
+        ) : (
+          <Odometer value={usd(s.equity, true)} />
+        )}
       </h1>
       <dl className="mt-8 grid grid-cols-2 gap-x-8 gap-y-6 border-t border-rule-strong pt-5 sm:grid-cols-4">
-        <Fig k="Margin used">{usd(s.marginUsed, true)}</Fig>
-        <Fig k="Free">{usd(Math.max(0, s.free), true)}</Fig>
-        <Fig k="In your wallet">{usd(account.wallet, true)}</Fig>
-        <Fig k="Nearest liquidation">{nearest !== null ? `${pct(nearest)} away` : "—"}</Fig>
+        <Fig k="Margin used">{wait ? <Skel w="6ch" /> : usd(s.marginUsed, true)}</Fig>
+        <Fig k="Free">{wait ? <Skel w="6ch" wave={1} /> : usd(Math.max(0, s.free), true)}</Fig>
+        <Fig k="In your wallet">{wait ? <Skel w="7ch" wave={2} /> : usd(account.wallet, true)}</Fig>
+        <Fig k="Nearest liquidation">{wait ? <Skel w="8ch" wave={3} /> : nearest !== null ? `${pct(nearest)} away` : "—"}</Fig>
       </dl>
       {!!account.debt && account.debt > 0.005 && (
         <p className="mt-5 border-t border-rule pt-4 text-[14px] leading-snug text-fg">
@@ -95,7 +106,8 @@ export function PortfolioView() {
               <input id="deposit" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value.replace(/[^0-9.]/g, ""))} className="tabular w-20 bg-transparent py-0.5 text-right text-[15px] text-fg outline-none" />
             </span>
             <button type="submit" className="ulink text-[14px] text-fg disabled:opacity-50" disabled={busy === "deposit" || !(Number(amount) > 0)}>
-              {busy === "deposit" ? "Depositing…" : "Deposit"}
+              Deposit
+              {busy === "deposit" && <CandleLoader label="Depositing" size={12} className="ml-1.5" />}
             </button>
           </span>
         </form>
@@ -106,14 +118,17 @@ export function PortfolioView() {
             {usd(s.withdrawable, true)} is more than your positions require.{positions.length ? " Taking it out brings liquidation closer." : ""}
           </span>
           <button type="button" className="ulink text-[14px] text-fg disabled:opacity-50" disabled={busy === "withdraw"} onClick={() => run("withdraw", () => client.withdraw(s.withdrawable))}>
-            {busy === "withdraw" ? "Withdrawing…" : "Withdraw to wallet"}
+            Withdraw to wallet
+            {busy === "withdraw" && <CandleLoader label="Withdrawing" size={12} className="ml-1.5" />}
           </button>
         </div>
       )}
 
       {/* positions */}
       <SectionHead title="Positions" />
-      {positions.length === 0 ? (
+      {wait ? (
+        <SkelRows rows={2} cols={["9ch", "7ch", "5ch", "5ch", "6ch", "5ch"]} row="grid h-[72px] grid-cols-6 items-center gap-x-6 border-b border-rule" label={null} />
+      ) : positions.length === 0 ? (
         <Hint text="No open position. Open a SOL or BTC perp, with or without protection.">
           <Link href="/trade/sol" className="group ulink inline-flex items-center gap-1.5 text-[15px] text-fg">
             Go to Trade <Arrow className="nudge inline-block size-[10px]" />
@@ -156,7 +171,13 @@ export function PortfolioView() {
                     </td>
                     <td className="py-4 text-right">
                       <Button variant="line" small onClick={() => run(p.asset, () => client.close(p.asset))} disabled={busy === p.asset}>
-                        {busy === p.asset ? "Closing…" : "Close"}
+                        {busy === p.asset ? (
+                          <>
+                            Closing <CandleLoader label={null} size={12} className="ml-2" />
+                          </>
+                        ) : (
+                          "Close"
+                        )}
                       </Button>
                     </td>
                   </tr>
@@ -171,7 +192,9 @@ export function PortfolioView() {
       {/* protection */}
       <h2 className="mt-16 text-title font-medium text-fg">Protection</h2>
       <Rule strong className="mt-4" />
-      {protecting.length === 0 ? (
+      {wait ? (
+        <SkelRows rows={1} cols={["26ch", "10ch"]} row="grid h-[88px] grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)] items-center gap-x-8 border-b border-rule" label={null} />
+      ) : protecting.length === 0 ? (
         <Hint text={positions.length ? "Your position has no protection. Add it from the Trade ticket: switch Protect on and open more of the same position." : "Nothing protected yet. Protection is added on the Trade ticket, in the same signature as the position."} />
       ) : (
         <ul>

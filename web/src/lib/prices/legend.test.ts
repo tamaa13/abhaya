@@ -27,7 +27,8 @@ test("prices are not candles: when only a price feed answered, the line does not
 
 test("no history, or not yet: it says that, and still says where the live candle comes from", () => {
   assert.equal(chartLegend("15m", { status: "none", source: null, kind: null }, "chain"), "Price history is unavailable right now: the chart starts from when this page was opened · live candle from the Pyth price the program reads, on devnet");
-  assert.equal(chartLegend("15m", { status: "loading", source: null, kind: null }, null), "15-minute candles: reading the history");
+  // (on their way: the plot itself shows that, so the line only names the candles)
+  assert.equal(chartLegend("15m", { status: "loading", source: null, kind: null }, null), "15-minute candles");
 });
 
 test("the 24-hour figures say what they are made of, and that the program does not keep them", () => {

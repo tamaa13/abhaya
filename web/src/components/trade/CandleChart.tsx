@@ -18,6 +18,7 @@
 
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { dirTone } from "@/components/ui";
+import { CandleLoader, ChartSkeleton } from "@/components/ui/Loading";
 import { CLIENT_MODE } from "@/lib/client/mode";
 import { cx } from "@/lib/cx";
 import type { Asset } from "@/lib/engine/params";
@@ -80,6 +81,8 @@ export function CandleChart({
   explore?: boolean;
 }) {
   const prices = usePrices();
+  /** whether this market has had candles on the plot since it was shown (see `ghost` below) */
+  const had = useRef<{ asset: Asset; any: boolean }>({ asset, any: false });
   const [chosen, choose] = useKept<Tf>(TF_KEY, isTf, DEFAULT_TF);
   const [kept, keep] = useKept<"1" | "0">(LEVELS_KEY, isFlag, "0");
   const tf = fixed ?? chosen;
@@ -151,7 +154,12 @@ export function CandleChart({
   });
 
   const empty = series.candles.length === 0;
-  const edge = flags.start && !empty ? (series.loadingMore ? "Reading earlier candles…" : series.exhausted ? "The chart's history starts here." : "") : "";
+  // (while another size of the same market is being read, the canvas keeps the candles it had, dimmed: the plot is
+  //  then not blank, and what is on its way is shown small in the corner, not as a second set of candles over them)
+  if (had.current.asset !== asset) had.current = { asset, any: false };
+  if (!empty) had.current.any = true;
+  const ghost = empty && had.current.any;
+  const edge = flags.start && !empty ? (series.loadingMore ? "Reading earlier candles" : series.exhausted ? "The chart's history starts here." : "") : "";
   const rows = table ? (handle.current?.visible() ?? []) : [];
 
   return (
@@ -230,12 +238,34 @@ export function CandleChart({
                 </button>
               </>
             ) : (
-              <p className="bg-bg px-2 py-0.5 font-mono text-[12px] leading-snug text-fg-2">Loading {tf ? `${tf} ` : ""}candles</p>
+              // (on its way: shown by the candles drawn below, said here for a screen reader only)
+              <span className="sr-only">Loading {tf ? `${tf} ` : ""}candles</span>
             )}
           </div>
         )}
+        {/* candles on their way are drawn, not announced in words (components/ui/Loading.tsx): a plot's worth of them
+            building themselves where there are none yet; three small ones in the corner while the candles of the size
+            shown before stay, dimmed, under the ones being read */}
+        {(series.status === "loading" || !tf) &&
+          (empty && !ghost ? (
+            <div aria-hidden className="pointer-events-none absolute bottom-[34px] left-0 top-3" style={{ right: flags.axis }}>
+              <ChartSkeleton label={null} />
+            </div>
+          ) : (
+            <span aria-hidden className="pointer-events-none absolute left-0 top-2 bg-bg px-2 py-1 text-fg-2">
+              <CandleLoader label={null} />
+            </span>
+          ))}
         {empty && <div aria-hidden className="pointer-events-none absolute bottom-[26px] left-0 border-b border-rule" style={{ right: flags.axis }} />}
-        {edge && <p className="pointer-events-none absolute left-0 top-[46%] max-w-[18ch] font-mono text-[11px] leading-snug text-fg-3">{edge}</p>}
+        {edge &&
+          (series.loadingMore ? (
+            // (earlier candles being read: the small candles at the edge they will come in from)
+            <span className="pointer-events-none absolute left-0 top-[46%] bg-bg px-1.5 py-1 text-fg-2">
+              <CandleLoader label={edge} />
+            </span>
+          ) : (
+            <p className="pointer-events-none absolute left-0 top-[46%] max-w-[18ch] font-mono text-[11px] leading-snug text-fg-3">{edge}</p>
+          ))}
         {explore && !flags.latest && !empty && (
           <button type="button" onClick={() => handle.current?.reset()} className="absolute bottom-[34px] inline-flex h-7 items-center gap-1.5 border border-rule-strong bg-raised px-2.5 font-mono text-[11px] text-fg transition-colors duration-200 ease-out hover:border-fg" style={{ right: flags.axis + 8 }}>
             Latest
