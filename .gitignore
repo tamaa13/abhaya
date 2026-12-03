@@ -12,3 +12,7 @@ dist/
 CLAUDE.md
 AGENTS.md
 .claude/
+# keys never belong in the repo
+*keypair*.json
+*.keypair
+id.json
