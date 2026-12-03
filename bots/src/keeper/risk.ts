@@ -94,6 +94,25 @@ export interface RollAction {
   from: string;
   to: string;
   contracts: number;
+  /** The leg holds YES (closing it sells to bids) or NO (closing it buys from asks). */
+  yesHeld: boolean;
+}
+
+/**
+ * F11 (PM, 3 Dec): never roll a leg that cannot be closed. The MM pulls a book's quotes
+ * MM_PULL_BEFORE_SEC before expiry, and a roll after that bought the new leg and closed none
+ * (07:28:32Z: 92 new 10-minute contracts at 60c, closed_contracts 0). Rolls stop 15 s before the pull.
+ */
+export const MM_PULL_BEFORE_SEC = 120;
+export const ROLL_STOP_AFTER_PULL_SEC = 15;
+/** Auto-renew is for the daily/weekly Protect series: the 10-minute series is never rolled. */
+export const NO_AUTO_ROLL_SERIES: readonly string[] = ['demo-10m'];
+
+/** Enough resting liquidity on the old book to close the whole leg at the keeper's close limit. */
+export function closeLiquidity(book: { bids: readonly { price: number; size: number }[]; asks: readonly { price: number; size: number }[] }, yesHeld: boolean, limitTicks: number, contracts: number): boolean {
+  const lim = limitTicks / 100 + 1e-9;
+  const depth = yesHeld ? book.bids.filter((b) => b.price >= lim - 2e-9).reduce((s, b) => s + b.size, 0) : book.asks.filter((a) => a.price <= lim).reduce((s, a) => s + a.size, 0);
+  return depth >= contracts;
 }
 
 /**
@@ -183,14 +202,25 @@ export function rollWindow(m: Pick<OutcomeMarket, 'expiry' | 'createdTs' | 'seri
  * size and a close >= 90% of model value; over-cap or unfillable rolls succeed without trading
  * and emit RollSkipped; the keeper then retries every tick (PM) until `rollStopBefore` (T − 5 min).
  */
-export function planRolls(accounts: readonly AccountSnapshot[], markets: readonly Market[], now: number, stopBeforeSec?: number): RollAction[] {
+export function planRolls(
+  accounts: readonly AccountSnapshot[],
+  markets: readonly Market[],
+  now: number,
+  stopBeforeSec?: number,
+  skipped?: Array<{ account: string; from: string; reason: string }>,
+): RollAction[] {
   const byKey = new Map(markets.filter((m): m is OutcomeMarket => m.kind === 'outcome' && !m.settled).map((m) => [marketKey(m), m]));
   const actions: RollAction[] = [];
   for (const l of openRollLegs(accounts, markets)) {
+    if (NO_AUTO_ROLL_SERIES.includes(l.market.series)) {
+      skipped?.push({ account: l.account, from: l.market.id, reason: '10-minute series: auto-renew is for daily/weekly protection' });
+      continue;
+    }
     const [start, end] = rollWindow(l.market);
-    if (now < start || now >= end - rollStopBefore(start, end, stopBeforeSec)) continue;
+    const stop = Math.max(rollStopBefore(start, end, stopBeforeSec), MM_PULL_BEFORE_SEC + ROLL_STOP_AFTER_PULL_SEC);
+    if (now < start || now >= end - stop) continue;
     const to = byKey.get(marketKey(rollTargetFor(l.market)));
-    if (to) actions.push({ account: l.account, from: l.market.id, to: to.id, contracts: l.contracts });
+    if (to) actions.push({ account: l.account, from: l.market.id, to: to.id, contracts: l.contracts, yesHeld: l.yesHeld });
   }
   return actions;
 }
