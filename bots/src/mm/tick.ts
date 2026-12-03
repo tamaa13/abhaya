@@ -156,6 +156,8 @@ export async function mmTick(d: MmDeps, s: MmState, wallNow: number, markets: re
     cls: 0 | 1 | 2;
     age: number;
     perp: boolean;
+    /** An empty book that should be quoted (new, or active again after a pull): sent first. */
+    fill?: true;
     /** Live quotes about to expire: re-placed to keep the book from going empty. */
     refresh?: true;
     /** Seconds until the resting quotes expire (refreshes only). */
@@ -186,9 +188,13 @@ export async function mmTick(d: MmDeps, s: MmState, wallNow: number, markets: re
       r.skipped++;
       return;
     }
-    const cls = o.urgent ? 0 : refreshDue || !prev ? 1 : 2;
-    const lifeLeft = refreshDue && prev?.expiresAt !== undefined ? prev.expiresAt - wallNow : undefined;
-    actions.push({ id, want, cls, age, perp: o.perp === true, ...(refreshDue ? { refresh: true } : {}), ...(lifeLeft !== undefined ? { lifeLeft } : {}), ...(ttlSec !== undefined ? { ttlSec } : {}), ...(o.expiresCap !== undefined ? { expiresCap: o.expiresCap } : {}) });
+    // An empty book that should be quoted is a fill, not a "change" (fix, 3 Dec 05:18Z: rungs active
+    // again after a pull, and new rungs, waited behind older deferred changes for 4+ minutes).
+    const fill = want.length > 0 && (!prev || prev.orders.length === 0);
+    const refresh = refreshDue && !fill;
+    const cls = o.urgent ? 0 : refresh || fill ? 1 : 2;
+    const lifeLeft = refresh && prev?.expiresAt !== undefined ? prev.expiresAt - wallNow : undefined;
+    actions.push({ id, want, cls, age, perp: o.perp === true, ...(fill ? { fill: true } : {}), ...(refresh ? { refresh: true } : {}), ...(lifeLeft !== undefined ? { lifeLeft } : {}), ...(ttlSec !== undefined ? { ttlSec } : {}), ...(o.expiresCap !== undefined ? { expiresCap: o.expiresCap } : {}) });
   };
   const budget = d.maxRequotesPerTick ?? Number.POSITIVE_INFINITY;
   const exec = async (a: Action) => {
@@ -322,24 +328,27 @@ export async function mmTick(d: MmDeps, s: MmState, wallNow: number, markets: re
   const order = [...markets].sort((a, b) => (a.kind === 'perp' ? -1 : b.kind === 'perp' ? 1 : a.expiry - b.expiry));
   const conc = Math.max(1, d.concurrency ?? 4);
   for (let i = 0; i < order.length; i += conc) await Promise.all(order.slice(i, i + conc).map(one));
-  // Phase 2: send, in this order (fix, 3 Dec 04:46Z: keep-alive refreshes ahead of near-expiry
-  // price changes; the 10-minute series keeps 6 books permanently in their last 15 min):
-  //   perps                                          always
-  //   refreshes of live quotes, soonest to lapse first   with the rest, up to max(budget, catch-up)
-  //   other near-expiry actions (changes, new books)  always
-  //   the rest: new books, then changes, oldest first  the remaining allowance
+  // Phase 2: send, in this order (fixes, 3 Dec 04:46Z and 05:18Z: empty books and keep-alive
+  // refreshes ahead of price changes; the 10-minute series keeps 6 books in their last 15 min):
+  //   perps                                              always
+  //   fills: empty books that should be quoted           with the next two, up to max(budget, catch-up)
+  //   refreshes of live quotes, soonest to lapse first
+  //   near-expiry books (last 15 min)                    always
+  //   changes (the price moved), oldest first            the remaining allowance
   const expiryOf = new Map(markets.map((m) => [m.id, m.kind === 'outcome' ? m.expiry : 0]));
   actions.sort((x, y) => x.cls - y.cls || y.age - x.age || (expiryOf.get(x.id) ?? 0) - (expiryOf.get(y.id) ?? 0));
   const perps = actions.filter((a) => a.perp);
-  const keepAlive = actions.filter((a) => !a.perp && a.refresh).sort((x, y) => (x.lifeLeft ?? 0) - (y.lifeLeft ?? 0));
+  const fills = actions.filter((a) => !a.perp && a.fill && a.cls !== 0);
+  const keepAlive = actions.filter((a) => !a.perp && a.refresh && a.cls !== 0).sort((x, y) => (x.lifeLeft ?? 0) - (y.lifeLeft ?? 0));
+  const urgentKeepAlive = actions.filter((a) => !a.perp && a.refresh && a.cls === 0).sort((x, y) => (x.lifeLeft ?? 0) - (y.lifeLeft ?? 0));
   const urgent = actions.filter((a) => !a.perp && !a.refresh && a.cls === 0);
-  const rest = [...keepAlive, ...actions.filter((a) => !a.perp && !a.refresh && a.cls !== 0)];
+  const rest = [...fills, ...keepAlive, ...actions.filter((a) => !a.perp && !a.fill && !a.refresh && a.cls !== 0)];
   // Catch-up: after a long gap (host asleep, MM restart) many books need a refresh at once. Let up
-  // to CATCH_UP refreshes through per tick so protection books come back in a tick or two.
-  const refreshes = rest.filter((a) => a.refresh || a.cls === 1).length;
+  // to CATCH_UP fills and refreshes through per tick so protection books come back in a tick or two.
+  const refreshes = fills.length + keepAlive.length;
   const allowed = Math.max(budget, Math.min(d.catchUpPerTick ?? 30, refreshes));
   const sent = rest.slice(0, allowed);
-  const go = [...perps, ...sent.filter((a) => a.refresh), ...urgent, ...sent.filter((a) => !a.refresh)];
+  const go = [...perps, ...sent.filter((a) => a.fill), ...urgentKeepAlive, ...sent.filter((a) => a.refresh), ...urgent, ...sent.filter((a) => !a.fill && !a.refresh)];
   if (rest.length > allowed) r.deferred = rest.length - allowed;
   for (let i = 0; i < go.length; i += conc) await Promise.all(go.slice(i, i + conc).map(exec));
   // Health signal for the watchdog: active books whose quotes lapsed on-chain (the 18:11Z incident).

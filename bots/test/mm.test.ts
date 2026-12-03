@@ -549,3 +549,31 @@ test('a quote decided before T − 2 min but sent after it (long tick) is pulled
   assert.equal(r.requoted, 1, 'the first one, sent before the cap');
   assert.equal(r.pulled, 2);
 });
+
+test('regression (3 Dec 05:18Z): an empty protection book that should be quoted (new rung, or active again after a pull) is filled first, ahead of older deferred changes', async () => {
+  const { simEngine } = await import('../src/chain/sim.ts');
+  const { mmTick, newMmState } = await import('../src/mm/tick.ts');
+  const quiet = { debug() {}, info() {}, warn() {}, error() {} };
+  const t0 = Date.UTC(2026, 11, 3, 5, 0) / 1000;
+  let wall = t0;
+  const engine = simEngine({ now: () => wall });
+  await engine.createOutcomeMarkets([
+    ...[71.5, 71.75, 72, 72.25, 72.5].map((k) => ({ asset: 'SOL' as const, side: 'above' as const, strike: k, expiry: t0 + 7200, series: 'predict-hourly' as const })),
+    { asset: 'SOL', side: 'below', strike: 68.4, expiry: t0 + 2 * 86400, series: 'protect-weekly' },
+  ]);
+  const ms = (await engine.listMarkets()).filter((m) => m.kind === 'outcome');
+  const rung = ms.find((m) => m.strike === 68.4)!;
+  let px = 72;
+  const prices = { get: async (a: 'SOL' | 'BTC') => ({ price: a === 'SOL' ? px : 59750, conf: 0.02, publishTime: wall, source: 'sponsored' as const }) };
+  const st = newMmState();
+  const deps = (budget: number) => ({ engine, prices, log: quiet, assets: ['SOL'] as const, clock: () => wall, quoteTtlSec: { perp: 180, outcome: 600 }, maxRequotesPerTick: budget, catchUpPerTick: 0, minRequoteSec: { perp: 10, outcome: 10 } });
+  await mmTick(deps(100), st, wall, ms); // all quoted at t0
+  // the rung was pulled 20 s ago (superseded at that price) and is active again now
+  wall = t0 + 280;
+  await engine.cancelAll(rung.id);
+  st.placed.set(rung.id, { orders: [], at: wall });
+  wall = t0 + 300;
+  px = 72.06; // the hourly books changed since t0 (age 300 s, older than the pull)
+  await mmTick(deps(1), st, wall, ms);
+  assert.ok((await engine.getBook(rung.id)).asks.length > 0, 'the empty protection book is quoted in this tick');
+});
