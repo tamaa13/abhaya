@@ -1,4 +1,3 @@
-import type { PublicKey } from '@solana/web3.js';
 /**
  * What the bots need from the on-chain engine. Bot logic codes against this interface;
  * the Anchor adapter (src/chain/anchor.ts, once ab-program publishes the IDL) is a thin
@@ -182,8 +181,6 @@ export interface Engine {
   listAccounts(opts?: { all?: boolean }): Promise<AccountSnapshot[]>;
   /** The keeper key's SOL balance (rent float + fees), if this engine has one. */
   keeperBalance?(): Promise<number>;
-  /** The MM's key (fee payer), for its SOL balance. */
-  mmPubkey?(): PublicKey | undefined;
   /** `priority`: skip the send pacing queue (the liquidation watcher). */
   liquidate(accountAddress: string, opts?: { priority?: boolean }): Promise<string>;
   /** MM failover: the primary MM's resting perp order ids (its heartbeat), read fresh. */
