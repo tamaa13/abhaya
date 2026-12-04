@@ -25,3 +25,11 @@ test("already renewing: the ceiling is raised to cover the larger leg, and not t
   // a ceiling the owner set higher by hand already covers it: no instruction
   assert.equal(rollPlan({ held: { cost: 40, roll: rollCeiling(52) + 5 }, hadPosition: true, adding: 12 }), null);
 });
+
+test("the ceiling is three times the cost to the cent, without float noise", () => {
+  // (96 contracts at $0.10: 96 * 0.1 is 9.600000000000001; three times it, $28.80, was set as $28.81)
+  assert.equal(rollCeiling(96 * 0.1), 28.8);
+  assert.equal(rollCeiling(95 * 0.1), 28.5);
+  assert.equal(rollCeiling(7.681), 23.05);
+  assert.equal(rollCeiling(1), 5);
+});
