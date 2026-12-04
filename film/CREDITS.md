@@ -115,6 +115,11 @@ v2:
 Abhaya on production devnet (https://abhayafi.vercel.app), recorded headless and muted by `film/capture/capture.py` in
 a throwaway browser profile with a devnet test wallet made for the film; the positions it opened were closed again.
 
+## The cursor (v4.2)
+
+Drawn for this film (film/player/film.js): an arrow and a pointing hand as vector paths, ink with a paper edge; no
+cursor artwork taken from any system.
+
 ## Type
 
 Apfel Grotezk for v3's lines, captions and end card (SIL Open Font License,

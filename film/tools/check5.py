@@ -108,6 +108,59 @@ def frame_rules(L):
     return checks, {"zoom": round(1280 / W, 2), "padding_lrtb_pct": [round(p * 100, 1) for p in pads], "cut": len(cut), "changes": len(tg["land"].get("changes", [])), "frame": fr, "clearance_pct": round(tg.get("gap", GAP) * 100, 1)}
 
 
+ARROW_BOX, HAND_BOX = (-1.0, -1.0, 14.0, 22.0), (-6.5, -1.0, 18.0, 24.0)  # (as film/tools/timeline5.py)
+
+
+def cursor_at(t):
+    """the cursor's sample at film time t (the player's own lookup), or None"""
+    for g in prod["segs"]:
+        if g.get("cursor") and g["a"] <= t < g["b"]:
+            c = g["cursor"]
+            return g, c[max(0, min(len(c) - 1, int((t - g["a"]) * 60 + 1e-6)))]
+    return None, None
+
+
+def cursor_boxes(c):
+    """the cursor's box and its ring's, in the stage's pixels"""
+    out = []
+    if c and c[5] > 0.001:
+        b = HAND_BOX if c[4] else ARROW_BOX
+        out.append([c[1] + b[0] * c[3], c[2] + b[1] * c[3], b[2] * c[3], b[3] * c[3]])
+    if c and c[10] > 0.001:
+        out.append([c[6] - c[8] - c[9], c[7] - c[8] - c[9], 2 * (c[8] + c[9]), 2 * (c[8] + c[9])])
+    return out
+
+
+def overlap(a, b):
+    return a[0] < b[0] + b[2] and b[0] < a[0] + a[2] and a[1] < b[1] + b[3] and b[1] < a[1] + a[3]
+
+
+def mask(im, t, k):
+    """the picture with the cursor and its ring painted out (paper), for the pixel checks: they measure the frames"""
+    g, c = cursor_at(t)
+    im = im.copy()
+    d = ImageDraw.Draw(im)
+    for b in cursor_boxes(c):
+        d.rectangle([b[0] * k - 4, b[1] * k - 4, (b[0] + b[2]) * k + 4, (b[1] + b[3]) * k + 4], fill=(246, 245, 241))
+    return im
+
+
+def guard_check():
+    """the cursor never covers a figure the PM named (the liquidation price before and after, the cost a day, DONE)
+    nor the amount typed: every sample of its track, against each figure while its image is on screen"""
+    n, hits = 0, []
+    for g in prod["segs"]:
+        for c in g.get("cursor", []):
+            if c[5] <= 0.01:
+                continue
+            for gd in g.get("guard", []):
+                if gd["from"] <= c[0] < gd["to"]:
+                    n += 1
+                    if any(overlap(b, gd["box"]) for b in cursor_boxes(c)[:1]):
+                        hits.append(f"{g['name']} {c[0]:.2f}: {gd['what']}")
+    return n, hits
+
+
 def first_image(n):
     tg = R["targets"][n]
     return tg["burst"][0]["file"] if "burst" in tg else tg["land"]["still"]["file"]
@@ -148,15 +201,17 @@ async def main():
                 else:
                     ref_first, ref_last = fit(Image.open(first_image(n))), fit(Image.open(L["still"]))
                 # the film at the landing's first and last moment, at 3840 x 2160: Chrome's own render of the frame
-                a = await shot(desk, L["t"] + 0.02, os.path.join(OUT, f"{n}.desk.first.png"))
-                z = await shot(desk, L["until"] - 0.02, os.path.join(OUT, f"{n}.desk.last.png"))
+                a = mask(await shot(desk, L["t"] + 0.02, os.path.join(OUT, f"{n}.desk.first.png")), L["t"] + 0.02, 2.0)
+                z = mask(await shot(desk, L["until"] - 0.02, os.path.join(OUT, f"{n}.desk.last.png")), L["until"] - 0.02, 2.0)
+                ref_first, ref_last = mask(ref_first, L["t"] + 0.02, 2.0), mask(ref_last, L["until"] - 0.02, 2.0)
                 d_first, d_last = diff(a, ref_first), diff(z, ref_last)
                 sharp_desk = edge(z) / edge(ref_last)
                 checks["the film shows Chrome's own render of this frame (3840 x 2160)"] = a.size == (3840, 2160) and d_first < 3.0 and d_last < 3.0
                 checks["as sharp as Chrome's render (3840 x 2160)"] = sharp_desk >= 0.9
                 # on a phone: against the frame shrunk with care (an ideal), and against Chrome itself showing the
                 # native frame as an image at the same size (what a phone's browser can do with those pixels)
-                ph = await shot(phone, L["until"] - 0.02, os.path.join(OUT, f"{n}.phone.png"))
+                ph_shown = await shot(phone, L["until"] - 0.02, os.path.join(OUT, f"{n}.phone.png"))
+                ph = mask(ph_shown, L["until"] - 0.02, ph_shown.size[0] / 1920)
                 ref_ph = ref_last.resize(ph.size, Image.LANCZOS)
                 sharp_phone = edge(ph) / edge(ref_ph)
                 buf = io.BytesIO()
@@ -178,7 +233,11 @@ async def main():
             await b.close()
     finally:
         srv.terminate()
+    n, hits = guard_check()
+    rows.append({"target": "(the cursor)", "samples_checked": n, "covers": hits, "ok": not hits})
+    print(f"{'PASS' if not hits else 'FAIL'}  the cursor: {n} samples against the figures it must not cover, {len(hits)} covering{': ' + '; '.join(hits[:6]) if hits else ''}")
     json.dump(rows, open(os.path.join(OUT, "check5.json"), "w"), indent=1)
+    rows = rows[:-1]
     # the landed sheet at phone size: each landing as the phone showed it, two to a row at full phone resolution
     ims = [(Image.open(os.path.join(OUT, f"{r['target']}.phone.png")).convert("RGB"), r) for r in rows]
     w, h = ims[0][0].size

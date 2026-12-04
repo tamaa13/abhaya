@@ -289,13 +289,186 @@ landing(f"button{K}", "button", bb[0]["file"], dur(burst(f"button{K}", upto=cut_
 landing("done", "button", TG["done"]["land"]["still"]["file"], 2.4)
 landing("position", "portfolio", TG["position"]["land"]["still"]["file"], 2.4)
 landing("protblock", "portfolio", TG["protblock"]["land"]["still"]["file"], 2.4)
-sfx += [{"t": r2(P0 - 0.05), "k": "whoosh"}, {"t": r2(by["signin"]["a"] + 0.9), "k": "click"}]
-tk = by["ticket"]
-t_tb = tk["a"] + at_in("ticket", tb[0]["file"])
-typed = [s["u"] for s in tb]
-sfx += [{"t": r2(t_tb + MK[f"ticket{K}:click"] - tb[0]["u"]), "k": "click"}, {"t": r2(tk["a"] + m_flip), "k": "click"},
-        {"t": r2(by["button"]["a"] + H_PRESS + press_u - TG[f"button{K}"]["burst"][0]["u"]), "k": "click"}, {"t": r2(by["button"]["a"] + at_in("button", TG["done"]["land"]["still"]["file"])), "k": "tick"}]
+# ── v4.2 (Tama on v4.1: "yg kurang animasi kursor nya aja sih sama klik action nya"; PM, 4 Dec): the cursor ─────────
+# A vector cursor over the product's frames, placed in the page's own coordinates and taken through the same camera
+# (each video frame's own frame), so it stays on what it points at through every zoom and pan. It travels on eased
+# curves, arrives about a third of a second before each action and rests, and clicks on the frame where the recorded
+# page reacts (a dip, a ring, the click sound); after a click it drifts off the figure that changes. The player only
+# replays its track (60 samples a second, in the stage's pixels); film/tools/check5.py checks it.
+FRAME_AT = {}
+for p_ in PA.values():
+    if p_["kind"] == "still":
+        FRAME_AT[p_["file"]] = p_["frame"]
+    else:
+        for s_ in p_["shots"]:
+            FRAME_AT[s_["file"]] = s_["frame"]
+for tg_ in TG.values():
+    if "frame" in tg_:
+        for s_ in tg_.get("burst", []):
+            FRAME_AT[s_["file"]] = tg_["frame"]
+        for ph in ("land", "done"):
+            if ph in tg_ and "still" in tg_[ph]:
+                FRAME_AT[tg_[ph]["still"]["file"]] = tg_["frame"]
+TL_OF = {}
+for name, items in PIECES.items():
+    acc, out = 0.0, []
+    for kind, f, d in items:
+        out.append((acc, acc + d, f))
+        acc += d
+    TL_OF[name] = out
+
+
+def frame_at(piece, tau):
+    """the frame the piece's video shows at tau (its frame of that 1/30 s; a crossfade: the image before it), and
+    the index of that image in the piece"""
+    tq = math.floor(tau * FPS + 1e-6) / FPS
+    items = TL_OF[piece]
+    for i, (a, b, f) in enumerate(items):
+        if a <= tq < b:
+            return FRAME_AT[f if f is not None else items[i - 1][2]], i
+    return FRAME_AT[items[-1][2]], len(items) - 1
+
+
+def changes_in(name, rect, after_u=None):
+    """the burst's stills where the element's own pixels change from the still before (what the page did on screen),
+    as recording times; `after_u`: only after that moment"""
+    tg_ = TG[name]
+    L, T_, W = tg_["frame"]
+    k = OW / W
+    box = (int((rect[0] - L) * k), int((rect[1] - T_) * k), int((rect[0] + rect[2] - L) * k), int((rect[1] + rect[3] - T_) * k))
+    prev, out = None, []
+    for s_ in tg_["burst"]:
+        im = Image.open(s_["file"]).convert("L").crop(box)
+        im = im.resize((max(1, im.size[0] // 4), max(1, im.size[1] // 4)))
+        if prev is not None and (after_u is None or s_["u"] > after_u):
+            moved = ImageStat.Stat(ImageChops.difference(im, prev).point(lambda v: 255 if v > 40 else 0)).mean[0] / 255
+            if moved > 0.003:
+                out.append(s_)
+        prev = im
+    return out
+
+
+def film_t(piece, f):
+    return by[piece]["a"] + at_in(piece, f)
+
+
+ease3 = lambda u: 4 * u ** 3 if u < 0.5 else 1 - (-2 * u + 2) ** 3 / 2
+out3 = lambda u: 1 - (1 - min(1.0, max(0.0, u))) ** 3
+
+
+class Path:
+    """where the cursor is (window CSS pixels) at each moment of a piece: still between moves; each move a curve bowed
+    to one side by `bend` of its length, eased in and out"""
+
+    def __init__(self, start):
+        self.start, self.moves = start, []
+
+    def move(self, t0, t1, to, bend=0.16):
+        p0 = self.moves[-1][3] if self.moves else self.start
+        self.moves.append((t0, t1, p0, to, bend))
+
+    def at(self, tau):
+        p = self.start
+        for t0, t1, p0, p1, bend in self.moves:
+            if tau < t0:
+                return p
+            if tau < t1:
+                u = ease3((tau - t0) / (t1 - t0))
+                mx, my = (p0[0] + p1[0]) / 2, (p0[1] + p1[1]) / 2
+                cx, cy = mx - (p1[1] - p0[1]) * bend, my + (p1[0] - p0[0]) * bend
+                return ((1 - u) ** 2 * p0[0] + 2 * (1 - u) * u * cx + u ** 2 * p1[0], (1 - u) ** 2 * p0[1] + 2 * (1 - u) * u * cy + u ** 2 * p1[1])
+            p = p1
+        return p
+
+
+ARRIVE, TRAVEL = 0.33, 0.55  # (arrives this long before an action; a move takes about this long)
+ARROW_BOX, HAND_BOX = (-1.0, -1.0, 14.0, 22.0), (-6.5, -1.0, 18.0, 24.0)  # (the shapes' boxes around the point, CSS px)
+clickable = lambda atoms: [a[:4] for a in atoms if a[4] in ("button", "a", "input")]
+mid = lambda r, fx=0.5, fy=0.5: (r[0] + r[2] * fx, r[1] + r[3] * fy)
+
+
+def track(piece, path, clicks, hover, fade=None):
+    """the cursor's track in the stage's pixels, 60 a second: [tau, x, y, scale, hand, opacity, ring x, y, r, w, o]"""
+    out = []
+    for i in range(int(dur(PIECES[piece]) * 60) + 1):
+        tau = i / 60
+        fr, _ = frame_at(piece, tau)
+        k = 1920 / fr[2]
+        x, y = path.at(tau)
+        dip, ring = 1.0, [0, 0, 0, 0, 0]
+        for tc, (cx, cy) in clicks:
+            if tc <= tau < tc + 0.14:
+                dip = min(dip, 1 - 0.1 * math.sin(math.pi * (tau - tc) / 0.14))
+            if tc <= tau < tc + 0.45:
+                u = (tau - tc) / 0.45
+                ring = [(cx - fr[0]) * k, (cy - fr[1]) * k, (5 + 15 * out3(u)) * k, 1.5 * k, 0.35 * (1 - u)]
+        hand = any(r[0] <= x <= r[0] + r[2] and r[1] <= y <= r[1] + r[3] for r in hover)
+        out.append([round(tau, 4), round((x - fr[0]) * k, 2), round((y - fr[1]) * k, 2), round(k * dip, 4), int(hand), round(fade(tau) if fade else 1.0, 3), *[round(v, 2) for v in ring]])
+    return out
+
+
+def guard(piece, f_from, f_to, rect, what):
+    """a figure the cursor must never cover, while that image is on screen (stage pixels)"""
+    fr = FRAME_AT[f_from]
+    k = 1920 / fr[2]
+    return {"from": r2(at_in(piece, f_from)), "to": r2(at_in(piece, f_to) + [d for _, f, d in PIECES[piece] if f == f_to][0]), "box": [r2((rect[0] - fr[0]) * k), r2((rect[1] - fr[1]) * k), r2(rect[2] * k), r2(rect[3] * k)], "what": what}
+
+
+tl = lambda piece, f: at_in(piece, f)
+# the sign-in: from the page to "Sign in"; the click as the dialog comes in (the crossfade); then off to the right
+sign_in = next(a[:4] for a in TG["dialog"]["land"]["atoms"] if a[4] == "button" and a[0] > 1100 and 40 < a[1] < 64)
+p_si = Path((960.0, 330.0))
+t_si = tl("signin", PA["full-a-dialog"]["file"]) - 0.3  # (the crossfade's start: the dialog begins to show)
+p_si.move(0.1, t_si - ARRIVE, mid(sign_in, 0.45, 0.55), bend=-0.18)
+p_si.move(t_si + 0.25, t_si + 0.75, (1240.0, 150.0), bend=0.12)
+hover_si = clickable(TG["dialog"]["land"]["atoms"])
+CLICKS = {"signin": [(t_si, mid(sign_in, 0.45, 0.55))]}
+# the ticket: from the page to AMOUNT (the click where the field takes focus; the typing); to 10x; to Protect's switch
+amt_r, ten_r = TG[f"ticket{K}"]["land"]["changes"]
+sw_r, liq_r = TG[f"moment{K}"]["land"]["changes"]
+typing = changes_in(f"ticket{K}", amt_r)
+ten = changes_in(f"ticket{K}", ten_r, after_u=MK[f"ticket{K}:click"] - 0.05)[0]
+flip = changes_in(f"moment{K}", sw_r, after_u=MK[f"moment{K}:click"] - 0.05)[0]
+t_amt, t_ten, t_flip = tl("ticket", typing[0]["file"]), tl("ticket", ten["file"]), tl("ticket", flip["file"])
+p_tk = Path((640.0, 560.0))
+amt_pt, ten_pt, sw_pt = mid(amt_r, 0.74, 0.52), mid(ten_r, 0.5, 0.58), mid(sw_r, 0.5, 0.55)
+p_tk.move(t_amt - ARRIVE - 0.85, t_amt - ARRIVE, amt_pt, bend=0.14)
+p_tk.move(t_ten - ARRIVE - TRAVEL, t_ten - ARRIVE, ten_pt, bend=-0.2)
+rest_tk = (ten_r[0] + ten_r[2] + 22, ten_r[1] + ten_r[3] + 16)
+p_tk.move(t_ten + 0.22, t_ten + 0.7, rest_tk, bend=0.15)
+p_tk.move(t_flip - ARRIVE - TRAVEL, t_flip - ARRIVE, sw_pt, bend=-0.16)
+p_tk.move(t_flip + 0.22, t_flip + 0.75, (sw_r[0] + sw_r[2] + 26, sw_r[1] + sw_r[3] + 34), bend=0.14)
+hover_tk = clickable(TG[f"ticket{K}"]["land"]["atoms"] + TG[f"moment{K}"]["land"]["atoms"])
+CLICKS["ticket"] = [(t_amt, amt_pt), (t_ten, ten_pt), (t_flip, sw_pt)]
+# the button: to "Open long with protection", the click as it turns to "Opening"; then off; gone with the crossfade
+btn_r = TG[f"button{K}"]["land"]["changes"][0]
+press = changes_in(f"button{K}", btn_r, after_u=press_u - 0.05)[0]
+t_press = tl("button", press["file"])
+btn_pt = mid(btn_r, 0.62, 0.5)
+p_bt = Path((btn_r[0] + btn_r[2] + 26, btn_r[1] + btn_r[3] * 0.5 + 34))  # (to the button's right, below its middle)
+p_bt.move(max(0.05, t_press - ARRIVE - TRAVEL), t_press - ARRIVE, btn_pt, bend=0.12)
+p_bt.move(t_press + 0.22, t_press + 0.75, (btn_r[0] + btn_r[2] + 24, btn_r[1] + btn_r[3] + 58), bend=0.14)
+xf_bt = next(a for a, b, f in TL_OF["button"] if f is None)
+fade_bt = lambda tau: 1.0 - min(1.0, max(0.0, (tau - xf_bt) / 0.25))
+hover_bt = clickable(TG[f"button{K}"]["land"]["atoms"])
+CLICKS["button"] = [(t_press, btn_pt)]
+by["signin"]["cursor"] = track("signin", p_si, CLICKS["signin"], hover_si)
+by["ticket"]["cursor"] = track("ticket", p_tk, CLICKS["ticket"], hover_tk)
+by["button"]["cursor"] = track("button", p_bt, CLICKS["button"], hover_bt, fade=fade_bt)
+# what it must never cover (PM): the liquidation price before and after, the cost a day, DONE; and the typed amount
+mb0, mb1 = TG[f"moment{K}"]["burst"][0]["file"], TG[f"moment{K}"]["burst"][-1]["file"]
+cost_on = part(fig_on, "Protection cost", lambda x: x.endswith("a day"))
+by["ticket"]["guard"] = [guard("ticket", mb0, flip["file"], liq_off["rect"], liq_off["text"]), guard("ticket", flip["file"], mb1, liq_on["rect"], liq_on["text"]),
+                         guard("ticket", flip["file"], mb1, cost_on["rect"], cost_on["text"]),
+                         guard("ticket", typing[0]["file"], TG[f"ticket{K}"]["burst"][-1]["file"], [amt_r[0], amt_r[1], amt_r[2] * 0.4, amt_r[3]], "the amount typed")]
+done_f = TG["done"]["land"]["still"]["file"]
+by["button"]["guard"] = [guard("button", done_f, done_f, TG["done"]["land"]["rect"], "DONE · Position and protection opened.")]
+sfx += [{"t": r2(P0 - 0.05), "k": "whoosh"}]
+sfx += [{"t": r2(by[pc]["a"] + tc), "k": "click"} for pc, cl in CLICKS.items() for tc, _ in cl]
+sfx += [{"t": r2(film_t("ticket", s_["file"])), "k": "tick"} for s_ in typing[1:]]
+sfx += [{"t": r2(film_t("button", done_f)), "k": "tick"}]
 sfx += [{"t": m["at"], "k": "tick"} for m in marks]
+print(f"cursor: sign in at {by['signin']['a'] + t_si:.2f}; AMOUNT {by['ticket']['a'] + t_amt:.2f} (typing {len(typing) - 1} more changes); 10x {by['ticket']['a'] + t_ten:.2f}; Protect {by['ticket']['a'] + t_flip:.2f}; press {by['button']['a'] + t_press:.2f}")
 scenes.append({"id": "product", "kind": "product", "from": r2(P0), "to": r2(t), "segs": segs, "landings": landings, "marks": marks, "rec": [OW, OH]})
 
 # the proof, "Built on Solana.", the end card (v4's)

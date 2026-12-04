@@ -14,6 +14,19 @@ and the final render use the same sound. No video render until Tama says final.
 Every number comes from the engine and the evidence module (`web/src/lib/evidence/oct10.ts`, the 10 October page);
 `film/CLAIMS.md` gives each on-screen claim its source. `film/CREDITS.md` lists every clip and sound.
 
+## v4.2 (Tama, 4 Dec, on v4.1: "yg kurang animasi kursor nya aja sih sama klik action nya") · 1:56
+
+v4.1's frames and figures, unchanged (no new take), with a cursor drawn over the product: a vector arrow, a pointing
+hand over what can be clicked, in ink with a paper edge. It is placed in the page's own coordinates and taken through
+each video frame's own camera, so it stays on what it points at through every zoom and pan. It travels on eased,
+slightly bowed curves, arrives a third of a second before each action and rests, and clicks on the frame where the
+recorded page reacts (found in the frames themselves: the element's own pixels change): "Sign in" as the dialog comes
+in, the AMOUNT field as it takes focus (then the typing), 10x, Protect's switch, "Open long with protection" as it
+turns to "Opening". A click is a dip (90% for 0.14 s) and a ring that grows and fades, ink at 35% and less, with the
+click sound on the same frame and a tick for each key. After each click it drifts off what changes, into the margin:
+it never covers 63.88, 53.56, $1.24 a day, DONE or the typed amount (checked on every sample of its track). It goes
+with the crossfade into DONE; none on the cost a day or on Portfolio (no click there), none in the lines on paper.
+
 ## v4.1 (Tama, 4 Dec, on v4: "bagian yg di zoom itu yg salah"; "waktu di zoom in juga reso nya burem dan pecah") · 1:56
 
 Everything before the product and after it is v4's. The product (PM's plan, 4 Dec: one landing, one story point):

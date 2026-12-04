@@ -256,6 +256,21 @@
         // (v4.1: a marker under a number that then changes goes as it changes)
         if (on && m.until !== undefined) e.style.opacity = 1 - ramp(t, m.until, m.until + 0.12);
       });
+      // v4.2: the cursor. Its track (film/tools/timeline5.py) is in the stage's pixels, 60 samples a second, already
+      // taken through each video frame's own camera; here it is only replayed: [tau, x, y, scale, hand, opacity,
+      // ring x, y, radius, width, opacity]
+      let cur = null;
+      for (const g of segs) if (g.cursor && t >= g.a && t < g.b) cur = g.cursor[Math.max(0, Math.min(g.cursor.length - 1, Math.floor((t - g.a) * 60 + 1e-6)))];
+      cursor.style.display = cur && cur[5] > 0.001 && !noCursor ? "" : "none";
+      ring.style.display = cur && cur[10] > 0.001 && !noCursor ? "" : "none";
+      if (cur) {
+        const [, x, y, k, hand, o, rx, ry, rr, rw, ro] = cur;
+        cursor.style.transform = `translate(${x}px, ${y}px) scale(${k})`;
+        cursor.style.opacity = o;
+        arrow.style.display = hand ? "none" : "";
+        handEl.style.display = hand ? "" : "none";
+        Object.assign(ring.style, { left: `${rx - rr}px`, top: `${ry - rr}px`, width: `${2 * rr}px`, height: `${2 * rr}px`, borderWidth: `${rw}px`, opacity: ro * o });
+      }
     }, 2);
     L.style.opacity = 1;
     L.style.background = PAPER;
@@ -277,6 +292,15 @@
       place(e, { left: `${m.rect[0]}px`, top: `${m.rect[1] + m.rect[3] + (m.gap ?? 3)}px`, height: `${m.h ?? 3}px`, width: "0px", background: INK });
       return { m, e };
     });
+    // (v4.2) the cursor: an arrow, a pointing hand over what can be clicked; drawn in the page's CSS pixels with its
+    // point at the origin, scaled by the camera; and the ring a click leaves. Ink and paper only. ?cursor=0 hides it
+    const cursor = el("div", "cursor", card);
+    cursor.innerHTML =
+      '<svg class="c-arrow" viewBox="-1 -1 14 22" width="14" height="22"><path d="M0 0 L0 17.2 L4.1 13.3 L6.9 19.6 L9.9 18.3 L7.1 12.1 L12.6 12.1 Z" fill="#17171a" stroke="#fff" stroke-width="1.3" stroke-linejoin="round"/></svg>' +
+      '<svg class="c-hand" viewBox="-6.5 -1 18 24" width="18" height="24"><path d="M-1.5 10.5 V1.6 A1.5 1.5 0 0 1 1.5 1.6 V8 A1.5 1.5 0 0 1 4.5 8.4 V9.2 A1.5 1.5 0 0 1 7.5 9.6 V10.4 A1.4 1.4 0 0 1 10.3 10.8 V15.5 C10.3 19.5 8.1 22 4.5 22 H3 C1.1 22 -0.1 21.2 -1.2 19.6 L-4.6 14.6 A1.4 1.4 0 0 1 -2.4 12.9 L-1.5 14 Z" fill="#17171a" stroke="#fff" stroke-width="1.2" stroke-linejoin="round"/><path d="M1.5 8.6 V12.2 M4.5 9.2 V12.4 M7.5 10.2 V12.6" stroke="#fff" stroke-width="0.9" stroke-linecap="round" fill="none"/></svg>';
+    const arrow = cursor.querySelector(".c-arrow"), handEl = cursor.querySelector(".c-hand");
+    const ring = el("div", "c-ring", card);
+    const noCursor = qs.get("cursor") === "0";
   }
 
   // ── the proof: the same night, with 12-hour protection, to 23:40 ──────────────────────────────────────────────────
