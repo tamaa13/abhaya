@@ -119,6 +119,29 @@ What happens when a piece fails, what covers it today, and what is still exposed
 The earlier estimate here (10–25k/day) predates the failover heartbeat, quote expiry, auto-roll retries, pruning and re-centring; the MM now runs close to its pacing ceiling.
 Leaving ~0.35 tx/s of the shared 1/s for ab-web's relay. Public-RPC load from the bots is kept low with batched reads (`getMultipleAccounts` prefetch), a keeper tick of 30 s and an MM tick of 20 s.
 
+### Helius budget and contingency (PM, 4 Dec 2026)
+
+The free plan gives 1M credits a month from 2 Dec, shared by the bots and the web (`/api/rpc`, `/api/relay`, same key). It has to last through 31 Dec, the end of judging.
+
+- **Measured 4 Dec, 00:55–02:55Z:** bots ≈ 40.3k credits/day.
+  - MM transactions 31.8k (55% of them are 10-minute and hourly books).
+  - Keeper transactions 3.2k.
+  - Read fallbacks 5.0k.
+  - Listing-boundary scans 0.4k.
+- **Web:** ~0 with nobody on the site; ~1,000–1,500 credits/h per active viewer (ab-web, 3 Dec).
+- **Run-out at that rate:** ~27 Dec from the bots alone; ~23–24 Dec with ~10k/day of web traffic from 9 Dec.
+- **Measure:** `node scripts/helius-usage.ts <fromISO> <toISO>` (bots only; add the web's `rpc-call` log lines from Vercel).
+
+**Plan:** claim the Developer plan at submission (~8 Dec, same email as the Helius bounty entry).
+
+**If it isn't active by 12 Dec**, apply on the bots machine, in `~/.config/abhaya/bots/svc.env`:
+1. `MM_MAX_NEAR_CHANGES_PER_TICK=6` (was 10): ~−4k/day; near-expiry books re-price a little less often, and the model-cross check still catches books on the wrong side.
+2. `MM_SEND_TPS=0.3` (was 0.4): ~−2k/day.
+3. Then `scripts/svc.sh restart mm`. Re-measure after 2 h.
+4. If still over ~33k/day (after any web traffic), run the 10-minute series on a schedule chosen from the judge traffic actually seen: `DEMO_MODE=0` in the same file and `scripts/svc.sh restart keeper` stops new 10-minute listings (~−7.8k/day while off); `DEMO_MODE=1` and a keeper restart bring it back.
+
+Already applied (3–4 Dec): fallback only for critical reads with per-minute caps (`518aa00`), Protect quote life 1200 s (`aff50f7`), keeper settlement polls every 2 s (`493ee08`), no fallback for the watchdog (`3434a6f`), the MM's other reads fail fast (`ae1ebf6`).
+
 ## Localnet end-to-end
 
 The bots run against ab-program's real build on `solana-test-validator`. The Agave 4.1.2 binaries are pinned by `program/scripts/env.sh`.
