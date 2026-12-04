@@ -125,7 +125,7 @@ The whole user flow has been run end to end through the web app, every on-chain 
 ## Links
 
 - **App (devnet):** https://abhayafi.vercel.app
-- **Video:** _(placeholder)_
+- **Video (pitch, 1:56):** https://youtu.be/QnAtUdYo-2A
 - **Repository:** https://github.com/tamaa13/abhaya
 - **Docs:** https://abhayafi.vercel.app/docs
 - **Proofs:** `docs/PROOFS.md`
