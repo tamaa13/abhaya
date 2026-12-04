@@ -273,7 +273,7 @@ def compose():
         (24, "C5", .44), (25.5, "Eb5", .46), (26, "G5", .50), (27, "F5", .42), (29, "Eb5", .38), (30, "C5", .36),
     ]
     t, k = e0, 0
-    while t + 4 * two_bars <= e1 - 0.5 * two_bars + 1e-6:
+    while t + 4 * two_bars <= e1 + 0.3:
         for j, name in enumerate(prog):
             root = chord(t + j * two_bars, name, two_bars, 1400, gain=1.05 if k == 0 else 0.95)
             bass(t + j * two_bars, root, two_bars, 1.0)
@@ -285,13 +285,14 @@ def compose():
         t += 4 * two_bars
         k += 1
     rest = e1 - t
-    root = chord(t, "Fm9", rest * 0.55, 1400, gain=1.0)
-    bass(t, root, rest * 0.55)
-    P(t, root + 12, 0.3)
-    t2 = t + rest * 0.55
-    root = chord(t2, "Bbsus4", e1 - t2, 1500, gain=1.0)
-    bass(t2, root, e1 - t2)
-    P(t2, root + 12, 0.3)
+    if rest > 1.5:  # (v3's product is two passes long, to within a beat: then no tail)
+        root = chord(t, "Fm9", rest * 0.55, 1400, gain=1.0)
+        bass(t, root, rest * 0.55)
+        P(t, root + 12, 0.3)
+        t2 = t + rest * 0.55
+        root = chord(t2, "Bbsus4", e1 - t2, 1500, gain=1.0)
+        bass(t2, root, e1 - t2)
+        P(t2, root + 12, 0.3)
     pulse(e0 + 4 * BEAT, e1, lambda tt: CH["Ebmaj9"][1], level=0.7)
 
     # F: the lift (Abmaj9 -> Bbsus4 -> Bb), an octave-up arpeggio, the pad opens
@@ -447,6 +448,14 @@ def clips_and_sfx(n, rng):
         duck[ia:ia + ramp] = np.minimum(duck[ia:ia + ramp], np.linspace(1, low, ramp))
         duck[ia + ramp:ib - ramp] = low
         duck[ib - ramp:ib] = np.minimum(duck[ib - ramp:ib], np.linspace(low, 1, ramp))
+    # v3: the black after the wall is near-silent: the music all but stops and the hit rings in it
+    for sc in TIMELINE.get("scenes", []):
+        if sc.get("kind") == "black":
+            ia, ib, r = int((sc["from"] + 0.02) * SR), int((sc["to"] - 0.05) * SR), int(0.08 * SR)
+            low = 10 ** (-26 / 20)
+            duck[ia:ia + r] = np.minimum(duck[ia:ia + r], np.linspace(1, low, r))
+            duck[ia + r:ib - r] = np.minimum(duck[ia + r:ib - r], low)
+            duck[ib - r:ib] = np.minimum(duck[ib - r:ib], np.linspace(low, 1, r))
     for e in TIMELINE["sfx"]:
         s = sfx(e["k"], rng, e.get("d", 1.6))
         gain = {"hit": 1.0, "thud": 0.9, "tick": 0.8, "click": 0.8, "whoosh": 0.9, "riser": 1.0}[e["k"]]

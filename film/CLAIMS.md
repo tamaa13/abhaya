@@ -4,6 +4,24 @@ Numbers are the engine's own (the 10 October page is generated from `web/src/lib
 `web/src/lib/evidence/oct10Page.test.ts` fails if the page and the engine disagree). Page lines refer to
 `web/content/docs/10-october-2025.md` at the commit this table was written with. Transactions are on Solana devnet.
 
+## v3 (1:50)
+
+| Time | On screen | Source | Status |
+|---|---|---|---|
+| 0:00 | "Right trade." | The hook (Tama). | Hook. |
+| 0:02 | "Wrong wick." | The 20:59 UTC minute opened at $199.34 and fell to $193.06, under the $193.54 liquidation price (page line 134; minute table line 54). | Supported. |
+| 0:05–0:23 | The five voices' phrases | Their own words, exact, cut and timed from whisper word timings (`film/tools/timeline3.py`); sources and seconds in CREDITS.md. | Exact words. |
+| 0:23 | "And $19 billion was liquidated." | Said in the first voice: Laura Shin, Unchained, 12 Oct 2025: "…in which we saw $19 billion in liquidation occur" (CREDITS #1); and Forbes's and Decrypt's headlines on the wall. | Supported (a clip says it, PM 4 Dec). |
+| 0:35 | The night: "LIQ. 10X LONG 193.54"; "LIQUIDATED · $193.54 · 20:59 UTC"; "BACK ABOVE BY 21:30" | Page lines 33–44: $500 at 10x, 2.433 SOL at an average of $205.543 at 20:00 UTC; liquidated at 20:59; SOL closed back above $193.54 at 21:30 (`backAbove`). | Supported. |
+| 0:43 | "The price came back." / "The position didn't." | Page line 44. | Supported. |
+| 0:49 | "So we put protection" / "in the same margin account." | `place_protected` puts the perp and its outcome contract in one margin account in one instruction (`program/programs/abhaya/src/instructions/trade.rs`); the product move shows it (tx below). | Supported. |
+| 0:59–1:32 | The live app, production devnet, 4 Dec 2026 about 09:15 WIB, a new test wallet (JDbN…nWdh) funded by the app's Faucet ($1,000 test USDC, tx 2kmgQdtwRvZgmKqyUBEFY1drVonD7QdSbnL1BQKcZaqZNuJVCAashSqs2hYoSc13bJ1mJw7KbTkJES1nG5Mvit61): the sign-in dialog ("Nothing to install: we set up a Solana wallet for you and pay the network fees."); SOL, Simple, $50, 10x, Protect switched on: "Pays out if SOL is below 58.20 on 11 Dec 15:00. Costs $8.64."; "You pay now $61.56"; liquidation 54.17 (64.52 without protection); "$1.19 a day, 0.24% of the position a day, for 7d 5h"; "DONE · Position and protection opened."; Pro's order book; "Renews by itself, up to $25.92 a renewal"; History: "Opened a long of 7.301 SOL at 68.51. Fee $0.25. With protection: 96 contracts that pay $96 if SOL is below 58.20 at Fri 15:00, for $8.64. It renews by itself, up to $25.92 a renewal. $61.56 paid in from your wallet." | What the screen showed during the recording (`film/capture/product.py` prints it; `film/clips/captures-v3/product-marks.json`). The order: one transaction, 2PcDb3RQSSt9drfMvQZjudMPYJfM4V5CoNfMWv7HNhs7ojyMCBidG3tuzwZ4y1c6ktw1nowphrRCS5mWKwTrrovL (deposit, the long with its protection, auto-renew). The take is the PM's "SOL 10x, Protect on" (approved take: 62.99 → 52.63, $1.21 a day; re-recorded at twice the pixels so the camera can move in, and on a new wallet so the account shows only this order). | Supported. |
+| 1:32 | The proof: "LIQ. WITHOUT PROTECTION 193.54"; "LIQ. WITH 12-HOUR PROTECTION 162.39"; "WITHOUT: LIQUIDATED 20:59"; "12-HOUR PROTECTION · $1.60"; "Still open at 23:40"; "+$10.95" | Page lines 39, 41, 42, 134 (at 23:40 SOL $194.13: perp $27.77 down, contracts $40.32, less $1.60). "12-hour": the evidence runs on that evening's nearest expiry, 12 hours away (page intro; PM 4 Dec). | Supported. |
+| 1:40 | "Built on Solana." / "Order books on-chain · Pyth prices · one transaction" | The program on devnet (`program/docs/site/program-and-addresses.md`); its markets keep their books on-chain (Pro's book is read from them); it reads Pyth price accounts (`web/src/lib/server/oracle.ts` line 1, Config.assets[].oracle); one transaction: the order above. | Supported. |
+| 1:44 | "Perps that don't get liquidated by a sudden wick." · abhayafi.vercel.app | The tagline (site title, `web/src/lib/siteMeta.ts`); on the evidence, the protected long was never liquidated that night (page line 42). | Tagline. |
+
+## v2 (2:45, superseded)
+
 | Time | On screen | Source | Status |
 |---|---|---|---|
 | 0:00 | "Right trade." | The hook (Tama). The lines after it carry the data: liquidated at 20:59, back above the liquidation price at 21:30 (page line 44). | Kept as the hook (PM, 4 Dec). |
@@ -35,12 +53,12 @@ Numbers are the engine's own (the 10 October page is generated from `web/src/lib
 | 2:20 | "16 of 17" (protection legs renewed by the keeper in 24 h) | `bots/README.md` line 211 (ab-bots 929e96a, on main 20d4c2c): 2 Dec 16:38:54Z – 3 Dec 16:30Z, 17 legs, 16 rolled, 1 lapsed (not enough free collateral), from `node scripts/roll-report.ts bots/logs/keeper.log`. | Supported. |
 | 2:30 | "Built on Solana." | The program on devnet (`program/docs/site/program-and-addresses.md`). | Supported. |
 
-## Pending for the next pass (PM, 4 Dec: "Pick the dip you want covered." re-captured cheap and typical)
+## v2's pending shot (folded into v3's product move)
 
 | Shot | On screen (production devnet, recorded 4 Dec 2026, about 03:50 WIB) | Source | Status |
 |---|---|---|---|
 | "Pick the dip you want covered." (chosen, PM 4 Dec: option c, the story asset) | Simple, SOL, 10x, $50, Protect switched on: "Pays out if SOL is below 58.20 on 11 Dec 15:00. Costs $9.00."; liquidation 52.63 (62.99 without protection); "Protection cost $1.21 a day, 0.24% of the position a day, for 7d 10h". Recorded on production devnet 4 Dec 2026, about 04:15 WIB, after the default expiry became the cheapest per day (web 99e7ee9) and the keeper listed the 11 Dec weekly. | `film/player/media/cap-pick-sol.mp4` (`film/capture/capture.py` shot `picksol`); the figures as the ticket printed them during the capture. | Ready; folded in with Tama's notes. |
 | (fallback) "Pick the dip you want covered." | Pro, BTC, 10x, $495: strike table; picked by hand "below 49,200": 41 contracts, $0.82, 0.36% of the position a day, "3.2× value"; liquidation 47,490 → 43,568; auto-renew on, cap $5. The v2 shot (Simple, SOL 20x, "below 63.80", $13.59 a day, 1.38%) is replaced. | `film/player/media/cap-pick-v3.mp4` (`film/capture/capture.py` shot `pickpro`); the figures as the ticket printed them during the capture. | Ready; folded in with Tama's notes. The rung carries a "3.2× value" label because devnet's 1¢ price floor is far above a far strike's model value. |
 
-Also for the next pass (PM, 4 Dec): wherever the film shows the $1.60 protection of 10 Oct 2025, a mono label "12-hour protection" (the evidence runs on that night's nearest expiry, 12 hours; today's default would be a weekly one).
+Done in v3 (PM, 4 Dec): wherever the film shows the $1.60 protection of 10 Oct 2025, a mono label "12-hour protection" (the evidence runs on that night's nearest expiry, 12 hours; today's default would be a weekly one).
 

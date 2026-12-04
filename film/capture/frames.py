@@ -19,7 +19,11 @@ async def main():
         shots = []
         for t in TS:
             await pg.evaluate(f"window.__film.seek({t})")
-            await pg.wait_for_timeout(700)
+            # (until every video on screen has finished seeking and has its frame, at most five seconds)
+            await pg.evaluate("""() => new Promise((done) => { const t0 = performance.now(); (function check() {
+                const on = [...document.querySelectorAll('video')].filter((v) => v.closest('.layer').style.display !== 'none');
+                if (on.every((v) => !v.seeking && v.readyState >= 2) || performance.now() - t0 > 5000) done(); else setTimeout(check, 40); })(); })""")
+            await pg.wait_for_timeout(250)
             path = f"{out}.{t:06.2f}.png"
             await pg.locator("#frame").screenshot(path=path)
             shots.append(path)

@@ -1,511 +1,974 @@
 {
- "note": "The film's one timeline (v2), in seconds: the player (film.js) and the score (film/audio/score.py) both read it.",
- "duration": 165.0,
+ "note": "v3 (Tama 4 Dec: like Agate's pitch film). Written by film/tools/timeline3.py: edit that, not this.",
+ "duration": 109.76,
  "cues": {
   "open": 0,
-  "pulse": 23.4,
-  "build": 27.4,
-  "hold": 37.4,
-  "warm": 44.4,
-  "lift": 116.4,
-  "resolve": 153.4,
-  "end": 165.0
+  "pulse": 26.05,
+  "build": 34.85,
+  "hold": 43.05,
+  "warm": 49.45,
+  "lift": 92.16,
+  "resolve": 100.16,
+  "end": 109.76
  },
  "scenes": [
   {
-   "id": "hook",
-   "from": 0,
-   "to": 5.0,
-   "lines": [
-    {
-     "t": 0.4,
-     "text": "Right trade."
-    },
-    {
-     "t": 2.5,
-     "text": "Wrong wick."
-    }
-   ]
+   "id": "beat",
+   "kind": "beat",
+   "from": 0.0,
+   "to": 2.45,
+   "text": "Right trade.",
+   "under": null,
+   "late": 1
   },
   {
-   "id": "clips",
-   "from": 5.0,
-   "to": 23.4
+   "id": "beat",
+   "kind": "beat",
+   "from": 2.45,
+   "to": 5.3,
+   "text": "Wrong wick.",
+   "under": null,
+   "late": 1
+  },
+  {
+   "id": "voices",
+   "kind": "voices",
+   "from": 5.55,
+   "to": 23.07
+  },
+  {
+   "id": "beat",
+   "kind": "beat",
+   "from": 23.2,
+   "to": 25.8,
+   "text": "And $19 billion was liquidated.",
+   "under": null,
+   "late": 1
   },
   {
    "id": "wall",
-   "from": 23.4,
-   "to": 27.4
+   "kind": "wall",
+   "from": 26.05,
+   "to": 33.65,
+   "cards": [
+    {
+     "img": "wall3/x51.jpg",
+     "at": 26.2,
+     "x": 150,
+     "y": 120,
+     "w": 700,
+     "rot": 0.81
+    },
+    {
+     "img": "wall3/02.jpg",
+     "at": 27.4,
+     "x": 1020,
+     "y": 90,
+     "w": 760,
+     "rot": -2.53
+    },
+    {
+     "h": "Crypto’s Black Friday: Inside The $19 Billion Market Meltdown",
+     "o": "Forbes · 13 Oct 2025",
+     "at": 27.9,
+     "x": 90,
+     "y": 560,
+     "w": 640,
+     "rot": 1.31
+    },
+    {
+     "img": "wall3/x48.jpg",
+     "at": 28.28,
+     "x": 760,
+     "y": 380,
+     "w": 620,
+     "rot": -3.16
+    },
+    {
+     "img": "wall3/24.jpg",
+     "at": 28.61,
+     "x": 1180,
+     "y": 610,
+     "w": 640,
+     "rot": -0.29
+    },
+    {
+     "h": "Crypto liquidations near $10 billion in historic drawdown following Trump’s 100% tariffs on China",
+     "o": "The Block · 10 Oct 2025",
+     "at": 28.89,
+     "x": 420,
+     "y": 40,
+     "w": 560,
+     "rot": -0.13
+    },
+    {
+     "img": "wall3/20.jpg",
+     "at": 29.15,
+     "x": 60,
+     "y": 300,
+     "w": 520,
+     "rot": -2.43
+    },
+    {
+     "img": "wall3/09.jpg",
+     "at": 29.38,
+     "x": 1252,
+     "y": -9,
+     "w": 410,
+     "rot": -0.84
+    },
+    {
+     "h": "The biggest crypto wipeout was led not by bitcoin, but much smaller tokens",
+     "o": "CNBC · 22 Oct 2025",
+     "at": 29.6,
+     "x": 1254,
+     "y": 835,
+     "w": 437,
+     "rot": 2.5
+    },
+    {
+     "img": "wall3/00.jpg",
+     "at": 29.81,
+     "x": 905,
+     "y": 609,
+     "w": 395,
+     "rot": -0.22
+    },
+    {
+     "img": "wall3/12.jpg",
+     "at": 30.01,
+     "x": 1547,
+     "y": -24,
+     "w": 408,
+     "rot": 2.79
+    },
+    {
+     "h": "Bitcoin, Ethereum, Dogecoin Down Bad Amid Record $19 Billion in Crypto Liquidations",
+     "o": "Decrypt · Oct 2025",
+     "at": 30.19,
+     "x": 1238,
+     "y": 420,
+     "w": 410,
+     "rot": -0.62
+    },
+    {
+     "img": "wall3/x47.jpg",
+     "at": 30.37,
+     "x": 270,
+     "y": 205,
+     "w": 427,
+     "rot": -0.39
+    },
+    {
+     "img": "wall3/19.jpg",
+     "at": 30.54,
+     "x": 1583,
+     "y": 178,
+     "w": 399,
+     "rot": -2.71
+    },
+    {
+     "img": "wall3/16.jpg",
+     "at": 30.7,
+     "x": 303,
+     "y": -14,
+     "w": 399,
+     "rot": -2.55
+    },
+    {
+     "img": "wall3/07.jpg",
+     "at": 30.86,
+     "x": 289,
+     "y": 640,
+     "w": 384,
+     "rot": -0.31
+    },
+    {
+     "img": "wall3/x55.jpg",
+     "at": 31.01,
+     "x": 591,
+     "y": 635,
+     "w": 381,
+     "rot": 0.95
+    },
+    {
+     "img": "wall3/x46.jpg",
+     "at": 31.16,
+     "x": -55,
+     "y": 184,
+     "w": 384,
+     "rot": -2.1
+    },
+    {
+     "img": "wall3/x54.jpg",
+     "at": 31.31,
+     "x": 1249,
+     "y": 183,
+     "w": 398,
+     "rot": -1.9
+    },
+    {
+     "img": "wall3/10.jpg",
+     "at": 31.45,
+     "x": -17,
+     "y": 828,
+     "w": 410,
+     "rot": -0.46
+    },
+    {
+     "img": "wall3/04.jpg",
+     "at": 31.58,
+     "x": 620,
+     "y": 185,
+     "w": 440,
+     "rot": -3.14
+    },
+    {
+     "img": "wall3/11.jpg",
+     "at": 31.71,
+     "x": 939,
+     "y": 410,
+     "w": 404,
+     "rot": 2.88
+    },
+    {
+     "img": "wall3/x50.jpg",
+     "at": 31.84,
+     "x": 902,
+     "y": 212,
+     "w": 439,
+     "rot": 0.29
+    },
+    {
+     "img": "wall3/13.jpg",
+     "at": 31.97,
+     "x": 916,
+     "y": 837,
+     "w": 402,
+     "rot": -1.51
+    },
+    {
+     "img": "wall3/14.jpg",
+     "at": 32.1,
+     "x": 583,
+     "y": 825,
+     "w": 400,
+     "rot": 1.76
+    },
+    {
+     "img": "wall3/08.jpg",
+     "at": 32.22,
+     "x": 1233,
+     "y": 612,
+     "w": 421,
+     "rot": -1.94
+    },
+    {
+     "img": "wall3/x52.jpg",
+     "at": 32.34,
+     "x": -31,
+     "y": 640,
+     "w": 413,
+     "rot": -2.33
+    },
+    {
+     "img": "wall3/03.jpg",
+     "at": 32.45,
+     "x": 292,
+     "y": 840,
+     "w": 400,
+     "rot": 0.4
+    },
+    {
+     "img": "wall3/23.jpg",
+     "at": 32.57,
+     "x": -14,
+     "y": -21,
+     "w": 425,
+     "rot": 0.9
+    },
+    {
+     "img": "wall3/x53.jpg",
+     "at": 32.68,
+     "x": 293,
+     "y": 410,
+     "w": 423,
+     "rot": 0.93
+    },
+    {
+     "img": "wall3/01.jpg",
+     "at": 32.79,
+     "x": 1567,
+     "y": 854,
+     "w": 416,
+     "rot": 2.79
+    },
+    {
+     "img": "wall3/x49.jpg",
+     "at": 32.9,
+     "x": 594,
+     "y": -31,
+     "w": 435,
+     "rot": -2.95
+    }
+   ]
+  },
+  {
+   "id": "black",
+   "kind": "black",
+   "from": 33.65,
+   "to": 34.85
   },
   {
    "id": "night",
-   "from": 27.4,
-   "to": 37.4,
-   "lines": [
-    {
-     "t": 27.7,
-     "text": "A 10x SOL long."
-    },
-    {
-     "t": 29.9,
-     "text": "Liquidated at $193.54, 20:59 UTC."
-    },
-    {
-     "t": 33.0,
-     "text": "By 21:30, SOL was back above it."
-    }
-   ]
-  },
-  {
-   "id": "problem",
-   "from": 37.4,
-   "to": 40.4,
-   "lines": [
-    {
-     "t": 37.6,
-     "text": "The price came back. The position didn’t."
-    }
-   ]
-  },
-  {
-   "id": "answer",
-   "from": 40.4,
-   "to": 44.4,
-   "lines": [
-    {
-     "t": 40.6,
-     "text": "So we put protection in the same margin account."
-    }
-   ]
-  },
-  {
-   "id": "brand",
-   "from": 44.4,
-   "to": 50.4
-  },
-  {
-   "id": "mechanism",
-   "from": 50.4,
-   "to": 77.4,
+   "kind": "night",
+   "from": 34.85,
+   "to": 43.05,
    "keys": {
-    "protect": 52.6,
-    "move": 58.0,
-    "moved": 61.0,
-    "venue": 63.8,
-    "pull": 69.6
-   },
-   "lines": [
-    {
-     "t": 50.8,
-     "text": "One margin account: the perp and its protection."
-    },
-    {
-     "t": 57.0,
-     "text": "Liquidation price: $193.54 → $162.39, for $1.60."
-    },
-    {
-     "t": 63.5,
-     "text": "A hedge on another venue can’t move your liquidation price."
-    },
-    {
-     "t": 69.4,
-     "text": "Protection counts at its model value from the Pyth price, not at a bid someone can pull."
-    }
-   ]
+    "liq": 37.65,
+    "back": 40.45
+   }
   },
   {
-   "id": "live",
-   "from": 77.4,
-   "to": 80.4,
-   "lines": [
-    {
-     "t": 77.6,
-     "text": "Here it is, live on Solana devnet."
-    }
-   ]
+   "id": "beat",
+   "kind": "beat",
+   "from": 43.05,
+   "to": 45.95,
+   "text": "The price came back.",
+   "under": null,
+   "late": 1
   },
   {
-   "id": "captures",
-   "from": 80.4,
-   "to": 116.4,
-   "shots": [
+   "id": "beat",
+   "kind": "beat",
+   "from": 45.95,
+   "to": 49.05,
+   "text": "The position didn’t.",
+   "under": null,
+   "late": 1
+  },
+  {
+   "id": "beat",
+   "kind": "beat",
+   "from": 49.45,
+   "to": 51.95,
+   "text": "So we put protection",
+   "under": null,
+   "late": 1
+  },
+  {
+   "id": "beat",
+   "kind": "beat",
+   "from": 51.95,
+   "to": 55.35,
+   "text": "in the same margin account.",
+   "under": "same",
+   "late": 1
+  },
+  {
+   "id": "mark",
+   "kind": "mark",
+   "from": 55.65,
+   "to": 58.95
+  },
+  {
+   "id": "product",
+   "kind": "product",
+   "from": 58.95,
+   "to": 92.16,
+   "segs": [
     {
-     "t": 80.4,
-     "src": "cap-pick",
-     "caption": "Pick the dip you want covered.",
-     "zoom": [
+     "src": "cap3-signin",
+     "in": 2.04,
+     "out": 7.48,
+     "cam": [
       [
-       0,
+       2.04,
        640,
        360,
-       1
+       1.0
       ],
       [
-       1.1,
-       1016,
-       433,
+       4.53,
+       640,
+       360,
+       1.0
+      ],
+      [
+       5.33,
+       640.0,
+       151.5,
+       2.3
+      ],
+      [
+       6.58,
+       640.0,
+       151.5,
+       2.3
+      ],
+      [
+       7.33,
+       640,
+       360,
+       1.0
+      ]
+     ],
+     "a": 58.95,
+     "b": 64.39,
+     "player": "A"
+    },
+    {
+     "src": "cap3-app",
+     "in": 1.0,
+     "out": 11.28,
+     "cam": [
+      [
+       1.0,
+       640,
+       360,
+       1.0
+      ],
+      [
+       2.0,
+       640,
+       360,
+       1.0
+      ],
+      [
+       2.85,
+       1016.0,
+       175.5,
+       2.3
+      ],
+      [
+       5.94,
+       1016.0,
+       175.5,
+       2.3
+      ],
+      [
+       7.13,
+       1016.0,
+       393.5,
+       2.3
+      ],
+      [
+       9.18,
+       1016.0,
+       393.5,
+       2.3
+      ],
+      [
+       9.98,
+       1016.0,
+       550.5,
        2.3
       ]
-     ]
+     ],
+     "a": 64.09,
+     "b": 74.37,
+     "player": "B"
     },
     {
-     "t": 86.4,
-     "src": "cap-history",
-     "caption": "Perp and protection: one Solana transaction.",
-     "zoom": [
+     "src": "cap3-app",
+     "in": 13.44,
+     "out": 16.44,
+     "cam": [
       [
-       0,
-       640,
-       360,
-       1
+       13.44,
+       1016.0,
+       550.5,
+       2.3
       ],
       [
-       0.9,
-       440,
-       279,
-       1.6
-      ]
-     ]
-    },
-    {
-     "t": 92.4,
-     "src": "cap-signin",
-     "caption": "Sign in with Google or an email.",
-     "zoom": [
-      [
-       0,
-       640,
-       360,
-       1
-      ],
-      [
-       0.9,
-       640,
-       360,
-       1.15
-      ]
-     ]
-    },
-    {
-     "t": 98.4,
-     "src": "cap-signin",
-     "seek": 3.0,
-     "caption": "No wallet to install. Fees paid for you.",
-     "zoom": [
-      [
-       0,
-       640,
-       360,
-       1.15
-      ],
-      [
-       0.9,
-       640,
-       155,
-       2.6
-      ]
-     ]
-    },
-    {
-     "t": 104.4,
-     "src": "cap-pro",
-     "seek": 0.4,
-     "caption": "Simple, or Pro with the book.",
-     "zoom": [
-      [
-       0,
-       1162,
-       105,
-       2.4
-      ],
-      [
-       1.9,
-       1162,
-       105,
-       2.4
-      ],
-      [
-       2.9,
-       640,
-       360,
-       1
-      ]
-     ]
-    },
-    {
-     "t": 110.4,
-     "src": "cap-renew",
-     "caption": "Auto-renew, with a cap on what it costs.",
-     "zoom": [
-      [
-       0,
-       640,
-       360,
-       1
-      ],
-      [
-       0.9,
-       1060,
-       570,
+       14.64,
+       1016.0,
+       584.5,
        2.5
       ]
-     ]
+     ],
+     "a": 74.07,
+     "b": 77.07,
+     "player": "A"
+    },
+    {
+     "src": "cap3-app",
+     "in": 19.76,
+     "out": 22.96,
+     "cam": [
+      [
+       19.76,
+       966,
+       617.44,
+       3.51
+      ],
+      [
+       21.96,
+       966,
+       617.44,
+       3.51
+      ],
+      [
+       22.76,
+       640,
+       360,
+       1.0
+      ]
+     ],
+     "a": 76.77,
+     "b": 79.97,
+     "player": "B"
+    },
+    {
+     "src": "cap3-app",
+     "in": 24.32,
+     "out": 28.91,
+     "cam": [
+      [
+       24.32,
+       640,
+       360,
+       1.0
+      ],
+      [
+       25.86,
+       640,
+       360,
+       1.0
+      ],
+      [
+       26.66,
+       694.0,
+       410.0,
+       1.75
+      ],
+      [
+       28.16,
+       694.0,
+       410.0,
+       1.75
+      ],
+      [
+       28.86,
+       640,
+       360,
+       1.0
+      ]
+     ],
+     "a": 79.67,
+     "b": 84.26,
+     "player": "A"
+    },
+    {
+     "src": "cap3-app",
+     "in": 32.73,
+     "out": 36.83,
+     "cam": [
+      [
+       32.73,
+       640,
+       360,
+       1.0
+      ],
+      [
+       33.93,
+       640,
+       360,
+       1.0
+      ],
+      [
+       34.73,
+       1029.5,
+       343.5,
+       2.4
+      ]
+     ],
+     "a": 83.96,
+     "b": 88.06,
+     "player": "B"
+    },
+    {
+     "src": "cap3-app",
+     "in": 38.04,
+     "out": 42.44,
+     "cam": [
+      [
+       38.04,
+       419.71,
+       544.0,
+       1.75
+      ],
+      [
+       39.24,
+       419.71,
+       544.0,
+       1.75
+      ],
+      [
+       40.44,
+       860.29,
+       544.0,
+       1.75
+      ],
+      [
+       41.54,
+       860.29,
+       544.0,
+       1.75
+      ],
+      [
+       42.34,
+       640,
+       360,
+       1.0
+      ]
+     ],
+     "a": 87.76,
+     "b": 92.16,
+     "player": "A"
     }
    ]
   },
   {
    "id": "proof",
-   "from": 116.4,
-   "to": 129.4,
-   "lines": [
-    {
-     "t": 126.0,
-     "text": "Same night, with protection: still open, $10.95 up at 23:40."
-    }
-   ]
+   "kind": "proof",
+   "from": 92.16,
+   "to": 100.16,
+   "keys": {
+    "result": 98.16
+   }
   },
   {
-   "id": "ways",
-   "from": 129.4,
-   "to": 143.4,
-   "keys": [
-    131.5,
-    134.5,
-    137.5
-   ],
-   "lines": [
-    {
-     "t": 129.7,
-     "text": "Same night, same long:"
-    }
-   ]
-  },
-  {
-   "id": "stats",
-   "from": 143.4,
-   "to": 153.4,
-   "keys": [
-    144.4,
-    146.4,
-    148.4
-   ]
+   "id": "built",
+   "kind": "built",
+   "from": 100.16,
+   "to": 103.96
   },
   {
    "id": "end",
-   "from": 153.4,
-   "to": 165.0,
-   "keys": [
-    156.6
-   ]
+   "kind": "end",
+   "from": 103.96,
+   "to": 109.76,
+   "keys": {
+    "tag": 105.46
+   }
   }
  ],
  "clips": [
   {
    "id": "clip-shin",
-   "at": 5.1,
+   "at": 5.55,
    "dur": 5.06,
-   "caption": "“this Black Friday crash in which we saw $19 billion in liquidation occur”",
+   "phrases": [
+    {
+     "t": 0.0,
+     "text": "this Black Friday crash"
+    },
+    {
+     "t": 1.52,
+     "text": "in which we saw"
+    },
+    {
+     "t": 2.46,
+     "text": "$19 billion"
+    },
+    {
+     "t": 3.51,
+     "text": "in liquidation occur"
+    }
+   ],
    "who": "Laura Shin · Unchained · 12 Oct 2025"
   },
   {
    "id": "clip-qureshi",
-   "at": 10.4,
+   "at": 10.71,
    "dur": 3.55,
-   "caption": "“Over 1.6 million crypto traders were liquidated over that time”",
+   "phrases": [
+    {
+     "t": 0.0,
+     "text": "Over 1.6 million"
+    },
+    {
+     "t": 1.15,
+     "text": "crypto traders"
+    },
+    {
+     "t": 1.91,
+     "text": "were liquidated over that time"
+    }
+   ],
    "who": "Haseeb Qureshi, Dragonfly · The Chopping Block · 14 Oct 2025"
   },
   {
    "id": "clip-turner",
-   "at": 14.2,
+   "at": 14.36,
    "dur": 4.24,
-   "caption": "“This was the largest liquidation event in crypto history”",
+   "phrases": [
+    {
+     "t": 0.0,
+     "text": "This was the largest"
+    },
+    {
+     "t": 1.52,
+     "text": "liquidation event"
+    },
+    {
+     "t": 2.83,
+     "text": "in crypto history"
+    }
+   ],
    "who": "Coin Bureau · 12 Oct 2025"
   },
   {
    "id": "clip-bambra",
    "at": 18.7,
    "dur": 1.65,
-   "caption": "“It was a mechanical failure.”",
+   "phrases": [
+    {
+     "t": 0.0,
+     "text": "It was a mechanical failure."
+    }
+   ],
    "who": "Satraj Bambra, Round13 Capital · CoinDesk · 17 Oct 2025"
   },
   {
    "id": "clip-bloomberg",
-   "at": 20.6,
+   "at": 20.45,
    "dur": 2.62,
-   "caption": "“Bitcoin is bouncing back, extending its recovery”",
+   "phrases": [
+    {
+     "t": 0.0,
+     "text": "Bitcoin is bouncing back,"
+    },
+    {
+     "t": 1.45,
+     "text": "extending its recovery"
+    }
+   ],
    "who": "Bloomberg Crypto · Bloomberg Television · 21 Oct 2025"
-  }
- ],
- "wall": [
-  {
-   "v": "wall-bloomberg-1"
-  },
-  {
-   "h": "Crypto’s Black Friday: Inside The $19 Billion Market Meltdown",
-   "o": "Forbes · 13 Oct 2025"
-  },
-  {
-   "v": "wall-coinbureau"
-  },
-  {
-   "h": "Crypto liquidations near $10 billion in historic drawdown following Trump’s 100% tariffs on China",
-   "o": "The Block · 10 Oct 2025"
-  },
-  {
-   "v": "wall-cnbc"
-  },
-  {
-   "h": "The biggest crypto wipeout was led not by bitcoin, but much smaller tokens",
-   "o": "CNBC · 22 Oct 2025"
-  },
-  {
-   "v": "wall-bloomberg-3"
-  },
-  {
-   "h": "Bitcoin, Ethereum, Dogecoin Down Bad Amid Record $19 Billion in Crypto Liquidations",
-   "o": "Decrypt · Oct 2025"
-  },
-  {
-   "v": "wall-bloomberg-2"
   }
  ],
  "sfx": [
   {
-   "t": 1.6,
+   "t": 2.87,
    "k": "hit"
   },
   {
-   "t": 4.95,
+   "t": 5.49,
    "k": "whoosh"
   },
   {
-   "t": 23.35,
-   "k": "whoosh"
+   "t": 23.62,
+   "k": "thud"
   },
   {
-   "t": 27.35,
-   "k": "whoosh"
-  },
-  {
-   "t": 30.0,
-   "k": "hit"
-  },
-  {
-   "t": 33.0,
+   "t": 26.2,
    "k": "tick"
   },
   {
-   "t": 37.35,
+   "t": 27.4,
+   "k": "tick"
+  },
+  {
+   "t": 27.9,
+   "k": "tick"
+  },
+  {
+   "t": 28.28,
+   "k": "tick"
+  },
+  {
+   "t": 28.61,
+   "k": "tick"
+  },
+  {
+   "t": 28.89,
+   "k": "tick"
+  },
+  {
+   "t": 29.15,
+   "k": "tick"
+  },
+  {
+   "t": 29.38,
+   "k": "tick"
+  },
+  {
+   "t": 29.6,
+   "k": "tick"
+  },
+  {
+   "t": 29.81,
+   "k": "tick"
+  },
+  {
+   "t": 30.01,
+   "k": "tick"
+  },
+  {
+   "t": 30.19,
+   "k": "tick"
+  },
+  {
+   "t": 30.37,
+   "k": "tick"
+  },
+  {
+   "t": 30.54,
+   "k": "tick"
+  },
+  {
+   "t": 30.7,
+   "k": "tick"
+  },
+  {
+   "t": 30.86,
+   "k": "tick"
+  },
+  {
+   "t": 31.01,
+   "k": "tick"
+  },
+  {
+   "t": 31.16,
+   "k": "tick"
+  },
+  {
+   "t": 31.31,
+   "k": "tick"
+  },
+  {
+   "t": 31.45,
+   "k": "tick"
+  },
+  {
+   "t": 31.58,
+   "k": "tick"
+  },
+  {
+   "t": 31.71,
+   "k": "tick"
+  },
+  {
+   "t": 31.84,
+   "k": "tick"
+  },
+  {
+   "t": 31.97,
+   "k": "tick"
+  },
+  {
+   "t": 32.1,
+   "k": "tick"
+  },
+  {
+   "t": 32.22,
+   "k": "tick"
+  },
+  {
+   "t": 32.34,
+   "k": "tick"
+  },
+  {
+   "t": 32.45,
+   "k": "tick"
+  },
+  {
+   "t": 32.57,
+   "k": "tick"
+  },
+  {
+   "t": 32.68,
+   "k": "tick"
+  },
+  {
+   "t": 32.79,
+   "k": "tick"
+  },
+  {
+   "t": 32.9,
+   "k": "tick"
+  },
+  {
+   "t": 33.65,
+   "k": "hit"
+  },
+  {
+   "t": 34.8,
    "k": "whoosh"
   },
   {
-   "t": 40.35,
+   "t": 37.65,
+   "k": "thud"
+  },
+  {
+   "t": 40.45,
+   "k": "tick"
+  },
+  {
+   "t": 43.0,
    "k": "whoosh"
   },
   {
-   "t": 42.8,
+   "t": 54.05,
    "k": "riser",
    "d": 1.6
   },
   {
-   "t": 50.35,
+   "t": 55.65,
+   "k": "hit"
+  },
+  {
+   "t": 58.9,
    "k": "whoosh"
   },
   {
-   "t": 52.6,
+   "t": 60.95,
    "k": "click"
   },
   {
-   "t": 58.0,
+   "t": 65.94,
+   "k": "click"
+  },
+  {
+   "t": 66.36,
    "k": "tick"
   },
   {
-   "t": 58.5,
+   "t": 66.6,
    "k": "tick"
   },
   {
-   "t": 59.0,
+   "t": 68.63,
+   "k": "click"
+  },
+  {
+   "t": 70.77,
+   "k": "click"
+  },
+  {
+   "t": 76.27,
+   "k": "click"
+  },
+  {
+   "t": 76.77,
    "k": "tick"
   },
   {
-   "t": 59.5,
-   "k": "tick"
+   "t": 79.97,
+   "k": "click"
   },
   {
-   "t": 60.0,
-   "k": "tick"
-  },
-  {
-   "t": 60.5,
-   "k": "tick"
-  },
-  {
-   "t": 63.8,
+   "t": 92.11,
    "k": "whoosh"
   },
   {
-   "t": 70.6,
+   "t": 98.16,
+   "k": "tick"
+  },
+  {
+   "t": 103.96,
    "k": "thud"
-  },
-  {
-   "t": 77.35,
-   "k": "whoosh"
-  },
-  {
-   "t": 80.35,
-   "k": "whoosh"
-  },
-  {
-   "t": 81.1,
-   "k": "click"
-  },
-  {
-   "t": 105.2,
-   "k": "click"
-  },
-  {
-   "t": 116.35,
-   "k": "whoosh"
-  },
-  {
-   "t": 124.9,
-   "k": "tick"
-  },
-  {
-   "t": 129.35,
-   "k": "whoosh"
-  },
-  {
-   "t": 131.5,
-   "k": "tick"
-  },
-  {
-   "t": 134.5,
-   "k": "tick"
-  },
-  {
-   "t": 137.5,
-   "k": "tick"
-  },
-  {
-   "t": 143.35,
-   "k": "whoosh"
-  },
-  {
-   "t": 144.4,
-   "k": "tick"
-  },
-  {
-   "t": 146.4,
-   "k": "tick"
-  },
-  {
-   "t": 148.4,
-   "k": "tick"
-  },
-  {
-   "t": 153.35,
-   "k": "whoosh"
   }
  ]
 }
