@@ -119,3 +119,14 @@ test("a renewal the keeper skipped is one line per leg and reason, and stays on 
   const renewed = historyLines([sk(1), tx(2, [{ k: "rolled", old: M, next: "y", closed: 1, opened: 1, premium: 0.5 }])], ctx());
   assert.deepEqual(renewed.skips, {});
 });
+
+test("a contract's expiry a week away is written as its date, never a weekday that reads as today (PM, 4 Dec)", () => {
+  // read on Thursday 26 Nov, a week before these markets' Thursday 3 Dec expiries
+  const out = historyLines(txsOf(B), ctx({ now: Date.parse("2026-11-26T07:00:00Z") }));
+  const withExpiry = out.events.filter((e) => / at \d/.test(e.text) || / at [A-Z][a-z][a-z] /.test(e.text));
+  assert.ok(withExpiry.length > 0);
+  for (const e of withExpiry) {
+    assert.doesNotMatch(e.text, / at (Mon|Tue|Wed|Thu|Fri|Sat|Sun) /, e.text);
+    assert.match(e.text, / at \d{1,2} Dec \d\d:\d\d/, e.text);
+  }
+});
