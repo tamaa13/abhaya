@@ -14,6 +14,7 @@ import { ifaceAtLeast } from '../chain/idl/select.ts';
 import type { Asset } from '@abhaya/shared';
 import type { Market } from '../chain/engine.ts';
 import { makeEngine } from '../chain/index.ts';
+import { lastListingBoundary } from '../chain/anchor.ts';
 import { connectGuarded, keyPath, loadKeypair } from '../lib/cluster.ts';
 import { errMsg, logger } from '../lib/log.ts';
 import { hermesSource, sponsoredSource } from '../price/sources.ts';
@@ -75,7 +76,8 @@ async function stepDown(): Promise<void> {
 while (!stop) {
   const started = Date.now();
   try {
-    if (started - marketsAt > MARKETS_REFRESH_MS) {
+    // Also right after a listing boundary (4 Dec 06:00Z: new hourly books waited up to 30 s more for this refresh).
+    if (started - marketsAt > MARKETS_REFRESH_MS || lastListingBoundary(started) > marketsAt) {
       markets = (await engine.listMarkets()).filter(inScope);
       marketsAt = started;
       for (const a of ASSETS) {

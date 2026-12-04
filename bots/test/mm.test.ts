@@ -815,3 +815,20 @@ test('cut (b): a Protect book whose resting quotes a fair move put on the wrong 
   const askAfter = (await engine.getBook(rung.id)).asks[0]!.price;
   assert.ok(askAfter > askBefore, `re-priced in this tick despite budget 1 (${askBefore} -> ${askAfter})`);
 });
+
+test('a failed batched read (prefetch) ends the tick: no per-book read burst (4 Dec 06:11Z)', async () => {
+  const { simEngine } = await import('../src/chain/sim.ts');
+  const { mmTick, newMmState } = await import('../src/mm/tick.ts');
+  const quiet = { debug() {}, info() {}, warn() {}, error() {} };
+  const t0 = Date.UTC(2026, 11, 4, 6, 11) / 1000;
+  const sim = simEngine({ now: () => t0 });
+  await sim.createOutcomeMarkets([66.25, 66.5, 66.75].map((k) => ({ asset: 'SOL' as const, side: 'above' as const, strike: k, expiry: t0 + 3000, series: 'predict-hourly' as const })));
+  const ms = (await sim.listMarkets()).filter((m) => m.kind === 'outcome');
+  let reads = 0;
+  const engine = { ...sim, prefetch: async () => { throw new Error('429 Too Many Requests'); }, ownAccount: async (id: string) => ((reads += 1), sim.ownAccount(id)) };
+  const prices = { get: async (a: 'SOL' | 'BTC') => ({ price: a === 'SOL' ? 66.5 : 51000, conf: 0.01, publishTime: t0, source: 'sponsored' as const }) };
+  const r = await mmTick({ engine, prices, log: quiet, assets: ['SOL'] as const, clock: () => t0, quoteTtlSec: { perp: 180, outcome: 1200, near: 150 } }, newMmState(), t0, ms);
+  assert.equal(reads, 0, 'no per-book reads after a failed prefetch');
+  assert.equal(r.requoted, 0);
+  assert.match(r.errors[0]!, /tick skipped/);
+});

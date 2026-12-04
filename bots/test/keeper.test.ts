@@ -503,12 +503,30 @@ test('protect-weekly lists the next TWO Friday expiries (PM, 3 Dec): one always 
   assert.ok(expiries[1]! - thuNight >= 7 * 86400);
 });
 
-test('market discovery boundaries: +35 s and +70 s past each 10-minute mark (new books quoted within ~30 s of listing)', async () => {
+test('market discovery boundaries: +40, +55 and +75 s past each 10-minute mark (keeper listings land at +30..+50 s)', async () => {
   const { lastListingBoundary } = await import('../src/chain/anchor.ts');
-  const at = (hms: string) => Date.parse(`2026-12-03T${hms}Z`);
-  assert.equal(lastListingBoundary(at('21:00:34')), at('20:51:10'));
-  assert.equal(lastListingBoundary(at('21:00:35')), at('21:00:35'));
-  assert.equal(lastListingBoundary(at('21:01:09')), at('21:00:35'));
-  assert.equal(lastListingBoundary(at('21:01:10')), at('21:01:10'));
-  assert.equal(lastListingBoundary(at('21:09:59')), at('21:01:10'));
+  const at = (hms: string) => Date.parse(`2026-12-04T${hms}Z`);
+  assert.equal(lastListingBoundary(at('06:00:39')), at('05:51:15'));
+  assert.equal(lastListingBoundary(at('06:00:40')), at('06:00:40'));
+  assert.equal(lastListingBoundary(at('06:00:54')), at('06:00:40'));
+  assert.equal(lastListingBoundary(at('06:00:55')), at('06:00:55'));
+  assert.equal(lastListingBoundary(at('06:01:15')), at('06:01:15'));
+  assert.equal(lastListingBoundary(at('06:09:59')), at('06:01:15'));
+});
+
+test('the hourly set is listed on the 08:00Z expiry even though the daily/weekly Protect rungs share it, under its own series (4 Dec: no hourly set 07-08Z)', () => {
+  const now = Date.UTC(2026, 11, 4, 7, 0, 30) / 1000;
+  const T = Date.UTC(2026, 11, 4, 8) / 1000;
+  const series = DEFAULT_SERIES.filter((s) => s.series !== 'demo-10m');
+  // the Protect ladder already listed at 08:00Z (merged daily+weekly, labelled weekly)
+  const protect = planNewMarkets({ now: now - 86400, assets: ['SOL'], spot: { SOL: 67.5, BTC: 51300 }, sigma, series: series.filter((s) => s.series.startsWith('protect')), existing: [] }).filter((m) => m.expiry === T);
+  assert.ok(protect.length >= 8);
+  const existing: Market[] = protect.map((m, i) => ({ kind: 'outcome', id: `p${i}`, settled: false, ...m }));
+  const plan = planNewMarkets({ now, assets: ['SOL'], spot: { SOL: 67.5, BTC: 51300 }, sigma, series, existing });
+  const hourly = plan.filter((m) => m.expiry === T && m.series === 'predict-hourly');
+  assert.equal(hourly.length, 5, 'five near-the-money hourly strikes on 08:00Z');
+  assert.ok(plan.filter((m) => m.expiry === T).every((m) => m.series === 'predict-hourly'), 'no extra Protect rungs: hourly books never count as Protect rungs');
+  // listed once: with them in place, nothing more
+  const again = planNewMarkets({ now: now + 30, assets: ['SOL'], spot: { SOL: 67.5, BTC: 51300 }, sigma, series, existing: [...existing, ...hourly.map((m, i) => ({ kind: 'outcome' as const, id: `h${i}`, settled: false, ...m }))] });
+  assert.deepEqual(again.filter((m) => m.expiry === T), []);
 });

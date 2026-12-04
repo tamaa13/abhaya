@@ -71,7 +71,10 @@ export interface FallbackPolicy {
 }
 export function fallbackKind(method: string | undefined, body: string, p: FallbackPolicy, used: { normal: number; critical: number }): 'critical' | 'normal' | null {
   if (!method || NO_FALLBACK_METHODS.has(method)) return null;
-  if (p.critical.some((a) => body.includes(a))) return used.critical < p.criticalCapPerMin ? 'critical' : null;
+  // Batched reads are critical too (4 Dec 06:11Z): one getMultipleAccounts (1 credit, up to 100
+  // accounts) keeps the MM's view fresh; refused, it turned into ~110 single reads per tick.
+  // The blockhash too (4 Dec 06:21:46Z: 32 sends failed on 'failed to get recent blockhash'); it is cached 20 s.
+  if (method === 'getMultipleAccounts' || method === 'getLatestBlockhash' || p.critical.some((a) => body.includes(a))) return used.critical < p.criticalCapPerMin ? 'critical' : null;
   return used.normal < p.capPerMin ? 'normal' : null;
 }
 
