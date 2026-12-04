@@ -2,7 +2,7 @@
  * Pure planning for the keeper: which outcome markets should exist, which are due for
  * settlement, which can be closed. No I/O, so it is unit-tested directly.
  */
-import { PROTECT_OFFSETS, RECENTER_TOL, nextExpiries, pctLadder, seriesPeriodSeconds, strikeLadder } from '@abhaya/shared';
+import { PROTECT_OFFSETS, RECENTER_TOL, isProtectSeries, nextExpiries, pctLadder, seriesPeriodSeconds, strikeLadder } from '@abhaya/shared';
 import type { Asset, ExpirySeries, LadderOptions, OutcomeSide } from '@abhaya/shared';
 import type { Market, NewOutcomeMarket, OutcomeMarket } from '../chain/engine.ts';
 
@@ -58,7 +58,10 @@ export const RECENTER = { daily: RECENTER_TOL, weekly: RECENTER_TOL } as const;
 export const DEFAULT_SERIES: readonly SeriesConfig[] = [
   { series: 'predict-hourly', enabled: true, lookahead: 1, sides: 'above', ladder: { kind: 'sigma', opts: { levels: 2, sigmaStep: 0.5 } } },
   { series: 'protect-daily', enabled: true, lookahead: 1, sides: 'protect', ladder: { kind: 'pct', offsets: PROTECT_OFFSETS, recenter: RECENTER_TOL } },
-  { series: 'protect-weekly', enabled: true, lookahead: 1, sides: 'protect', ladder: { kind: 'pct', offsets: PROTECT_OFFSETS, recenter: RECENTER_TOL } },
+  // Two weekly expiries (PM, 3 Dec): one always at least 7 days out, so protection near the 10x-20x
+  // liquidation distance has real value (the night before a Friday, the only expiry was < 24 h away and
+  // a -10% SOL rung was worth 0.01c, so it could only trade at the 1c floor).
+  { series: 'protect-weekly', enabled: true, lookahead: 2, sides: 'protect', ladder: { kind: 'pct', offsets: PROTECT_OFFSETS, recenter: RECENTER_TOL } },
   // 10-minute series (DEMO_MODE=1; PM, 3 Dec: lean): next expiry only, 2 strikes out of the money
   // on each side per asset (4; a long and a short both find one near the money).
   { series: 'demo-10m', enabled: false, lookahead: 1, sides: 'protect', ladder: { kind: 'otm', perSide: 2, opts: { sigmaStep: 0.75 } } },
@@ -113,11 +116,11 @@ export interface PlanInput {
  *     strike) pairs not already listed are created. Old strikes stay until they settle.
  */
 export function planNewMarkets(input: PlanInput): NewOutcomeMarket[] {
-  const existingBy = new Map<string, Array<{ side: OutcomeSide; strike: number }>>();
+  const existingBy = new Map<string, Array<{ side: OutcomeSide; strike: number; series: ExpirySeries }>>();
   for (const m of input.existing) {
     if (m.kind !== 'outcome') continue;
     const k = `${m.asset}:${m.expiry}`;
-    existingBy.set(k, [...(existingBy.get(k) ?? []), { side: m.side, strike: m.strike }]);
+    existingBy.set(k, [...(existingBy.get(k) ?? []), { side: m.side, strike: m.strike, series: (m as OutcomeMarket).series }]);
   }
   const members = new Map<number, SeriesConfig[]>();
   for (const cfg of input.series) {
@@ -140,22 +143,26 @@ export function planNewMarkets(input: PlanInput): NewOutcomeMarket[] {
       const spot = input.spot[asset];
       const have = existingBy.get(`${asset}:${expiry}`) ?? [];
       const seen = new Set(have.map((x) => `${x.side}:${x.strike}`));
-      const add = (side: OutcomeSide, strike: number) => {
+      const add = (side: OutcomeSide, strike: number, series: ExpirySeries = label) => {
         const k = `${side}:${strike}`;
         if (seen.has(k)) return;
         seen.add(k);
-        out.push({ asset, side, strike, expiry, series: label });
+        out.push({ asset, side, strike, expiry, series });
       };
+      // A near-the-money ladder (hourly, 10-minute) is listed once per expiry under its OWN series,
+      // also when Protect rungs already share that expiry (4 Dec: the 08:00Z hourly set was never
+      // listed, because the daily/weekly Protect expiry is 08:00Z too: no hourly questions 07-08Z).
+      const hasSeries = (series: ExpirySeries) => have.some((x) => x.series === series) || out.some((x) => x.asset === asset && x.expiry === expiry && x.series === series);
       for (const cfg of cfgs) {
         if (cfg.ladder.kind === 'sigma') {
-          if (have.length) continue;
+          if (hasSeries(cfg.series)) continue;
           const ladder = strikeLadder(spot, input.sigma[asset], expiry - input.now, cfg.ladder.opts);
-          for (const strike of ladder.strikes) add(sideFor(cfg.sides, strike, ladder.center), strike);
+          for (const strike of ladder.strikes) add(sideFor(cfg.sides, strike, ladder.center), strike, cfg.series);
           continue;
         }
         if (cfg.ladder.kind === 'otm') {
-          if (have.length) continue;
-          for (const r of otmLadder(spot, input.sigma[asset], expiry - input.now, cfg.ladder.perSide, cfg.ladder.opts)) add(r.side, r.strike);
+          if (hasSeries(cfg.series)) continue;
+          for (const r of otmLadder(spot, input.sigma[asset], expiry - input.now, cfg.ladder.perSide, cfg.ladder.opts)) add(r.side, r.strike, cfg.series);
           continue;
         }
         const offsets = cfg.ladder.offsets[asset];
@@ -168,7 +175,7 @@ export function planNewMarkets(input: PlanInput): NewOutcomeMarket[] {
         const tolNear = cfg.ladder.recenter?.[asset] ?? 0;
         for (const t of pctLadder(spot, offsets)) {
           const near = [...have, ...out.filter((x) => x.asset === asset && x.expiry === expiry)].some(
-            (x) => x.side === t.side && Math.abs(x.strike / t.strike - 1) <= tolNear,
+            (x) => isProtectSeries(x.series) && x.side === t.side && Math.abs(x.strike / t.strike - 1) <= tolNear,
           );
           if (!near) add(t.side, t.strike);
         }

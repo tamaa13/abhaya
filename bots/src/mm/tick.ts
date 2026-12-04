@@ -4,7 +4,7 @@
  * quotes before expiry; pulls everything for an asset whose price is stale.
  */
 import type { Asset } from '@abhaya/shared';
-import { SECONDS_PER_YEAR, superseded, yesFairValue } from '@abhaya/shared';
+import { SECONDS_PER_YEAR, isProtectSeries, superseded, yesFairValue } from '@abhaya/shared';
 import { openRollLegs, pinnedRollTargets, rollWindow } from '../keeper/risk.ts';
 import type { AccountSnapshot, Engine, Market, OutcomeMarket, QuoteOrder } from '../chain/engine.ts';
 import type { PriceSource, Quote } from '../price/sources.ts';
@@ -220,7 +220,7 @@ export async function mmTick(d: MmDeps, s: MmState, wallNow: number, markets: re
     expiresCap?: number;
   }
   const actions: Action[] = [];
-  const apply = async (id: string, want: QuoteOrder[], minGap: number, heartbeatSec?: number, ttlSec?: number, o: { urgent?: boolean; expiresCap?: number; perp?: boolean; near?: NearBook; mis?: number; force?: boolean } = {}) => {
+  const apply = async (id: string, want: QuoteOrder[], minGap: number, heartbeatSec?: number, ttlSec?: number, o: { urgent?: boolean; expiresCap?: number; perp?: boolean; near?: NearBook; mis?: number; force?: boolean; crossed?: boolean } = {}) => {
     const prev = s.placed.get(id);
     // Heartbeat (MM failover): perps are re-placed at least every heartbeatSec even when unchanged,
     // so a standby MM can see the primary is alive from its changing order ids.
@@ -244,7 +244,9 @@ export async function mmTick(d: MmDeps, s: MmState, wallNow: number, markets: re
     }
     // An empty book that should be quoted is a fill, not a "change" (fix, 3 Dec 05:18Z: rungs active
     // again after a pull, and new rungs, waited behind older deferred changes for 4+ minutes).
-    const fill = want.length > 0 && (!prev || prev.orders.length === 0);
+    // Resting quotes on the wrong side of the model (a fair move, PM cut (b): quote life 1200 s) are
+    // sent like an empty book, ahead of ordinary changes, so a longer life never lets them drift.
+    const fill = want.length > 0 && (!prev || prev.orders.length === 0 || o.crossed === true);
     const refresh = refreshDue && !fill;
     const cls = o.urgent ? 0 : refresh || fill ? 1 : 2;
     const lifeLeft = refresh && prev?.expiresAt !== undefined ? prev.expiresAt - wallNow : undefined;
@@ -316,7 +318,11 @@ export async function mmTick(d: MmDeps, s: MmState, wallNow: number, markets: re
   try {
     await d.engine.prefetch?.(markets.map((m) => m.id));
   } catch (e) {
-    r.errors.push(`prefetch: ${errMsg(e)}`);
+    // The batched read failed (public RPC throttling): end the tick here rather than fall back to one
+    // read per book, which multiplied the throttling (4 Dec 06:11Z: 112 single reads refused in a tick).
+    r.errors.push(`prefetch: ${errMsg(e)} (tick skipped)`);
+    s.lastTickSec = 0;
+    return r;
   }
   // A failed inventory read (an RPC 429) must not skip the book: that skipped its refresh too and
   // let protection books go without quotes (3 Dec 04:46-04:56Z, 6 BTC books). The last inventory
@@ -403,8 +409,15 @@ export async function mmTick(d: MmDeps, s: MmState, wallNow: number, markets: re
       // Near expiry: short-lived quotes (150 s, ~2.5 MM ticks) that never outlive T − stopBeforeExpiry, so the last
       // minutes are covered on-chain even if the next requote is late (program v0.5 expiry).
       const tau = om.expiry - now;
-      const ttl = d.quoteTtlSec ? (tau < cfg.maxHalfSpread.nearSec ? Math.min(d.quoteTtlSec.near ?? 150, d.quoteTtlSec.outcome) : d.quoteTtlSec.outcome) : undefined;
-      if (tau < 900) {
+      // The near-expiry treatment (150 s life, priced at send, must-send refreshes) is for hourly and
+      // 10-minute books only (4 Dec 07:53-08:00Z: ~40 Protect rungs reach their last 15 min together
+      // before the daily expiry; with them it overloaded the MM: 140-200 s ticks, 12 lapses a tick).
+      // Protect rungs keep their normal life, capped at T - stopBeforeExpiry, and the wrong-side check.
+      const nearSeries = !isProtectSeries(om.series);
+      const ttl = d.quoteTtlSec ? (nearSeries && tau < cfg.maxHalfSpread.nearSec ? Math.min(d.quoteTtlSec.near ?? 150, d.quoteTtlSec.outcome) : d.quoteTtlSec.outcome) : undefined;
+      // Hourly books are high-delta for their whole hour (3 Dec 20:08Z: asks 10-30c under model in a
+      // rally while the book was still 'far' from expiry): treated like near-expiry books all hour.
+      if ((nearSeries && tau < 900) || om.series === 'predict-hourly') {
         const nb: NearBook = { asset: om.asset, expiry: om.expiry, sigma: sg, strike: om.strike, side: om.side, priceWant, ...(ttl !== undefined ? { ttlSec: ttl } : {}), expiresCap: om.expiry - cfg.stopBeforeExpiry };
         nearBooks.set(om.id, nb);
         const prev = s.placed.get(om.id);
@@ -415,7 +428,15 @@ export async function mmTick(d: MmDeps, s: MmState, wallNow: number, markets: re
         const force = !!prev?.orders.length && prev.spot !== undefined && movedTooFar(q.price, prev.spot, nb, now);
         await apply(om.id, want, minReq.outcome, undefined, ttl, { urgent: true, expiresCap: om.expiry - cfg.stopBeforeExpiry, near: nb, mis: force ? 2 + mis : mis, force });
       } else {
-        await apply(om.id, want, minReq.outcome, undefined, ttl, { urgent: false, expiresCap: om.expiry - cfg.stopBeforeExpiry });
+        const prev = s.placed.get(om.id);
+        let crossed = false;
+        if (prev?.orders.length) {
+          const fair = yesFairValue({ spot: q.price, strike: om.strike, sigma: sg, tauSeconds: tau, side: om.side });
+          const ask = prev.orders.filter((x) => x.side === 'ask').reduce((m, x) => Math.min(m, x.price), 2);
+          const bid = prev.orders.filter((x) => x.side === 'bid').reduce((m, x) => Math.max(m, x.price), -1);
+          crossed = ask < fair - 0.01 || bid > fair + 0.01;
+        }
+        await apply(om.id, want, minReq.outcome, undefined, ttl, { urgent: false, expiresCap: om.expiry - cfg.stopBeforeExpiry, crossed });
       }
     } catch (e) {
       r.errors.push(`${m.id}: ${errMsg(e)}`);
@@ -444,7 +465,9 @@ export async function mmTick(d: MmDeps, s: MmState, wallNow: number, markets: re
   const nearMust = nearAll.filter((a) => a.refresh || a.fill || !a.near);
   const nearChanges = nearAll.filter((a) => !(a.refresh || a.fill || !a.near));
   const nearCap = d.maxNearChangesPerTick ?? 10;
-  const near = [...nearMust, ...nearChanges.slice(0, nearCap)].sort((x, y) => (y.mis ?? 0) - (x.mis ?? 0));
+  // Ties (new books: nothing resting, same mispricing) go to the later expiry first, so at the hour the
+  // new hourly set gets its first quotes before the new 10-minute set (PM, 4 Dec: Predict is judge-facing).
+  const near = [...nearMust, ...nearChanges.slice(0, nearCap)].sort((x, y) => (y.mis ?? 0) - (x.mis ?? 0) || (y.near?.expiry ?? 0) - (x.near?.expiry ?? 0));
   if (nearChanges.length > nearCap) r.deferred = (r.deferred ?? 0) + nearChanges.length - nearCap;
   const fills = actions.filter((a) => !a.perp && a.fill && a.cls !== 0);
   const keepAlive = actions.filter((a) => !a.perp && a.refresh && a.cls !== 0).sort((x, y) => (x.lifeLeft ?? 0) - (y.lifeLeft ?? 0));

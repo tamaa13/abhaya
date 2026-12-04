@@ -86,13 +86,15 @@ process.on('SIGTERM', () => (stop = true));
 // settles only what this loop missed (older than SETTLE_FALLBACK_SEC). SETTLE_WATCH=0 turns it off.
 const watch = process.env.SETTLE_WATCH !== '0';
 const SETTLE_FALLBACK_SEC = Number(process.env.SETTLE_FALLBACK_SEC ?? 180);
+const SETTLE_POLL_MS = Number(process.env.SETTLE_POLL_MS ?? 2000);
 const settleState = newSettleWatchState();
 async function settleLoop(): Promise<void> {
   let markets: Market[] = [];
   let at = 0;
   while (!stop) {
     const nowMs = Date.now();
-    let wait = 1000;
+    // Poll every 2 s while a group is due (PM, 4 Dec: Helius cut (2), was 1 s; ~0.5 s slower settles on average)
+    let wait = SETTLE_POLL_MS;
     try {
       if (nowMs - at > 15_000) {
         markets = await engine.listMarkets();
@@ -103,7 +105,7 @@ async function settleLoop(): Promise<void> {
       const dueSoon = markets.some((m) => m.kind === 'outcome' && !m.settled && m.expiry <= now && now - m.expiry < 600 && !settleState.done.has(`${m.asset}:${m.expiry}`));
       if (!dueSoon) {
         const next = nextExpiryAfter(markets, now);
-        // sleep to the next expiry (refreshing the list at most every 15 s), then poll every second
+        // sleep to the next expiry (refreshing the list at most every 15 s), then poll every SETTLE_POLL_MS
         wait = next === null ? 15_000 : Math.max(250, Math.min(15_000, (next - now) * 1000));
         if (next !== null && next - now < 20) at = 0; // fresh list right before T
       }

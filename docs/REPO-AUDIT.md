@@ -25,7 +25,7 @@ Run on 3 Dec 2026 at about 01:35 WIB by ab-program. It gates making the reposito
 | 8 | `CLAUDE.md`, `AGENTS.md`, `.claude/` | **never committed** on any branch. All four `.gitignore`s exclude them. On disk, `web/AGENTS.md` and `bots/.claude/` exist but are ignored | — |
 | 9 | Large binaries: `.blend`, render caches, media, anything over 5 MB | **none.** The largest blob in history is 266 KB (`bots/fixtures/replay-2025-10-10.coinbase.json`). No blob is over 1 MB. The whole packed repo is 1.45 MB | — |
 | 10 | Absolute home paths (`/Users/<name>/`) | **none** in history | — |
-| 11 | **Commit author email** | **decision for Tama.** All 196 commits carry the owner's personal email address as author and committer. It becomes public when the repo is pushed | every commit |
+| 11 | **Commit author email** | **kept (owner's decision, 4 Dec 2026).** All commits carry the owner's personal email address as author and committer; the repo is public, and history is not rewritten | every commit |
 | 12 | Email addresses in content | only a placeholder (`…@example.com`, `web/src/components/shell/AccountCluster.tsx`) and the font foundry's public contact in its licence (`web/src/fonts/OFL.txt`) | — |
 
 ## Ignored on disk (will not ship while `.gitignore` holds)

@@ -94,6 +94,18 @@ function ataOf(owner: PublicKey, mint: PublicKey): PublicKey {
 const bn = (v: bigint | number) => new BN(v.toString());
 const chunks = <T>(xs: T[], n: number): T[][] => Array.from({ length: Math.ceil(xs.length / n) }, (_, i) => xs.slice(i * n, i * n + n));
 
+/**
+ * Market discovery boundaries past each 10-minute mark (when the keeper lists). The keeper's listings
+ * land at +30..+50 s (4 Dec 06:00:41-46Z), so +40, +55 and +75 s (was +35/+70: books listed at +41 s
+ * waited for the +70 s scan and were first quoted 80-115 s after listing).
+ */
+export const LISTING_BOUNDARY_OFFSETS_SEC: readonly number[] = [40, 55, 75];
+export function lastListingBoundary(nowMs: number): number {
+  const mark = Math.floor(nowMs / 600_000) * 600_000;
+  const cands = [mark - 600_000, mark].flatMap((m) => LISTING_BOUNDARY_OFFSETS_SEC.map((o) => m + o * 1000)).filter((t) => t <= nowMs);
+  return Math.max(...cands);
+}
+
 export function anchorEngine(o: AnchorEngineOpts): Engine {
   const { conn } = o;
   const anyKey = o.keeper ?? o.mm;
@@ -335,6 +347,8 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
     at: number;
     keys: Map<string, PublicKey>;
     snap?: { at: number; rows: RawAcc[] };
+    /** The listing boundary (ms) a discovery scan was last run or tried for. */
+    boundaryTried?: number;
   }
   type ScanKind = 'markets' | 'users';
   const discovery = new Map<ScanKind, Discovery>();
@@ -364,7 +378,13 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
     let d = discovery.get(kind);
     if (d?.snap && now - d.snap.at < SNAPSHOT_MS) return d.snap.rows;
     let rows: RawAcc[] | null = null;
-    if (!d || now - d.at >= DISCOVERY_MS) {
+    // Listing boundaries (PM, 3 Dec): new 10-minute / hourly books appear right after each 10-minute
+    // mark, so market discovery also runs at +35 s and +70 s past it (new books got their first quotes
+    // up to 2 min late with the 120 s cadence). Public RPC first; via the send RPC only if that fails.
+    const lb = kind === 'markets' ? lastListingBoundary(now) : 0;
+    const boundaryDue = !!d && lb > 0 && d.at < lb && d.boundaryTried !== lb;
+    if (boundaryDue) d!.boundaryTried = lb;
+    if (!d || now - d.at >= DISCOVERY_MS || boundaryDue) {
       const run = async (c: Connection) =>
         (await c.getProgramAccounts(PROGRAM_ID, { commitment: 'confirmed', filters: spec.filters(), ...(spec.dataSlice ? { dataSlice: spec.dataSlice } : {}) })).map((a) => ({
           pubkey: a.pubkey,
@@ -373,8 +393,8 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
       try {
         rows = await run(conn);
       } catch (e) {
-        if (!d && o.sendConn && isTransient(e)) {
-          o.log?.warn('program scan refused by the read RPC at startup: one scan via the send RPC', { kind });
+        if ((!d || boundaryDue) && o.sendConn && isTransient(e)) {
+          o.log?.warn(d ? 'program scan refused by the read RPC at a listing boundary: one scan via the send RPC' : 'program scan refused by the read RPC at startup: one scan via the send RPC', { kind });
           rows = await run(o.sendConn);
         } else if (!d) {
           throw e;
@@ -387,7 +407,7 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
         }
       }
       if (rows) {
-        d = { at: now, keys: new Map(rows.map((r) => [r.pubkey.toBase58(), r.pubkey])) };
+        d = { at: now, keys: new Map(rows.map((r) => [r.pubkey.toBase58(), r.pubkey])), ...(lb ? { boundaryTried: lb } : {}) };
         discovery.set(kind, d);
       }
     }
@@ -533,21 +553,31 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
   const standbyMm = o.mmRole === 'standby';
   const PERP_SUB = (asset: Asset) => 1 + assetId(asset) + (standbyMm ? 10 : 0);
   const OUTCOME_SUBS = standbyMm ? { from: 5000, to: 65535 } : { from: 100, to: 5000 };
-  const mmSubs = { loaded: false, byMarket: new Map<string, number>(), free: [] as number[], next: OUTCOME_SUBS.from };
+  const mmSubs = { loaded: false, loadedAt: 0, byMarket: new Map<string, number>(), free: [] as number[], next: OUTCOME_SUBS.from };
+  /**
+   * Free sub-accounts: no legs and not assigned to a market that is still live. Rebuilt before a new
+   * sub-account would be created (3 Dec 14:10Z: the free list was only built at startup, so every new
+   * 10-minute / re-centred market took a NEW sub-account (~69 in 8 h, rent each) until the MM key ran
+   * out of SOL and every quote failed: "insufficient funds for rent").
+   */
   async function loadMmSubs(): Promise<void> {
     const mm = need(o.mm, 'mm');
     const mine = mm.publicKey.toBuffer();
     const accs = (await scan('users')).filter((a) => a.data.subarray(USER_OFFSETS.owner, USER_OFFSETS.owner + 32).equals(mine));
-    mmSubs.byMarket.clear();
+    const live = new Set([...markets.values()].filter((x) => x.bot.kind === 'outcome' && !x.bot.settled).map((x) => x.bot.id));
+    const keep = new Map([...mmSubs.byMarket].filter(([mid]) => live.has(mid)));
+    const inUse = new Set(keep.values());
+    mmSubs.byMarket = keep;
     mmSubs.free = [];
     for (const a of accs) {
       const u = decodeUserAccount(a.data);
       if (u.subId < OUTCOME_SUBS.from || u.subId >= OUTCOME_SUBS.to) continue;
       mmSubs.next = Math.max(mmSubs.next, u.subId + 1);
-      if (u.legs.length === 0) mmSubs.free.push(u.subId);
+      if (u.legs.length === 0 && !inUse.has(u.subId)) mmSubs.free.push(u.subId);
       for (const l of u.legs) mmSubs.byMarket.set(l.market.toBase58(), u.subId);
     }
     mmSubs.loaded = true;
+    mmSubs.loadedAt = Date.now();
   }
   async function mmSubFor(m: Market): Promise<{ subId: number; user: PublicKey }> {
     const mm = need(o.mm, 'mm');
@@ -558,8 +588,15 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
     if (!mmSubs.loaded) await loadMmSubs();
     let subId = mmSubs.byMarket.get(m.id);
     if (subId === undefined) {
-      subId = mmSubs.free.shift() ?? mmSubs.next++;
-      mmSubs.byMarket.set(m.id, subId);
+      // Reuse before creating: rebuild the free list (at most once a minute) when it is empty.
+      if (!mmSubs.free.length && Date.now() - mmSubs.loadedAt > 60_000) {
+        await loadMmSubs();
+        subId = mmSubs.byMarket.get(m.id);
+      }
+      if (subId === undefined) {
+        subId = mmSubs.free.shift() ?? mmSubs.next++;
+        mmSubs.byMarket.set(m.id, subId);
+      }
     }
     return { subId, user: await ensureSub(mm, subId, o.mmOutcomeUsdc ?? 2_500) };
   }

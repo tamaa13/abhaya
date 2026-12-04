@@ -773,3 +773,104 @@ test('bounded near-expiry sends (3 Dec 07:52-08:00Z, 115-122 s ticks): at most 1
   assert.ok(r.requoted <= 10, `requoted ${r.requoted}`);
   assert.ok((r.deferred ?? 0) > 0);
 });
+
+test('hourly books are re-priced at send for their whole hour, not only in the last 15 min (3 Dec 20:08Z)', async () => {
+  const { simEngine } = await import('../src/chain/sim.ts');
+  const { mmTick, newMmState } = await import('../src/mm/tick.ts');
+  const quiet = { debug() {}, info() {}, warn() {}, error() {} };
+  const t0 = Date.UTC(2026, 11, 3, 20, 1) / 1000;
+  const sim = simEngine({ now: () => t0 });
+  await sim.createOutcomeMarkets([66, 66.5, 67].map((k) => ({ asset: 'SOL' as const, side: 'above' as const, strike: k, expiry: t0 + 59 * 60, series: 'predict-hourly' as const })));
+  const ms = (await sim.listMarkets()).filter((m) => m.kind === 'outcome');
+  const prices = { get: async (a: 'SOL' | 'BTC') => ({ price: a === 'SOL' ? 66.5 : 51000, conf: 0.01, publishTime: t0, source: 'sponsored' as const }) };
+  const r = await mmTick({ engine: sim, prices, log: quiet, assets: ['SOL'] as const, clock: () => t0, quoteTtlSec: { perp: 180, outcome: 600, near: 150 } }, newMmState(), t0, ms);
+  assert.equal(r.repricedAtSend, 3, '59 min to expiry, still priced at send');
+});
+
+test('cut (b): a Protect book whose resting quotes a fair move put on the wrong side of the model is re-priced first, ahead of older changes (quote life 1200 s)', async () => {
+  const { simEngine } = await import('../src/chain/sim.ts');
+  const { mmTick, newMmState } = await import('../src/mm/tick.ts');
+  const quiet = { debug() {}, info() {}, warn() {}, error() {} };
+  const t0 = Date.UTC(2026, 11, 3, 22, 0) / 1000;
+  let wall = t0;
+  const engine = simEngine({ now: () => wall });
+  await engine.createOutcomeMarkets([
+    { asset: 'SOL', side: 'below', strike: 68.4, expiry: t0 + 7 * 86400, series: 'protect-weekly' },
+  ]);
+  const ms = (await engine.listMarkets()).filter((m) => m.kind === 'outcome');
+  const rung = ms.find((m) => m.strike === 68.4)!;
+  let px = 72;
+  const prices = { get: async (a: 'SOL' | 'BTC') => ({ price: a === 'SOL' ? px : 59750, conf: 0.02, publishTime: wall, source: 'sponsored' as const }) };
+  const st = newMmState();
+  // budget 0: an ordinary price change is deferred; only empty or wrong-side books go (catch-up allowance)
+  const deps = (budget: number) => ({ engine, prices, log: quiet, assets: ['SOL'] as const, clock: () => wall, quoteTtlSec: { perp: 180, outcome: 1200 }, maxRequotesPerTick: budget, minRequoteSec: { perp: 10, outcome: 10 } });
+  await mmTick(deps(100), st, wall, ms);
+  const askBefore = (await engine.getBook(rung.id)).asks[0]!.price;
+  wall += 300;
+  px = 71.3; // a ~1% drop (still on the re-centred ladder): "below 68.4" is now worth more than its resting ask
+  const { yesFairValue } = await import('@abhaya/shared');
+  const fairNow = yesFairValue({ spot: 71.3, strike: 68.4, sigma: await engine.getSigma('SOL'), tauSeconds: 7 * 86400 - 300, side: 'below' });
+  assert.ok(askBefore < fairNow - 0.01, `the resting ask ${askBefore} is now under the model ${fairNow.toFixed(4)}`);
+  await mmTick(deps(0), st, wall, ms);
+  const askAfter = (await engine.getBook(rung.id)).asks[0]!.price;
+  assert.ok(askAfter > askBefore, `re-priced in this tick despite budget 1 (${askBefore} -> ${askAfter})`);
+});
+
+test('a failed batched read (prefetch) ends the tick: no per-book read burst (4 Dec 06:11Z)', async () => {
+  const { simEngine } = await import('../src/chain/sim.ts');
+  const { mmTick, newMmState } = await import('../src/mm/tick.ts');
+  const quiet = { debug() {}, info() {}, warn() {}, error() {} };
+  const t0 = Date.UTC(2026, 11, 4, 6, 11) / 1000;
+  const sim = simEngine({ now: () => t0 });
+  await sim.createOutcomeMarkets([66.25, 66.5, 66.75].map((k) => ({ asset: 'SOL' as const, side: 'above' as const, strike: k, expiry: t0 + 3000, series: 'predict-hourly' as const })));
+  const ms = (await sim.listMarkets()).filter((m) => m.kind === 'outcome');
+  let reads = 0;
+  const engine = { ...sim, prefetch: async () => { throw new Error('429 Too Many Requests'); }, ownAccount: async (id: string) => ((reads += 1), sim.ownAccount(id)) };
+  const prices = { get: async (a: 'SOL' | 'BTC') => ({ price: a === 'SOL' ? 66.5 : 51000, conf: 0.01, publishTime: t0, source: 'sponsored' as const }) };
+  const r = await mmTick({ engine, prices, log: quiet, assets: ['SOL'] as const, clock: () => t0, quoteTtlSec: { perp: 180, outcome: 1200, near: 150 } }, newMmState(), t0, ms);
+  assert.equal(reads, 0, 'no per-book reads after a failed prefetch');
+  assert.equal(r.requoted, 0);
+  assert.match(r.errors[0]!, /tick skipped/);
+});
+
+test('at the hour, new hourly books get their first quotes before new 10-minute books (PM, 4 Dec)', async () => {
+  const { simEngine } = await import('../src/chain/sim.ts');
+  const { mmTick, newMmState } = await import('../src/mm/tick.ts');
+  const quiet = { debug() {}, info() {}, warn() {}, error() {} };
+  const t0 = Date.UTC(2026, 11, 4, 7, 0, 45) / 1000;
+  const sim = simEngine({ now: () => t0 });
+  await sim.createOutcomeMarkets([
+    ...[67.4, 67.6, 67.8].map((k) => ({ asset: 'SOL' as const, side: 'above' as const, strike: k, expiry: t0 + 555, series: 'demo-10m' as const })),
+    ...[67.25, 67.5, 67.75].map((k) => ({ asset: 'SOL' as const, side: 'above' as const, strike: k, expiry: t0 + 3555, series: 'predict-hourly' as const })),
+  ]);
+  const ms = (await sim.listMarkets()).filter((m) => m.kind === 'outcome');
+  const order: string[] = [];
+  const engine = { ...sim, replaceQuotes: async (id: string, o: Parameters<typeof sim.replaceQuotes>[1], q?: Parameters<typeof sim.replaceQuotes>[2]) => (order.push(id), sim.replaceQuotes(id, o, q)) };
+  const prices = { get: async (a: 'SOL' | 'BTC') => ({ price: a === 'SOL' ? 67.5 : 51000, conf: 0.01, publishTime: t0, source: 'sponsored' as const }) };
+  await mmTick({ engine, prices, log: quiet, assets: ['SOL'] as const, clock: () => t0, quoteTtlSec: { perp: 180, outcome: 1200, near: 150 }, concurrency: 1 }, newMmState(), t0, ms);
+  const hourly = new Set(ms.filter((m) => m.expiry === t0 + 3555).map((m) => m.id));
+  assert.deepEqual(order.slice(0, 3).map((id) => hourly.has(id)), [true, true, true], order.join(','));
+});
+
+test('Protect rungs in their last 15 min keep the normal treatment (4 Dec 08:00Z rollover overload); hourly and 10-minute books get the near one', async () => {
+  const { simEngine } = await import('../src/chain/sim.ts');
+  const { mmTick, newMmState } = await import('../src/mm/tick.ts');
+  const quiet = { debug() {}, info() {}, warn() {}, error() {} };
+  const t0 = Date.UTC(2026, 11, 4, 7, 50) / 1000;
+  const T = t0 + 590; // the daily/weekly expiry, just under 10 min away
+  const sim = simEngine({ now: () => t0 });
+  await sim.createOutcomeMarkets([
+    ...[64.8, 63.8].map((k) => ({ asset: 'SOL' as const, side: 'below' as const, strike: k, expiry: T, series: 'protect-weekly' as const })),
+    { asset: 'SOL', side: 'above', strike: 67.5, expiry: T, series: 'predict-hourly' },
+    { asset: 'SOL', side: 'above', strike: 67.6, expiry: T, series: 'demo-10m' },
+  ]);
+  const ms = (await sim.listMarkets()).filter((m) => m.kind === 'outcome');
+  const prices = { get: async (a: 'SOL' | 'BTC') => ({ price: a === 'SOL' ? 67.5 : 51000, conf: 0.01, publishTime: t0, source: 'sponsored' as const }) };
+  const r = await mmTick({ engine: sim, prices, log: quiet, assets: ['SOL'] as const, clock: () => t0, quoteTtlSec: { perp: 180, outcome: 1200, near: 150 } }, newMmState(), t0, ms);
+  assert.equal(r.repricedAtSend, 2, 'only the hourly and the 10-minute book are priced at send');
+  for (const m of ms) {
+    const exp = sim.quoteExpiry(m.id)!;
+    if (m.series.startsWith('protect')) assert.equal(exp, T - 120, 'Protect: normal life, capped at T - 2 min');
+    else assert.ok(exp <= t0 + 150, `${m.series}: the 150 s near life`);
+  }
+});

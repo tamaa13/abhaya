@@ -22,10 +22,10 @@ export SVC_NAME=$svc SVC_STATE_DIR=$logs
 
 case $svc in
   keeper) cmd=(env SEND_TPS="$KEEPER_SEND_TPS" KEEPER_TICK_MS="$KEEPER_TICK_MS" node src/keeper/main.ts) ;;
-  mm) cmd=(env SEND_TPS="$MM_SEND_TPS" MM_SCOPE="$MM_SCOPE" MM_TICK_MS="$MM_TICK_MS" MM_MIN_REQUOTE_OUTCOME_SEC="$MM_MIN_REQUOTE_OUTCOME_SEC" MM_MIN_REQUOTE_PERP_SEC="$MM_MIN_REQUOTE_PERP_SEC" node src/mm/main.ts) ;;
+  mm) cmd=(env SEND_TPS="$MM_SEND_TPS" READ_FALLBACK_PER_MIN="${MM_READ_FALLBACK_PER_MIN:-8}" MM_SCOPE="$MM_SCOPE" MM_TICK_MS="$MM_TICK_MS" MM_MIN_REQUOTE_OUTCOME_SEC="$MM_MIN_REQUOTE_OUTCOME_SEC" MM_MIN_REQUOTE_PERP_SEC="$MM_MIN_REQUOTE_PERP_SEC" node src/mm/main.ts) ;;
   vol) cmd=(env SEND_TPS="$VOL_SEND_TPS" node src/vol/main.ts) ;;
   health) cmd=(node scripts/twins.ts health "$HEALTH_TAGS" --log "$HEALTH_LOG" --every "$HEALTH_EVERY_SEC") ;;
-  watchdog) cmd=(node src/watchdog/main.ts) ;;
+  watchdog) cmd=(env NO_READ_FALLBACK=1 node src/watchdog/main.ts) ;; # monitoring: no Helius fallback (PM, 4 Dec, cut (3))
   *) echo "unknown service $svc" >&2; exit 2 ;;
 esac
 

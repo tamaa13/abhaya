@@ -122,3 +122,11 @@ test('watchdog (3 Dec 07:04-07:11Z): brief gaps on different books in a fast mar
   assert.deepEqual(last!.persistent, ['stuck']);
   assert.equal(last!.earliest, t0);
 });
+
+test('watchdog (3 Dec 14:10Z): mm low-sol below 0.1 SOL', async () => {
+  const { evaluate } = await import('../src/watchdog/check.ts');
+  const now = 1_796_330_000;
+  const mm = (sol: number) => ({ mm: { alive: true, state: { mmSol: sol, mmSolAt: now - 60, lastTickAt: now - 10, lastTxAt: now - 5 }, logAgeSec: 5 } }) as never;
+  assert.ok(evaluate(mm(0.0003), now).some((c) => c.key === 'mm low-sol'));
+  assert.ok(!evaluate(mm(0.5), now).some((c) => c.key === 'mm low-sol'));
+});
