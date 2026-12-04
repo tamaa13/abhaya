@@ -23,3 +23,5 @@ film/player/media/
 film/audio/stems/
 film/audio/track.wav
 film/audio/track_check.png
+# the film's rendered files (film/tools/render.py) and the render's scratch copy of the player
+film/out/

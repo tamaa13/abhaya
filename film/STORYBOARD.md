@@ -14,6 +14,15 @@ and the final render use the same sound. No video render until Tama says final.
 Every number comes from the engine and the evidence module (`web/src/lib/evidence/oct10.ts`, the 10 October page);
 `film/CLAIMS.md` gives each on-screen claim its source. `film/CREDITS.md` lists every clip and sound.
 
+## Final (Tama, 4 Dec, 22:15 WIB: "finalin videonya"): v4.3, exported 5 Dec
+
+Rendered from the player as it plays (film/tools/render.py: a copy of film/player stepped frame by frame, each frame
+Chrome's own, at 3840 x 2160 and 30 a second, the player's rate), with the film's one sound track; checked as files
+(film/tools/filecheck.py): 1:56.07, H.264 High, AAC 320 kbps 48 kHz, both streams from 0; -16.1 LUFS integrated, true
+peak -1.4 dBTP; the only black the 1.2 s after the wall; every still stretch one of the film's holds. Files (not in
+git): film/out/abhaya-pitch-4k.mp4 and film/out/abhaya-pitch-1080p.mp4 (12 Mbps). The take's test account had its
+position closed.
+
 ## v4.3 (Tama, 4 Dec, on v4.2 at 0:17: "di bagian text yg lu buat kyk nya kurang smooth, salah satu contoh ada yg ketumpang tindih dan nyaru juga") · 1:56
 
 The voices' captions, readable on any footage (film/tools/captionfix.py, measured by film/tools/captions.py):

@@ -217,6 +217,16 @@ async def close_it(pg, mark, box):
     await pg.get_by_role("button", name="Close the long").click()
     await pg.wait_for_timeout(9000)
     print("closed:", await pg.get_by_role("status").filter(has_text="closed").count())
+    # (the close's own transaction: the newest History entry, once the page has read it back)
+    await pg.goto(BASE + "/portfolio?loader=0", wait_until="networkidle")
+    for _ in range(30):
+        first = pg.locator("ol > li").first
+        if await first.count() and "closed" in (await first.inner_text()).lower():
+            print("close entry:", (await first.inner_text()).replace("\n", " | "))
+            print("close tx:", await first.locator("a[href*='/tx/']").first.get_attribute("href"))
+            break
+        await pg.wait_for_timeout(2000)
+        await pg.reload(wait_until="networkidle")
 
 
 SHOTS = {"picksol": (pick_sol, True), "pickpro": (pick_pro, True), "signin": (signin, False), "wallet": (make_wallet, True), "ticket": (ticket, True), "history": (history, True), "renew": (renew, True), "pro": (pro, True), "close": (close_it, True)}
