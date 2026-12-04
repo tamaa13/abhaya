@@ -58,6 +58,12 @@ SOL and BTC one-minute candles for 10 Oct 2025: Coinbase Exchange public candles
 (`web/src/content/oct10-2025.json`). Every figure on screen: Abhaya's margin engine on those prices
 (`web/src/lib/evidence/oct10.ts`), as on the docs page "10 October 2025, priced". The keeper's renewals: `bots/README.md`.
 
+## Music and sound (v4.1)
+
+As v4, re-timed to v4.1's cut (`film/audio/score.py`): the launch track from the hit on the mark (53.85 s) to its own
+final chord on the end card (111.85 s). Measured, never played on the machine that made the film: -16.03 LUFS
+integrated, true peak -1.39 dBTP.
+
 ## Music and sound (v4)
 
 Two parts (Tama, 4 Dec):
@@ -80,8 +86,17 @@ is mixed in where they play, with the music ducked under them.
 
 ## Product captures
 
+v4.1: one session on one new devnet account, recorded 4 Dec 2026 by `film/capture/product5.py` (headless, muted): signed
+out, the sign-in dialog; a new test wallet funded by the app's Faucet; the order; Portfolio. Every frame of the product
+is Chrome's own render of that frame at 3840 x 2160 (`Page.captureScreenshot` with a clip at the frame's scale; the
+camera's moves frame by frame), and the sign-in dialog's blurred backdrop is the page's own screencast frame. Frames
+solved from the DOM boxes at each landing (`film/tools/framesolve.py`), checked by rendering (`film/tools/check5.py`);
+every figure checked against the chain and the engine (`film/tools/verify5.ts`). The test accounts of the earlier
+takes had their positions closed.
+
 v4: one session on one new devnet account, recorded 4 Dec 2026 by `film/capture/product4.py` (headless, muted, Chrome's
-screencast at 2560 x 1440): signed out, the sign-in dialog; a new test wallet (`6QF9…8bHC`) funded by the
+screencast asked for 2560 x 1440; it sends 1280 x 720 whatever the device scale, and the encode enlarged it, as found
+for v4.1): signed out, the sign-in dialog; a new test wallet (`6QF9…8bHC`) funded by the
 app's Faucet; the order (3mc7DYXr…); Portfolio. The camera's frames are solved from the DOM boxes logged during the
 recording (`film/tools/timeline4.py`) and checked by rendering (`film/tools/check4.py`); every figure on screen is
 checked against the chain and the engine (`film/tools/verify4.ts`). The test accounts of the earlier takes had their
@@ -90,7 +105,8 @@ positions closed.
 v3:
 
 v3: two recordings of Abhaya on production devnet (https://abhayafi.vercel.app), 4 Dec 2026, by `film/capture/product.py`:
-headless and muted, Chrome's own screencast at twice the pixels (2560 x 1440), signed out for the sign-in dialog, then a
+headless and muted, Chrome's own screencast (asked for twice the pixels, 2560 x 1440; it sends 1280 x 720, as found for
+v4.1), signed out for the sign-in dialog, then a
 new devnet test wallet made for the film and funded by the app's Faucet. The order it opened stays open until the film
 is final (a re-take needs the same account), then is closed.
 

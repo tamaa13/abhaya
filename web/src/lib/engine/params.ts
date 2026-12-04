@@ -3,6 +3,7 @@
 // (DEFAULT_MARGIN_PARAMS, program/INTERFACE.md §4) until they are read from the program's Config account.
 
 import { DEFAULT_MARGIN_PARAMS, type Asset, type MarginParams } from "@abhaya/shared";
+import { upCents } from "./money";
 
 export type { Asset };
 export const ASSETS: readonly Asset[] = ["SOL", "BTC"];
@@ -48,8 +49,10 @@ export const LIQ_FEE = 0.01;
 export const BUFFER = 0.005;
 /** the ticket only pre-selects protection that costs at most this share of the position per day; dearer has to be picked by hand */
 export const COST_CAP = 0.01;
-/** what switching auto-renew on sets as the most one renewal may spend: three times what the protection cost, at least $5 */
-export const rollCeiling = (cost: number) => Math.max(5, Math.ceil(cost * 3 * 100) / 100);
+/** what switching auto-renew on sets as the most one renewal may spend: three times what the protection cost, at least $5
+ *  (up to the cent with money's tolerance: 96 contracts at $0.10 cost 9.600000000000001 in floats, three times that is
+ *  $28.80, not $28.81; the film's take of 4 Dec showed $28.81) */
+export const rollCeiling = (cost: number) => Math.max(5, upCents(cost * 3));
 /** a sub-account holds at most this many outcome positions (program UserAccount.legs) */
 export const MAX_LEGS = 8;
 

@@ -14,6 +14,33 @@ and the final render use the same sound. No video render until Tama says final.
 Every number comes from the engine and the evidence module (`web/src/lib/evidence/oct10.ts`, the 10 October page);
 `film/CLAIMS.md` gives each on-screen claim its source. `film/CREDITS.md` lists every clip and sound.
 
+## v4.1 (Tama, 4 Dec, on v4: "bagian yg di zoom itu yg salah"; "waktu di zoom in juga reso nya burem dan pecah") · 1:56
+
+Everything before the product and after it is v4's. The product (PM's plan, 4 Dec: one landing, one story point):
+- the sign-in dialog, as v4;
+- the ticket column alone, no header bar: 50 typed, 10x;
+- one frame holding Protect and the liquidation price: Protect off for 1.7 s with a marker under the liquidation price,
+  the switch flips in frame, the new price with a marker under it, held 2.4 s; then "Your liquidation price moves
+  away.";
+- the cost a day at 2.5x with a marker under it; then "For $X a day.";
+- the button and its press ("Opening"), then DONE; then "One signature." and "Perp and protection, one margin
+  account.";
+- on Portfolio: the position's liquidation price (with protection, and without it under), the protection block
+  ("ACTIVE · 7d 1h left · Renews by itself, up to $X a renewal"), then the whole page;
+- not zoomed: the History entry. Its text is 588 px wide, so 2x with 5% padding cannot hold it (1.96x at most). It is
+  on the whole page at the end.
+
+Sharp at source. Every frame of the product, the camera's moves included, is Chrome's own render at 3840 x 2160: a
+clip of the page at the frame's scale (`film/capture/product5.py`), never an enlargement. v4's recording turned out to
+be 1280 x 720: Chrome's headless screencast sends that whatever the device scale, and the encode had enlarged it, so
+v4's zooms were enlargements of up to 3.9x at 1080p. Phones and tablets get the same frames shrunk once to 2560 x 1440.
+
+One quote. The order panel is read every 100 ms from 10x to the press. Any change other than Protect's own and the
+order is not placed: the ticket is reset off camera and the stretch done again. Frames: solved from the page's boxes at
+each landing (`film/tools/framesolve.py`): the target centred with 9% padding where the neighbours allow (never under
+5%), nothing cut by the edge or against it, no header bar, both states of a switch held. Checked by rendering
+(`film/tools/check5.py`), figures by `film/tools/verify5.ts`.
+
 ## v4 (Tama, 4 Dec, on v3: "zoom in zoom out nya gk presisi, pastiin datanya bener"; then "pastiin di demo apa yg kita jual di produk itu jelas penyampaian nya") · 1:59.0
 
 Everything before the product and after it is v3's (a few tenths shorter). The product:
