@@ -5,14 +5,15 @@ Abhaya pitch film: the soundtrack, one pre-rendered track on the film's timeline
   python3 film/audio/score.py --check    # + per-section loudness and film/audio/track_check.png (analysis only:
                                          #   nothing is ever played on this machine)
 
-An original score synthesised from scratch with numpy/scipy and a fixed seed (the synthesis is the one made for the
-Canary Court film: additive piano, detuned pad, sub, a soft pulse, a synthetic room), re-cut to this film:
-  open    tense and sparse under the hook      pulse   the wall          build  the 10 Oct chart
-  hold    a held breath, a riser into ...      warm    the tagline lifts it, then steady under the product
-  lift    the proof                            resolve the end card
-plus sound effects made here (a hard hit when the wick crosses the line, ticks on numbers, clicks on the UI, a
-whoosh on scene changes, a riser into the tagline, a muted thud when the bids vanish) and the two news clips' own
-sound, with the music ducked under them. Mastered to -16 LUFS integrated, true peak under -1 dBTP.
+v4, in two parts (Tama, 4 Dec: the clips are the problem; when it comes to us the sound turns into a product launch):
+  part 1, the problem (0:00 to "The position didn't."): an original bed synthesised here with numpy/scipy and a fixed
+    seed: a low drone, a quiet ticking pulse, a few low piano notes; sub hits on the wick and on "LIQUIDATED"; ducked
+    15 dB under the voices; near silence in the black after the wall;
+  the turn: a riser through the two answer lines into a hit on the mark;
+  part 2, the answer: "Upbeat Corporate" by The_Mountain (Pixabay), from its first downbeat on that hit, building to
+    the proof and resolving on the end card with its own final chord (launch() below; film/CREDITS.md).
+Plus sound effects made here (ticks on numbers and cards, clicks on the UI, whooshes on scene changes, the hits, the
+riser) and the news clips' own sound. Mastered to -16 LUFS integrated, true peak under -1 dBTP.
 """
 import argparse
 import math
@@ -183,12 +184,15 @@ def reverb_ir(rng, seconds=3.2, rt60=2.6):
 
 # ----------------------------------------------------------------------------- the score
 def compose():
+    """Part 1, the problem (0:00 to the answer lines; Tama, v4): tense and sparse. A low drone, a quiet ticking pulse,
+    a few low piano notes; the sub hits on the wick and on "LIQUIDATED" are effects (clips_and_sfx). It thins out
+    under the two answer lines, where the riser takes over, and is gone by the hit on the mark."""
     rng = np.random.default_rng(SEED)
     C = CUES
     total = C["end"]
     dry, wet = Bus(total), Bus(total)
 
-    def P(t, name, vel, pan=None, rv=0.38, dur=None):
+    def P(t, name, vel, pan=None, rv=0.45, dur=None):
         m = midi(name) if isinstance(name, str) else name
         s = piano(m, vel, dur, rng)
         pn = pan if pan is not None else max(-0.5, min(0.5, (m - 64) / 40))
@@ -208,120 +212,59 @@ def compose():
         s = sub(root + 12 if root < midi("C2") else root, dur) * gain
         dry.add(t, s, 0.0)
 
-    def pulse(t0, t1, roots, accent_every=4, level=1.0):
+    def pulse(t0, t1, root, level=1.0):
         k, t = 0, t0
         while t < t1 - 1e-6:
-            root = roots(t)
-            tick = pulse_tick(root + 24, k % accent_every == 0, rng) * level
+            tick = pulse_tick(root + 24, k % 4 == 0, rng) * level
             dry.add(t, tick, 0.12)
             wet.add(t, tick, 0.12, 0.18)
             k += 1
             t += BEAT
 
-    # A: open (sparse single notes over a faint Cm9)
-    a0, a1 = C["open"], C["pulse"]
-    chord(a0 + 0.3, "Cm9", a1 - a0 + 0.5, 650, gain=0.55, attack=4.0)
-    for dt, n, v in ((0.9, "G4", 0.46), (3.7, "Eb5", 0.42), (6.1, "D5", 0.40), (8.8, "Bb4", 0.42),
-                     (11.0, "C5", 0.38), (12.7, "G4", 0.34)):
-        P(a0 + dt, n, v)
-    bass(a0 + 6.0, CH["Cm9"][1], a1 - a0 - 6.0, gain=0.5)
-
-    # B: the wall (three seconds): Cm9 and the soft pulse
-    b0, b1 = C["pulse"], C["build"]
-    chord(b0, "Cm9", b1 - b0 + 0.3, 750, gain=0.75)
-    bass(b0, CH["Cm9"][1], b1 - b0, 0.8)
-    pulse(b0, b1, lambda t: CH["Cm9"][1], level=0.8)
-    P(b0, "G4", 0.36)
-
-    # C: build a little (Abmaj7, Eb/G, Fm9, Gsus4 -> G), soft broken chords in eighths
-    c0, c1 = C["build"], C["hold"]
-    span = (c1 - c0)
-    plan = [("Abmaj7", 0.25), ("Eb/G", 0.25), ("Fm9", 0.25), ("Gsus4", 0.16), ("G", 0.09)]
-    t = c0
-    for i, (name, frac) in enumerate(plan):
-        d = span * frac
-        cut = 800 + 600 * (t - c0) / span
-        root = chord(t, name, d, cut, gain=0.85 + 0.2 * (t - c0) / span)
-        bass(t, root, d, 0.9)
-        arp = sorted(CH[name][0])
-        arp = [x + 12 for x in arp] + [arp[-1] + 17]
-        k, tt = 0, t
-        while tt < t + d - 0.2:
-            seq = arp + arp[-2:0:-1]
-            P(tt, seq[k % len(seq)], 0.24 + 0.08 * (tt - c0) / span, rv=0.32)
-            k += 1
-            tt += BEAT / 2
-        t += d
-    pulse(c0, c1, lambda tt: CH["Abmaj7"][1], level=0.9)
-
-    # D: the held moment: the pulse stops, G sustains and swells, one high note
-    d0, d1 = C["hold"], C["warm"]
-    chord(d0, "G", d1 - d0 + 0.4, 1500, gain=1.0, attack=0.8)
-    dry.add(d0, sub(CH["G"][1] + 12, d1 - d0, rel=0.6) * 0.7)
-    P(d0 + 0.15, "D6", 0.34, rv=0.6, dur=6.5)
-    P(d0 + 0.15, "G2", 0.30, dur=6.0)
-
-    # E: the tagline lifts it, then steady under the product: the theme loops (Ebmaj9, Bb/D, Cm9, Abmaj9), the tune
-    #    every other pass, and the last bars move to Fm9 -> Bbsus4 into the lift
-    e0, e1 = C["warm"], C["lift"]
-    two_bars = 8 * BEAT
-    prog = ["Ebmaj9", "Bb/D", "Cm9", "Abmaj9"]
-    melody = [  # (beat from the pass's start, note, velocity): an original 4-phrase line
-        (0, "Bb4", .44), (1.5, "G5", .50), (2, "F5", .42), (3, "Eb5", .46), (5, "D5", .38), (6, "Eb5", .40),
-        (8, "F5", .46), (9.5, "D5", .40), (10, "Eb5", .40), (11, "F5", .46), (13, "Bb4", .36), (14, "C5", .38),
-        (16, "G5", .50), (17.5, "Eb5", .42), (18, "D5", .40), (19, "C5", .42), (21, "G4", .36), (22, "Bb4", .38),
-        (24, "C5", .44), (25.5, "Eb5", .46), (26, "G5", .50), (27, "F5", .42), (29, "Eb5", .38), (30, "C5", .36),
-    ]
-    t, k = e0, 0
-    while t + 4 * two_bars <= e1 + 0.3:
-        for j, name in enumerate(prog):
-            root = chord(t + j * two_bars, name, two_bars, 1400, gain=1.05 if k == 0 else 0.95)
-            bass(t + j * two_bars, root, two_bars, 1.0)
-            P(t + j * two_bars, root + 12, 0.30, rv=0.3)
-            P(t + j * two_bars + 4 * BEAT, root + 19, 0.24, rv=0.3)
-        if k % 2 == 0:
-            for b, n, v in melody:
-                P(t + b * BEAT, n, v * (1.0 if k == 0 else 0.85), rv=0.4)
-        t += 4 * two_bars
-        k += 1
-    rest = e1 - t
-    if rest > 1.5:  # (v3's product is two passes long, to within a beat: then no tail)
-        root = chord(t, "Fm9", rest * 0.55, 1400, gain=1.0)
-        bass(t, root, rest * 0.55)
-        P(t, root + 12, 0.3)
-        t2 = t + rest * 0.55
-        root = chord(t2, "Bbsus4", e1 - t2, 1500, gain=1.0)
-        bass(t2, root, e1 - t2)
-        P(t2, root + 12, 0.3)
-    pulse(e0 + 4 * BEAT, e1, lambda tt: CH["Ebmaj9"][1], level=0.7)
-
-    # F: the lift (Abmaj9 -> Bbsus4 -> Bb), an octave-up arpeggio, the pad opens
-    f0_, f1 = C["lift"], C["resolve"]
-    span = f1 - f0_
-    t = f0_
-    for name, frac in (("Abmaj9", 0.5), ("Bbsus4", 0.25), ("Bb", 0.25)):
-        d = span * frac
-        root = chord(t, name, d, 1800 + 800 * (t - f0_) / span, gain=1.15)
-        bass(t, root, d, 1.05)
-        arp = [x + 24 for x in sorted(CH[name][0])]
-        k, tt = 0, t
-        while tt < t + d - 0.15:
-            P(tt, arp[k % len(arp)], 0.30 + 0.1 * (tt - f0_) / span, rv=0.45)
-            k += 1
-            tt += BEAT / 2
-        t += d
-    pulse(f0_, f1, lambda tt: CH["Abmaj9"][1] if tt < f0_ + span / 2 else CH["Bb"][1], level=0.85)
-
-    # G: resolve (Ebmaj9 add 6) and let it ring out
-    g0, g1 = C["resolve"], C["end"]
-    root = chord(g0, "Ebmaj96", (g1 - g0) - 3.6, 1600, gain=1.1, attack=0.5)
-    dry.add(g0, sub(CH["Ebmaj96"][1], (g1 - g0) - 3.6, rel=3.0) * 0.9)          # the last one may ring
-    P(g0, "Eb3", 0.38, dur=7.0)
-    P(g0, "Bb3", 0.34, dur=7.0)
-    for dt, n, v in ((0.25, "G5", 0.44), (1.4, "Bb5", 0.40), (2.6, "D6", 0.36), (4.4, "Eb6", 0.32)):
-        P(g0 + dt, n, v, rv=0.55, dur=6.0)
-
+    end1 = C["warm"] + 1.0  # (the drone lets go under the first answer line; its release is over before the hit)
+    root = chord(0.2, "Cm9", end1 - 0.2, 420, gain=0.5, attack=5.0)
+    chord(C["pulse"], "Cm9", C["build"] - C["pulse"] + 0.6, 560, gain=0.35, attack=2.5)  # (a little more under the wall)
+    bass(6.0, root, end1 - 6.0, gain=0.45)
+    pulse(5.5, C["warm"], root, level=0.32)  # the ticking pulse, from the first voice to the answer lines
+    for t0, n, v in ((0.9, "C3", 0.30), (9.0, "G2", 0.26), (C["pulse"] + 0.2, "Eb3", 0.26), (C["build"] + 0.3, "C3", 0.30), (C["hold"] + 0.2, "G2", 0.28)):
+        P(t0, n, v, dur=5.0)
     return dry, wet, rng
+
+
+# ----------------------------------------------------------------------------- part 2, the answer: the launch track
+# "Upbeat Corporate" by The_Mountain (Pixabay, Pixabay Content License; not Content ID registered: film/CREDITS.md).
+# Measured, never played: 120.00 BPM, beats at 0.198 + 0.5 k s, bars at 0.198 + 2 k s (its sections change on those:
+# 18.198 s, 82.198 s); the groove's first full downbeat at 2.198 s; its final chord on the 96.198 s downbeat, then its
+# own ring-out (about -42 dBFS by 100.7 s).
+TRACK = os.path.join(HERE, "..", "clips", "music", "the_mountain-upbeat-corporate-576594.mp3")
+T_DOWN, T_LAST_BAR = 2.198, 94.198
+
+
+def launch(n):
+    """the track from its first downbeat on the hit on the mark, building (its own step up at 18 s, and the gain rising
+    2.5 dB) to the proof's result; then, on a bar line, its last bar and final chord, which lands just after the end
+    card appears and rings out to the film's end"""
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", TRACK, "-ac", "2", "-ar", str(SR), "-f", "f32le", "-"], capture_output=True, check=True).stdout
+    x = np.frombuffer(raw, np.float32).reshape(-1, 2).astype(np.float64)
+    out = np.zeros((n, 2))
+    mark, endc = CUES["mark"], CUES["endcard"]
+    m = round((endc + 0.4 - mark - 2.0) / 2.0)
+    final = mark + 2.0 * m + 2.0  # (the final chord: on a bar line of the running track)
+    splice = final - 2.0
+    xf = int(0.03 * SR)
+    a, b = int(mark * SR), int(splice * SR)
+    s1 = x[int(T_DOWN * SR): int(T_DOWN * SR) + (b - a) + xf].copy()
+    s1[-xf:] *= np.linspace(1, 0, xf)[:, None]
+    s1[: int(0.02 * SR)] *= np.linspace(0, 1, int(0.02 * SR))[:, None]
+    out[a:a + len(s1)] += s1[: n - a]
+    s2 = x[int(T_LAST_BAR * SR):].copy()
+    s2[:xf] *= np.linspace(0, 1, xf)[:, None]
+    k = min(len(s2), n - b)
+    out[b:b + k] += s2[:k]
+    t = np.arange(n) / SR
+    gdb = np.interp(t, [mark, CUES["result"]], [-2.5, 0.0])
+    out *= (10 ** (gdb / 20))[:, None]
+    return out, final
 
 
 # ----------------------------------------------------------------------------- loudness
@@ -473,7 +416,16 @@ def render(check=False):
     n = int(CUES["end"] * SR)
     mix = mix[:n]
     fx, duck = clips_and_sfx(n, np.random.default_rng(SEED + 1))
-    mix = mix * duck[:, None] + fx
+    # part 2 at the voices' loudness: the clips are the reference (they are what part 1 is heard at)
+    track, final = launch(n)
+    voices = np.zeros(n, bool)
+    for c in TIMELINE["clips"]:
+        voices[int(c["at"] * SR): int((c["at"] + c["dur"]) * SR)] = True
+    ref = lufs(fx[voices]) if voices.any() else -18.0
+    a, z = int(CUES["mark"] * SR), int(CUES["endcard"] * SR)
+    track *= 10 ** ((ref + 0.5 - lufs(track[a:z])) / 20)
+    print(f"launch track: from {CUES['mark']:.2f} s, final chord at {final:.2f} s; part 2 set {ref + 0.5:.1f} LUFS (voices {ref:.1f})")
+    mix = mix * duck[:, None] + fx + track
     fade = int(2.5 * SR)
     mix[-fade:] *= np.linspace(1, 0, fade)[:, None] ** 2
     mix[: int(0.02 * SR)] *= np.linspace(0, 1, int(0.02 * SR))[:, None]

@@ -9,7 +9,7 @@ import type { Fact } from "@/lib/chain/history";
 import { settledLine, type Terms } from "@/lib/chain/settlements";
 import type { Skipped } from "@/lib/chain/events";
 import type { Asset } from "@/lib/engine/params";
-import { cents, clock, price, size, usd, whenPast } from "@/lib/format";
+import { cents, clock, price, size, usd, when as whenEnds } from "@/lib/format";
 import type { AccountEvent, EventKind } from "./types";
 import { skippedLine } from "./view";
 
@@ -55,8 +55,9 @@ export function historyLines(txs: readonly HistTx[], ctx: HistoryCtx): HistoryOu
   const wantSettled = new Set<string>();
   const out: AccountEvent[] = [];
   const money = (v: number) => usd(v, true);
-  /** a contract's time: "13:00" today, "Thu 13:00" this week, "3 Dec 13:00" before */
-  const when = (ms: number) => whenPast(ms, ctx.now);
+  /** a contract's expiry: "13:00" if today, else "11 Dec 13:00", past or to come. Never a weekday alone: a week away
+   *  it would read as today (PM, 4 Dec: "at Fri 15:00" written on a Friday for the next Friday) */
+  const when = (ms: number) => whenEnds(ms, ctx.now);
   const termsOf = (m: string) => {
     const t = ctx.terms(m);
     if (!t) wantTerms.add(m);

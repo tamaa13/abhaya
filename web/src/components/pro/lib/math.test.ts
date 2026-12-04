@@ -80,8 +80,9 @@ test("a resting limit order needs cash at the resting rate; post-only refuses to
   near(rest.notional, 715);
   near(rest.fills, 0);
   near(rest.rests, 10);
-  near(rest.cashNeeded, 715 * 0.15); // 107.25: cash, not leg credit
-  near(rest.deposit, Math.ceil((715 * 0.15 + 715 * 0.005) * 100) / 100);
+  // a resting order is backed at the oracle (72), not at its own price (71.5): as the program's order_cash_required
+  near(rest.cashNeeded, 10 * 72 * 0.15); // 108: cash, not leg credit
+  near(rest.deposit, Math.ceil((10 * 72 * 0.15 + 720 * 0.005) * 100) / 100);
   near(rest.maxRestingLeverage, 1 / 0.15);
   // with enough free cash nothing is deposited
   assert.equal(limitTicket({ ...base, freeCash: 500 }).deposit, 0);
@@ -94,7 +95,7 @@ test("a resting limit order needs cash at the resting rate; post-only refuses to
   near(mixed.fills, 5);
   near(mixed.rests, 5);
   near(mixed.fee, 5 * 72.1 * 0.0005);
-  near(mixed.cashNeeded, 5 * 72.1 * 0.1 + 5 * 72.1 * 0.15 + 5 * 72.1 * 0.0005);
+  near(mixed.cashNeeded, 5 * 72.1 * 0.1 + 5 * 72 * 0.15 + 5 * 72.1 * 0.0005);
   // outside the band: refused before sending
   const far = limitTicket({ ...base, price: 68 });
   assert.equal(far.inBand, false);
@@ -133,4 +134,21 @@ test("fill events become trades, newest first, the taker's side", () => {
   near(t[1].price, 72.201);
   near(t[1].size, 13.86);
   assert.equal(t[0].side, "short");
+});
+
+test("a resting bid under the oracle deposits at least what the program requires (PM's Phantom E2E, 4 Dec)", () => {
+  // SOL-PERP: Long, Limit 64.50, 1.492 SOL, post-only, $0 free, oracle 67.0. The program's order_cash_required:
+  // ceil(lots x oracle_e6 x (range + buffer + 2 buffer) bps / (lots_per_unit x 10_000)), in micro-USDC
+  const book = { bids: [{ price: 66.99, size: 25 }], asks: [{ price: 67.11, size: 25 }] };
+  for (const oracle of [67.0, 67.05, 66.5, 64.6]) {
+    const t = limitTicket({ side: "long", size: 1.492, price: 64.5, postOnly: true, oracle, book, params: SOL, takerFee: 0.0005, freeCash: 0, buffer: 0.005 });
+    assert.equal(t.reason, null);
+    const lots = 1492;
+    const bps = 750 + 250 + 2 * 250;
+    const required = Math.ceil((lots * Math.round(oracle * 1e6) * bps) / (1000 * 10_000)) / 1e6;
+    assert.ok(t.deposit >= required, `oracle ${oracle}: deposit ${t.deposit} < program's ${required}`);
+    // and it still holds if the oracle moves up 2% before the block
+    const moved = Math.ceil((lots * Math.round(oracle * 1.02 * 1e6) * bps) / (1000 * 10_000)) / 1e6;
+    assert.ok(t.deposit >= moved, `oracle ${oracle} +2%: deposit ${t.deposit} < ${moved}`);
+  }
 });

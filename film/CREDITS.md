@@ -58,13 +58,36 @@ SOL and BTC one-minute candles for 10 Oct 2025: Coinbase Exchange public candles
 (`web/src/content/oct10-2025.json`). Every figure on screen: Abhaya's margin engine on those prices
 (`web/src/lib/evidence/oct10.ts`), as on the docs page "10 October 2025, priced". The keeper's renewals: `bots/README.md`.
 
-## Music and sound
+## Music and sound (v4)
+
+Two parts (Tama, 4 Dec):
+- the problem (0:00 to "The position didn't."): an original bed synthesised for this film (film/audio/score.py, numpy and
+  scipy, a fixed seed): a low drone, a quiet ticking pulse, a few low piano notes; sub hits on the wick and on
+  "LIQUIDATED"; a riser through the two answer lines into a hit on the candle mark;
+- the answer (from the mark, 54.85 s, to the end): **"Upbeat Corporate" by The_Mountain**,
+  https://pixabay.com/music/corporate-upbeat-corporate-576594/ , "Free for use under the Pixabay Content License"
+  (https://pixabay.com/service/license-summary/: commercial use, including YouTube, no attribution required; credited
+  here anyway). The page carried no Content ID mark when checked on 4 Dec 2026 (three other candidates did, and were
+  skipped). Used from its first downbeat (2.198 s) on the hit on the mark, its gain rising 2.5 dB to the proof's result,
+  then from its last bar (94.198 s) so its own final chord lands on the end card and rings out. Measured, never played
+  on the machine that made the film: 120 BPM, bars at 0.198 + 2k s.
+
+## Music and sound (v3)
 
 An original score and sound effects made for this film, synthesized from scratch with no samples (`film/audio/score.py`:
 the synthesis made for the Canary Court film, re-cut to this one; the effects made here). The news clips' own sound
 is mixed in where they play, with the music ducked under them.
 
 ## Product captures
+
+v4: one session on one new devnet account, recorded 4 Dec 2026 by `film/capture/product4.py` (headless, muted, Chrome's
+screencast at 2560 x 1440): signed out, the sign-in dialog; a new test wallet (`6QF9…8bHC`) funded by the
+app's Faucet; the order (3mc7DYXr…); Portfolio. The camera's frames are solved from the DOM boxes logged during the
+recording (`film/tools/timeline4.py`) and checked by rendering (`film/tools/check4.py`); every figure on screen is
+checked against the chain and the engine (`film/tools/verify4.ts`). The test accounts of the earlier takes had their
+positions closed.
+
+v3:
 
 v3: two recordings of Abhaya on production devnet (https://abhayafi.vercel.app), 4 Dec 2026, by `film/capture/product.py`:
 headless and muted, Chrome's own screencast at twice the pixels (2560 x 1440), signed out for the sign-in dialog, then a
