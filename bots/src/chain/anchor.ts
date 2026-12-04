@@ -94,8 +94,12 @@ function ataOf(owner: PublicKey, mint: PublicKey): PublicKey {
 const bn = (v: bigint | number) => new BN(v.toString());
 const chunks = <T>(xs: T[], n: number): T[][] => Array.from({ length: Math.ceil(xs.length / n) }, (_, i) => xs.slice(i * n, i * n + n));
 
-/** Market discovery boundaries: +35 s and +70 s past each 10-minute mark (when the keeper lists). */
-export const LISTING_BOUNDARY_OFFSETS_SEC: readonly number[] = [35, 70];
+/**
+ * Market discovery boundaries past each 10-minute mark (when the keeper lists). The keeper's listings
+ * land at +30..+50 s (4 Dec 06:00:41-46Z), so +40, +55 and +75 s (was +35/+70: books listed at +41 s
+ * waited for the +70 s scan and were first quoted 80-115 s after listing).
+ */
+export const LISTING_BOUNDARY_OFFSETS_SEC: readonly number[] = [40, 55, 75];
 export function lastListingBoundary(nowMs: number): number {
   const mark = Math.floor(nowMs / 600_000) * 600_000;
   const cands = [mark - 600_000, mark].flatMap((m) => LISTING_BOUNDARY_OFFSETS_SEC.map((o) => m + o * 1000)).filter((t) => t <= nowMs);

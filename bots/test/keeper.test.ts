@@ -503,12 +503,13 @@ test('protect-weekly lists the next TWO Friday expiries (PM, 3 Dec): one always 
   assert.ok(expiries[1]! - thuNight >= 7 * 86400);
 });
 
-test('market discovery boundaries: +35 s and +70 s past each 10-minute mark (new books quoted within ~30 s of listing)', async () => {
+test('market discovery boundaries: +40, +55 and +75 s past each 10-minute mark (keeper listings land at +30..+50 s)', async () => {
   const { lastListingBoundary } = await import('../src/chain/anchor.ts');
-  const at = (hms: string) => Date.parse(`2026-12-03T${hms}Z`);
-  assert.equal(lastListingBoundary(at('21:00:34')), at('20:51:10'));
-  assert.equal(lastListingBoundary(at('21:00:35')), at('21:00:35'));
-  assert.equal(lastListingBoundary(at('21:01:09')), at('21:00:35'));
-  assert.equal(lastListingBoundary(at('21:01:10')), at('21:01:10'));
-  assert.equal(lastListingBoundary(at('21:09:59')), at('21:01:10'));
+  const at = (hms: string) => Date.parse(`2026-12-04T${hms}Z`);
+  assert.equal(lastListingBoundary(at('06:00:39')), at('05:51:15'));
+  assert.equal(lastListingBoundary(at('06:00:40')), at('06:00:40'));
+  assert.equal(lastListingBoundary(at('06:00:54')), at('06:00:40'));
+  assert.equal(lastListingBoundary(at('06:00:55')), at('06:00:55'));
+  assert.equal(lastListingBoundary(at('06:01:15')), at('06:01:15'));
+  assert.equal(lastListingBoundary(at('06:09:59')), at('06:01:15'));
 });
