@@ -460,7 +460,9 @@ export async function mmTick(d: MmDeps, s: MmState, wallNow: number, markets: re
   const nearMust = nearAll.filter((a) => a.refresh || a.fill || !a.near);
   const nearChanges = nearAll.filter((a) => !(a.refresh || a.fill || !a.near));
   const nearCap = d.maxNearChangesPerTick ?? 10;
-  const near = [...nearMust, ...nearChanges.slice(0, nearCap)].sort((x, y) => (y.mis ?? 0) - (x.mis ?? 0));
+  // Ties (new books: nothing resting, same mispricing) go to the later expiry first, so at the hour the
+  // new hourly set gets its first quotes before the new 10-minute set (PM, 4 Dec: Predict is judge-facing).
+  const near = [...nearMust, ...nearChanges.slice(0, nearCap)].sort((x, y) => (y.mis ?? 0) - (x.mis ?? 0) || (y.near?.expiry ?? 0) - (x.near?.expiry ?? 0));
   if (nearChanges.length > nearCap) r.deferred = (r.deferred ?? 0) + nearChanges.length - nearCap;
   const fills = actions.filter((a) => !a.perp && a.fill && a.cls !== 0);
   const keepAlive = actions.filter((a) => !a.perp && a.refresh && a.cls !== 0).sort((x, y) => (x.lifeLeft ?? 0) - (y.lifeLeft ?? 0));
