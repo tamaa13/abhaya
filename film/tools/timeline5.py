@@ -544,9 +544,10 @@ def load(f):
 def encode(name, d):
     """the piece's frames (JPEG: full range, BT.601) into standard web video: limited range, BT.709, tagged so (a
     full-range stream is shown stretched by the browser: paper 246 became 255, ink 23 became 8). Two sizes: the frames
-    as rendered, 3840 x 2160 (the final film, large screens); and 1920 x 1080 for a phone or a tablet, which shows the
-    film 2,600 pixels across or less (v4.3, PM: phone-weight media for the review build; the final render is 3840)"""
-    for suffix, w, crf in (("", 3840, 14), ("@1920", 1920, 17)):
+    as rendered, 3840 x 2160 (the final film, large screens); and 2560 x 1440 for a phone or a tablet, which shows the
+    film 2,600 pixels across or less (a phone's browser shrinking 3840 to its 2,080 softens it; 1080p measured softer
+    still, film/tools/check5.py)"""
+    for suffix, w, crf in (("", 3840, 14), ("@2560", 2560, 15)):
         dst = P("player", "media", f"p5-{name}{suffix}.mp4")
         subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "concat", "-safe", "0", "-i", os.path.join(d, "list.ffconcat"), "-fps_mode", "cfr", "-r", str(FPS),
                         "-vf", f"scale={w}:{w * 9 // 16}:in_range=pc:out_range=tv:in_color_matrix=bt601:out_color_matrix=bt709:flags=lanczos,format=yuv420p",

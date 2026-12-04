@@ -17,8 +17,8 @@
   const DUR = TL.duration;
   const qs = new URLSearchParams(location.search);
   // (v4.1: the product's frames come at 3840 x 2160 and, for a screen that shows the film 2,600 pixels across or less,
-  //  a phone or a tablet, at 1920 x 1080 (v4.3, PM: phone-weight media for the review; 4K stays for the final
-  //  render): shrunk once with care rather than by the browser on every frame. ?media=full or ?media=small to choose)
+  //  a phone or a tablet, at 2560 x 1440: shrunk once with care rather than by the browser on every frame (v4.3: 1080p
+  //  measured softer on a phone, and none of the stutter came from these). ?media=full or ?media=small to choose)
   const SMALL = qs.get("media") === "small" || (qs.get("media") !== "full" && Math.max(screen.width, screen.height) * devicePixelRatio <= 2600);
   const stage = document.getElementById("stage");
   const audio = document.getElementById("track");
@@ -290,7 +290,7 @@
       if (!slots[g.key]) {
         const e = el("div", "slot", card);
         const cam = el("div", "cam", e);
-        const v = video(cam, g.src + (s.rec && s.rec[0] === 3840 && SMALL ? "@1920" : ""));
+        const v = video(cam, g.src + (s.rec && s.rec[0] === 3840 && SMALL ? "@2560" : ""));
         // (the recording's own pixel size: v4's 2560 x 1440, v4.1's 3840 x 2160 frames rendered by Chrome)
         if (s.rec) for (const x of [cam, v]) Object.assign(x.style, { width: `${s.rec[0]}px`, height: `${s.rec[1]}px` });
         slots[g.key] = { e, cam, v, on: 0 };
