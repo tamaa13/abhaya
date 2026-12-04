@@ -79,13 +79,14 @@
         w.i.style.transform = `translateY(${(1 - u) * 1.05}em)`;
         w.i.style.color = `rgba(23,23,26,${0.26 + 0.74 * u})`;
       });
-    }, 2);
+    }, 4);
     L.style.background = PAPER;
     const line = el("div", "beat", L);
-    const words = s.text.split(" ");
+    // (units: words, or a phrase that rises and is underlined as one, "moves away.")
+    const words = s.units || s.text.split(" ");
     const ws = words.map((word, i) => {
       const m = el("span", "m", line);
-      const inner = el("span", "i" + (s.under && word.replace(/[^\w’']/g, "") === s.under ? " u" : ""), m);
+      const inner = el("span", "i" + (s.under && (word === s.under || word.replace(/[^\w’']/g, "") === s.under) ? " u" : ""), m);
       inner.textContent = word;
       if (i < words.length - 1) line.appendChild(document.createTextNode(" "));
       const late = i >= words.length - (s.late ?? 1);
@@ -223,21 +224,32 @@
       segs.forEach((g, i) => {
         if (t < g.a || t >= g.b + 0.001) return;
         const sl = slots[g.key];
-        const o = i === 0 ? 1 : ramp(t, g.a, g.a + 0.3);
+        const o = g.fade ? ramp(t, g.a, g.a + g.fade) : 1;
         sl.on = Math.max(sl.on, o);
         sl.e.style.zIndex = i + 1;
-        // the camera: keyframes [u, x, y, zoom] (u: seconds into the recording; x, y: the page point it centres, in the
-        // page's 1280 x 720 CSS pixels), eased between; never past the recording's edges
+        sl.e.style.background = g.paper || PAPER;
+        // the camera (v4): keyframes [u, left, top, width] of the frame in the recording's own pixels (2560 x 1440),
+        // solved from the page's DOM boxes (film/tools/timeline4.py). Between two keyframes: the frame's centre moves
+        // in a straight line and its width changes evenly in scale, eased in and out (no overshoot); at a keyframe it
+        // is exactly that frame. Below the page's foot (the confirmation's frame only) the slot shows the page's paper.
         const u = g.in + (t - g.a);
         const K = g.cam;
         let p = K[0], q = K[0], e = 0;
         for (let j = 1; j < K.length; j++) if (u >= K[j - 1][0]) { p = K[j - 1]; q = K[j]; e = ease(ramp(u, p[0], q[0])); }
-        const z = Math.exp(lerp(Math.log(p[3]), Math.log(q[3]), e));
-        const x = lerp(p[1], q[1], e) * 1.5, y = lerp(p[2], q[2], e) * 1.5;
-        const tx = clamp(960 - x * z, 1920 - 1920 * z, 0), ty = clamp(540 - y * z, 1080 - 1080 * z, 0);
-        sl.cam.style.transform = `translate(${tx}px, ${ty}px) scale(${z})`;
+        const W = Math.exp(lerp(Math.log(p[3]), Math.log(q[3]), e));
+        const cx = lerp(p[1] + p[3] / 2, q[1] + q[3] / 2, e), cy = lerp(p[2] + (p[3] * 9) / 32, q[2] + (q[3] * 9) / 32, e);
+        const k = 1920 / W;
+        sl.cam.style.transform = `translate(${-(cx - W / 2) * k}px, ${-(cy - (W * 9) / 32) * k}px) scale(${k})`;
       });
       for (const k in slots) slots[k].e.style.opacity = slots[k].on;
+      // the markers: a thin line drawn under a number on screen (its own DOM box, logged in the recording), growing
+      // left to right; it lives in the camera's layer, so it moves and zooms with the page
+      marks.forEach(({ m, e }) => {
+        const g = segs[m.seg];
+        const on = t >= g.a && t < g.b + 0.001;
+        e.style.display = on ? "" : "none";
+        if (on) e.style.width = `${m.rect[2] * out3(ramp(t, m.at, m.at + 0.38))}px`;
+      });
     }, 2);
     L.style.opacity = 1;
     L.style.background = PAPER;
@@ -250,6 +262,11 @@
         slots[g.key] = { e, cam, v: video(cam, g.src), on: 0 };
       }
       use(slots[g.key].v, g.a, g.b, g.in);
+    });
+    const marks = (s.marks || []).map((m) => {
+      const e = el("div", "", slots[segs[m.seg].key].cam);
+      place(e, { left: `${m.rect[0]}px`, top: `${m.rect[1] + m.rect[3] + 3}px`, height: "3px", width: "0px", background: INK });
+      return { m, e };
     });
   }
 

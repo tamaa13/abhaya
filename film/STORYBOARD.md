@@ -14,6 +14,22 @@ and the final render use the same sound. No video render until Tama says final.
 Every number comes from the engine and the evidence module (`web/src/lib/evidence/oct10.ts`, the 10 October page);
 `film/CLAIMS.md` gives each on-screen claim its source. `film/CREDITS.md` lists every clip and sound.
 
+## v4 (Tama, 4 Dec, on v3: "zoom in zoom out nya gk presisi, pastiin datanya bener"; then "pastiin di demo apa yg kita jual di produk itu jelas penyampaian nya") · 1:59.0
+
+Everything before the product and after it is v3's (a few tenths shorter). The product:
+- one session on one new account: sign-in, ticket, order, DONE, Portfolio describe one position at one price and time;
+- every camera target is a whole component, its DOM box logged during the recording; each frame is solved so the
+  target is centred with even padding (9% where the neighbours allow), no word, number or control crosses the frame's
+  edge, no ticket figure that differs from what the order did is in frame (the second-order quote after DONE), and the
+  page's sticky header never shows half a line; the camera lands, holds unchanged (2 s or more for a number), moves
+  1.1 s eased, and ends on the full frame. Checked by rendering: 11 of 11 pass (`film/tools/check4.py`);
+- what we sell, said in one watch: a thin marker drawn under the liquidation price before and after, then "Your
+  liquidation price moves away." (underlined "moves away."); a marker under the cost a day, then "For $X a day." with
+  the figure on screen; after DONE "One signature." and "Perp and protection, one margin account."; before the proof
+  "Same night. Same long. With protection.";
+- the Pro book shot is gone (PM, 4 Dec: the subtitle "Order books on-chain" covers it).
+The sound is in two parts: the problem on our own tense bed; at the candle mark a product-launch track (CREDITS.md).
+
 ## v3 (Tama, 4 Dec: "make it EXACTLY like" Agate's pitch film; only the sound differs) · 1:50
 
 The form follows Agate's pitch film (elpabl0, Monad Metropolis, https://youtu.be/-0ni1R6orHI, 1:22; studied frame by frame,

@@ -4,6 +4,66 @@ Numbers are the engine's own (the 10 October page is generated from `web/src/lib
 `web/src/lib/evidence/oct10Page.test.ts` fails if the page and the engine disagree). Page lines refer to
 `web/content/docs/10-october-2025.md` at the commit this table was written with. Transactions are on Solana devnet.
 
+## v4 (1:59): every figure verified (Tama, 4 Dec: "pastiin datanya bener")
+
+The product is one session on one new devnet account (test wallet 6QF9…8bHC), recorded 4 Dec 2026;
+the order is 3mc7DYXrzSChRSbFCDrQki6gSGEBswzKmfEzFqZLb2auchT2cV6M4FKKLNbCVZtgKsUhvVXDXHZMBsrPre7UHX1R. Every figure on screen was checked by `film/tools/verify4.ts`
+(44 checks, 44 passed) against the transaction, the accounts read
+back from public devnet, the margin engine run on them (at the oracle price and protection books snapshotted at that
+moment), and the screen's own sums. Results: `film/clips/captures-v4/verify4.json`.
+
+| Time | On screen | Verified against | Status |
+|---|---|---|---|
+| 0:00 | "Right trade." | The hook (Tama). | Hook |
+| 0:02 | "Wrong wick." | 10 Oct 2025, 20:59 UTC: SOL's minute opened at $199.34 and fell to $193.06, under the 10x long's $193.54 liquidation price (docs page "10 October 2025, priced", line 134; web/src/lib/evidence/oct10.ts). | Verified |
+| 0:05 | The five voices' phrases | Their own words, exact (whisper word timings); sources and seconds in film/CREDITS.md. | Exact words |
+| 0:23 | "And $19 billion was liquidated." | Said in the first voice: Laura Shin, Unchained, 12 Oct 2025, "…$19 billion in liquidation…" (CREDITS #1); Forbes's and Decrypt's headlines on the wall. | Verified |
+| 0:34 | "LIQ. 10X LONG 193.54" · "LIQUIDATED · $193.54 · 20:59 UTC" · "BACK ABOVE BY 21:30" | The evidence (oct10.ts on ab-bots' Coinbase one-minute candles): $500 at 10x, 2.433 SOL at an average of $205.543 at 20:00 UTC; liquidated at 20:59; back above $193.54 at 21:30 (page lines 33-44). | Verified |
+| 0:42 | "The price came back." / "The position didn't." | Page line 44. | Verified |
+| 0:48 | "So we put protection" / "in the same margin account." | The order below: its ProtectedOpened event puts the SOL perp and the protection in one margin account, E4AW…, in the one instruction place_protected; the account read back holds both. | Verified |
+| 1:00 | "Nothing to install: we set up a Solana wallet for you and pay the network fees." | fee payer BY9K…, not the user's wallet 6QF9… | Verified |
+| 1:05 | "$1,000.00 in wallet" (header) → later "$937.27 in wallet" | faucet $1,000 − deposit $62.73 = $937.27; chain balance now $937.27 | Verified |
+| 1:09 | "a position of 7.444 SOL (about $500)" | Fill 7444 lots = 7.444 SOL | Verified |
+| 1:13 | "Pays out if SOL is below 57.40 on … Costs $9.50." | outcome market 3VjA…: below 57.4 | Verified |
+| 1:13 | Expiry (WIB): 11 Dec 15:00 | market expiry 2026-12-11T08:00:00.000Z = 11 Dec 15:00 WIB | Verified |
+| 1:13 | Protection cost: 9.50 | Fill: 95 contracts × $0.10 = $9.50 | Verified |
+| 1:17 | You pay now: 62.73 | Deposited $62.73 | Verified |
+| 1:17 | Its parts add up: 50.00 + 9.50 + 3.23 | screen arithmetic | Verified |
+| 1:17 | Liquidation price, with protection (ticket's quote): 53.00 | engine on the account read back from chain: 53.00 | Verified |
+| 1:17 | Liquidation price, without protection (ticket's quote): 63.27 | engine, the same account without its legs: 63.27 | Verified |
+| 1:20 | "Your liquidation price moves away." | The ticket: 63.27 without protection → 53.00 with it (engine on the account read back: 53.00 · 63.27). | Verified |
+| 1:22 | Cost a day: 1.34 | $9.50 / 7.105 days to expiry = $1.337 | Verified |
+| 1:22 | Share of the position a day: 0.27 | 1.337 / $500.44 = 0.267% | Verified |
+| 1:22 | Time to expiry: 7d 2h | 1796976000 − screen time = 7d 2h | Verified |
+| 1:25 | "For $1.34 a day." | $9.50 / 7.105 days to expiry = $1.337 (the figure on screen at the press: unchanged from Protect on, see below). | Verified |
+| 1:27 | Ticket rows from Protect on to the press: unchanged: 20 of 20 the same | each row at protect, figures and button landings = the row at the press | Verified |
+| 1:27 | At the press: you pay now: 62.73 | Deposited $62.73 | Verified |
+| 1:27 | At the press: liquidation: 53.00 · 63.27 | engine on the account after: 53.00 · 63.27 | Verified |
+| 1:29 | "DONE · Position and protection opened." | tx 3mc7DYXr…: no error; deposit, place_protected, set_auto_roll; events Deposited, Fill ×2, ProtectedOpened | Verified |
+| 1:32 | "One signature." / "Perp and protection, one margin account." | One transaction, 3mc7DYXrzSChRSbFCDrQki6gSGEBswzKmfEzFqZLb2auchT2cV6M4FKKLNbCVZtgKsUhvVXDXHZMBsrPre7UHX1R: deposit, place_protected, set_auto_roll; events Deposited, Fill (perp), Fill (protection), ProtectedOpened; fee payer the relay; the account read back holds the perp and the 95 contracts. | Verified |
+| 1:36 | Equity (Portfolio): $59.34 | engine on the account at the Portfolio's oracle price 67.1629: 59.34 | Verified |
+| 1:36 | Margin used (Portfolio): 38.82 | engine: 38.82 | Verified |
+| 1:36 | Free (Portfolio): 20.52 | engine: equity − margin used = 20.52 | Verified |
+| 1:36 | Nearest liquidation (Portfolio): 21.1% | (67.16 − 53.00) / 67.16 = 21.09% | Verified |
+| 1:36 | Portfolio's own sum: margin used + free = equity: 38.82 + 20.52 = $59.34 | the three are rounded separately: within a cent | Verified |
+| 1:36 | Positions row: size, entry: 7.444 SOL, 67.23 | Fill 7.444 SOL at 67.2270 | Verified |
+| 1:36 | Positions row: price: 67.16 | oracle at the Portfolio: 67.1629 | Verified |
+| 1:36 | Positions row: result: −$0.48 | engine: -0.4774 | Verified |
+| 1:36 | Positions row: liquidation: 53.00 · 63.27 without | engine: 53.00 · 63.27 | Verified |
+| 1:36 | Renew row: 95 · 57.40 · 11 Dec 15:00 · 95 · 9.50 · 7d 2h · 28.50 | leg 95 contracts, below 57.4, 11 Dec 15:00 WIB, cost $9.50, market active, 7d 2h left, roll ceiling $28.50 (account: 28.5) | Verified |
+| 1:36 | History: size: 7.444 | Fill 7.444 SOL | Verified |
+| 1:36 | History: price: 67.23 | Fill 67227 ticks × 0.001 = 67.2270 | Verified |
+| 1:36 | History: fee: 0.25 | Fill taker fee $0.250219 | Verified |
+| 1:36 | History: contracts and payout: 95 / $95 | 95 contracts × $1 | Verified |
+| 1:36 | History: strike and day: 57.40, Fri 15:00 | below 57.4, Fri 15:00 WIB | Verified |
+| 1:36 | History: protection cost: 9.50 | $9.50 | Verified |
+| 1:36 | History and renew row: renewal ceiling: 28.50 | set_auto_roll max_premium $28.50 (= 3 × $9.50: 28.50) | Verified |
+| 1:36 | History: paid in: 62.73 | Deposited $62.73 | Verified |
+| 1:40 | "Same night. Same long. With protection." | The evidence (oct10.ts): the same 10x long at 20:00 UTC, with the 12-hour protection the ticket picked that evening. | Verified |
+| 1:43 | "LIQ. WITH 12-HOUR PROTECTION 162.39" · "12-HOUR PROTECTION · $1.60" · "Still open at 23:40" · "+$10.95" | Page lines 39, 41, 42, 134 (at 23:40 SOL $194.13: perp $27.77 down, contracts $40.32, less $1.60); the nearest expiry that evening, 12 hours (PM, 4 Dec). | Verified |
+| 1:49 | "Built on Solana." · "Order books on-chain · Pyth prices · one transaction" | The program on devnet; its books are on-chain (the Pro book read against the market account at the same moment matched: verify4, Book 1-3); it reads Pyth price accounts (web/src/lib/server/oracle.ts); one transaction: 3mc7DYXr…. | Verified |
+| 1:53 | "Perps that don't get liquidated by a sudden wick." · abhayafi.vercel.app | The site's title (web/src/lib/siteMeta.ts); on the evidence, the protected long was never liquidated that night. | Tagline |
+
 ## v3 (1:50)
 
 | Time | On screen | Source | Status |
