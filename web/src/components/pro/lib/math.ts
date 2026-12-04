@@ -143,8 +143,13 @@ export function limitTicket(i: LimitInput): LimitTicket {
   const fills = hit.filled;
   const rests = Math.max(0, i.size - fills);
   const fee = hit.value * i.takerFee;
-  const cashNeeded = fills * i.price * plainRate(i.params) + rests * i.price * restingRate(i.params) + fee;
-  const deposit = notional > 0 ? upCents(Math.max(0, cashNeeded + notional * i.buffer - i.freeCash)) : 0;
+  // The program backs a resting perp order with free cash at the ORACLE price, not at the order's own price
+  // (engine/risk.rs order_cash_required: lots x oracle x (range + buffer + band), rounded up): a bid under the oracle
+  // needs more than its own price says. (PM's E2E with Phantom, 4 Dec: a 64.50 bid with the oracle at 67.0 deposited
+  // $14.92 for a requirement of $15.01 and failed in simulation with InsufficientCollateral.) The headroom for the
+  // oracle moving before the block is taken on the larger of the two notionals.
+  const cashNeeded = fills * i.price * plainRate(i.params) + rests * i.oracle * restingRate(i.params) + fee;
+  const deposit = notional > 0 ? upCents(Math.max(0, cashNeeded + Math.max(notional, i.size * i.oracle) * i.buffer - i.freeCash)) : 0;
   let reason: string | null = null;
   if (!(i.size > 0)) reason = "Enter a size.";
   else if (!(i.price > 0)) reason = "Enter a price.";
