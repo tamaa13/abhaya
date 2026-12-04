@@ -4,8 +4,9 @@
 // the wallet, and the one action the button offers, with what stands in its way said plainly. The two views differ
 // in what they let the reader set and how much of this they show; the order they send is the same.
 
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { client, summarize, useAccount, useVenue } from "@/lib/client";
+import { watchNote, type TicketNote } from "@/lib/client/ticketNote";
 import { plainCap, protectedCap, type Asset } from "@/lib/engine/params";
 import type { Side, TicketInput } from "@/lib/engine/quote";
 import { lev, size as fmtSize, usd } from "@/lib/format";
@@ -52,7 +53,15 @@ export function useTicket(t: TicketState, set: { notional(v: number): void; leve
   const [busy, setBusy] = useState(false);
   // set at the click itself, before React re-renders the disabled button: a double click cannot send twice
   const sending = useRef(false);
-  const [note, setNote] = useState<{ tone: "ok" | "bad"; text: string; link?: boolean } | null>(null);
+  const [note, setNote] = useState<TicketNote | null>(null);
+  // (an order's note describes the position it opened: when that position is gone, closed or liquidated, so is the note)
+  const holding = !!account.perps?.[asset];
+  const sawHolding = useRef(false);
+  useEffect(() => {
+    const next = watchNote({ note, saw: sawHolding.current }, holding);
+    sawHolding.current = next.saw;
+    if (next.note !== note) setNote(next.note);
+  }, [holding, note]);
 
   // (priced at once when the ticket changes, and refreshed off this thread as the venue moves: ./useQuote.ts)
   const ticket = useMemo<TicketInput>(() => ({ asset, side, notional, leverage, expiry, strike }), [asset, side, notional, leverage, expiry, strike]);

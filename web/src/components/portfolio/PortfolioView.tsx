@@ -318,7 +318,8 @@ function EventRow({ e }: { e: AccountEvent }) {
   return (
     <li className="enter grid grid-cols-[5.75rem_minmax(0,1fr)] items-baseline gap-x-4 border-b border-rule py-3 sm:grid-cols-[5.75rem_minmax(0,1fr)_auto]">
       <span className="tabular font-mono text-[12px] text-fg-2">{whenPast(e.at)}</span>
-      <span className={cx("text-[15px] leading-snug", key ? "font-medium text-fg" : "text-fg-2")}>{e.text}</span>
+      {/* (a readable measure: a long line wraps at about 62 characters instead of running the page's width) */}
+      <span className={cx("max-w-[62ch] text-[15px] leading-snug", key ? "font-medium text-fg" : "text-fg-2")}>{e.text}</span>
       {e.sig &&
         (e.sig.startsWith("mock:") ? (
           <span className="font-mono text-[11px] text-fg-3 max-sm:col-start-2">{e.sig.slice(0, 13)}…</span>

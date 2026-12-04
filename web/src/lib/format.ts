@@ -30,12 +30,13 @@ export function left(ms: number): string {
   if (h > 0) return `${h}h ${p(m)}m`;
   return `${m}m ${p(s % 60)}s`;
 }
-/** when something ends, for a reader: "Thu 15:00" within a week, else "11 Dec 15:00" (their own time zone) */
+/** when something ends (an expiry), for a reader, in their own time zone: the time if that is today, else the date and
+ *  time, "11 Dec 15:00". Never a weekday alone: "Fri 15:00" written on a Friday for the next Friday reads as today
+ *  (PM, 4 Dec). The ticket, Pro, Markets, Portfolio and History all name an expiry this way. */
 export function when(ms: number, now = Date.now()): string {
   const d = new Date(ms);
   const time = d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
-  if (ms - now < 86_400_000 && d.getDate() === new Date(now).getDate()) return time;
-  if (ms - now < 6 * 86_400_000) return `${d.toLocaleDateString("en-GB", { weekday: "short" })} ${time}`;
+  if (d.toDateString() === new Date(now).toDateString()) return time;
   return `${d.toLocaleDateString("en-GB", { day: "numeric", month: "short" })} ${time}`;
 }
 /** when something happened: the time today, the weekday and time in the last six days, the date and time before that
