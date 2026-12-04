@@ -16,6 +16,10 @@
   const D = await (await fetch("data.json")).json();
   const DUR = TL.duration;
   const qs = new URLSearchParams(location.search);
+  // (v4.1: the product's frames come at 3840 x 2160 and, for a screen that shows the film 2,600 pixels across or less,
+  //  a phone or a tablet, at 2560 x 1440: shrunk once with care rather than by the browser on every frame.
+  //  ?media=full or ?media=small to choose)
+  const SMALL = qs.get("media") === "small" || (qs.get("media") !== "full" && Math.max(screen.width, screen.height) * devicePixelRatio <= 2600);
   const stage = document.getElementById("stage");
   const audio = document.getElementById("track");
   const player = document.getElementById("player");
@@ -249,6 +253,8 @@
         const on = t >= g.a && t < g.b + 0.001;
         e.style.display = on ? "" : "none";
         if (on) e.style.width = `${m.rect[2] * out3(ramp(t, m.at, m.at + 0.38))}px`;
+        // (v4.1: a marker under a number that then changes goes as it changes)
+        if (on && m.until !== undefined) e.style.opacity = 1 - ramp(t, m.until, m.until + 0.12);
       });
     }, 2);
     L.style.opacity = 1;
@@ -259,13 +265,16 @@
       if (!slots[g.key]) {
         const e = el("div", "slot", card);
         const cam = el("div", "cam", e);
-        slots[g.key] = { e, cam, v: video(cam, g.src), on: 0 };
+        const v = video(cam, g.src + (s.rec && s.rec[0] === 3840 && SMALL ? "@2560" : ""));
+        // (the recording's own pixel size: v4's 2560 x 1440, v4.1's 3840 x 2160 frames rendered by Chrome)
+        if (s.rec) for (const x of [cam, v]) Object.assign(x.style, { width: `${s.rec[0]}px`, height: `${s.rec[1]}px` });
+        slots[g.key] = { e, cam, v, on: 0 };
       }
       use(slots[g.key].v, g.a, g.b, g.in);
     });
     const marks = (s.marks || []).map((m) => {
       const e = el("div", "", slots[segs[m.seg].key].cam);
-      place(e, { left: `${m.rect[0]}px`, top: `${m.rect[1] + m.rect[3] + 3}px`, height: "3px", width: "0px", background: INK });
+      place(e, { left: `${m.rect[0]}px`, top: `${m.rect[1] + m.rect[3] + (m.gap ?? 3)}px`, height: `${m.h ?? 3}px`, width: "0px", background: INK });
       return { m, e };
     });
   }
