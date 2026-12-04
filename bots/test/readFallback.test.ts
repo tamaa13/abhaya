@@ -28,7 +28,8 @@ test('cut (a): program scans and history never fall back; critical (price feed /
   assert.equal(fallbackKind('getProgramAccounts', '{"params":["FEED1"]}', policy, used), null);
   assert.equal(fallbackKind('getSignaturesForAddress', '{}', policy, used), null);
   assert.equal(fallbackKind('getAccountInfo', '{"params":["FEED1"]}', policy, used), 'critical');
-  assert.equal(fallbackKind('getMultipleAccounts', '{"params":[["X","Y"]]}', policy, used), 'normal');
+  assert.equal(fallbackKind('getMultipleAccounts', '{"params":[["X","Y"]]}', policy, used), 'critical', 'batched reads count as critical');
+  assert.equal(fallbackKind('getAccountInfo', '{"params":["X"]}', policy, used), 'normal');
   let t = 0;
   const calls: string[] = [];
   const fake = (async (input: unknown) => (calls.push(String(input)), new Response('{}', { status: String(input).includes('public') ? 429 : 200 }))) as typeof fetch;

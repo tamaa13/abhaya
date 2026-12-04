@@ -318,7 +318,11 @@ export async function mmTick(d: MmDeps, s: MmState, wallNow: number, markets: re
   try {
     await d.engine.prefetch?.(markets.map((m) => m.id));
   } catch (e) {
-    r.errors.push(`prefetch: ${errMsg(e)}`);
+    // The batched read failed (public RPC throttling): end the tick here rather than fall back to one
+    // read per book, which multiplied the throttling (4 Dec 06:11Z: 112 single reads refused in a tick).
+    r.errors.push(`prefetch: ${errMsg(e)} (tick skipped)`);
+    s.lastTickSec = 0;
+    return r;
   }
   // A failed inventory read (an RPC 429) must not skip the book: that skipped its refresh too and
   // let protection books go without quotes (3 Dec 04:46-04:56Z, 6 BTC books). The last inventory
