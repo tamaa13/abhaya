@@ -17,8 +17,8 @@
   const DUR = TL.duration;
   const qs = new URLSearchParams(location.search);
   // (v4.1: the product's frames come at 3840 x 2160 and, for a screen that shows the film 2,600 pixels across or less,
-  //  a phone or a tablet, at 2560 x 1440: shrunk once with care rather than by the browser on every frame.
-  //  ?media=full or ?media=small to choose)
+  //  a phone or a tablet, at 2560 x 1440: shrunk once with care rather than by the browser on every frame (v4.3: 1080p
+  //  measured softer on a phone, and none of the stutter came from these). ?media=full or ?media=small to choose)
   const SMALL = qs.get("media") === "small" || (qs.get("media") !== "full" && Math.max(screen.width, screen.height) * devicePixelRatio <= 2600);
   const stage = document.getElementById("stage");
   const audio = document.getElementById("track");
@@ -81,7 +81,8 @@
       ws.forEach((w, i) => {
         const u = out3(ramp(t, w.at, w.at + 0.6));
         w.i.style.transform = `translateY(${(1 - u) * 1.05}em)`;
-        w.i.style.color = `rgba(23,23,26,${0.26 + 0.74 * u})`;
+        // (v4.3: grey to ink as opacity, not colour: opacity and transform only, nothing repainted per frame)
+        w.i.style.opacity = 0.26 + 0.74 * u;
       });
     }, 4);
     L.style.background = PAPER;
@@ -99,21 +100,30 @@
   }
 
   // ── the voices: full-bleed, black and white, the words as they are said, centred ────────────────────────────────────
+  // v4.3 (PM, 4 Dec): each clip's captions at the height where no footage text is under them (film/tools/
+  // captionfix.py: its black and white, and a feathered scrim under each phrase, baked into the clip, so nothing is
+  // filtered live); each phrase fades and rises in and fades out (opacity and transform only), white, no glow
   TL.clips.forEach((c) => {
     const a = c.at, b = c.at + c.dur;
     const L = layer(a, b, (t) => {
       const u = t - a;
-      let k = 0;
-      c.phrases.forEach((p, i) => { if (u >= p.t) k = i; });
-      if (cap.dataset.k !== String(k)) {
-        cap.dataset.k = String(k);
-        cap.textContent = c.phrases[k].text;
-      }
+      caps.forEach((e, i) => {
+        const p = c.phrases[i], next = c.phrases[i + 1];
+        const vin = out3(ramp(u, p.t, p.t + 0.18));
+        const vout = next ? 1 - ramp(u, next.t - 0.08, next.t + 0.04) : 1;
+        e.style.opacity = Math.max(0, vin * vout);
+        e.style.transform = `translateY(calc(-50% + ${(1 - vin) * 0.16}em))`;
+      });
     }, 3);
     L.style.opacity = 1;
-    const box = el("div", "voice", L);
-    use(video(box, c.id), a, b, 0);
-    const cap = el("div", "cap", L);
+    const box = el("div", "voice" + (c.src ? " baked" : ""), L);
+    use(video(box, c.src || c.id), a, b, 0);
+    const caps = c.phrases.map((p) => {
+      const e = el("div", "cap", L);
+      e.textContent = p.text;
+      if (c.cap_y) e.style.top = `${c.cap_y}px`;
+      return e;
+    });
   });
 
   // ── the wall: cards drop onto black, faster and faster, into a dense collage; then black ───────────────────────────
@@ -256,6 +266,21 @@
         // (v4.1: a marker under a number that then changes goes as it changes)
         if (on && m.until !== undefined) e.style.opacity = 1 - ramp(t, m.until, m.until + 0.12);
       });
+      // v4.2: the cursor. Its track (film/tools/timeline5.py) is in the stage's pixels, 60 samples a second, already
+      // taken through each video frame's own camera; here it is only replayed: [tau, x, y, scale, hand, opacity,
+      // ring x, y, radius, width, opacity]
+      let cur = null;
+      for (const g of segs) if (g.cursor && t >= g.a && t < g.b) cur = g.cursor[Math.max(0, Math.min(g.cursor.length - 1, Math.floor((t - g.a) * 60 + 1e-6)))];
+      cursor.style.display = cur && cur[5] > 0.001 && !noCursor ? "" : "none";
+      ring.style.display = cur && cur[10] > 0.001 && !noCursor ? "" : "none";
+      if (cur) {
+        const [, x, y, k, hand, o, rx, ry, rr, rw, ro] = cur;
+        cursor.style.transform = `translate(${x}px, ${y}px) scale(${k})`;
+        cursor.style.opacity = o;
+        arrow.style.display = hand ? "none" : "";
+        handEl.style.display = hand ? "" : "none";
+        Object.assign(ring.style, { left: `${rx - rr}px`, top: `${ry - rr}px`, width: `${2 * rr}px`, height: `${2 * rr}px`, borderWidth: `${rw}px`, opacity: ro * o });
+      }
     }, 2);
     L.style.opacity = 1;
     L.style.background = PAPER;
@@ -277,6 +302,15 @@
       place(e, { left: `${m.rect[0]}px`, top: `${m.rect[1] + m.rect[3] + (m.gap ?? 3)}px`, height: `${m.h ?? 3}px`, width: "0px", background: INK });
       return { m, e };
     });
+    // (v4.2) the cursor: an arrow, a pointing hand over what can be clicked; drawn in the page's CSS pixels with its
+    // point at the origin, scaled by the camera; and the ring a click leaves. Ink and paper only. ?cursor=0 hides it
+    const cursor = el("div", "cursor", card);
+    cursor.innerHTML =
+      '<svg class="c-arrow" viewBox="-1 -1 14 22" width="14" height="22"><path d="M0 0 L0 17.2 L4.1 13.3 L6.9 19.6 L9.9 18.3 L7.1 12.1 L12.6 12.1 Z" fill="#17171a" stroke="#fff" stroke-width="1.3" stroke-linejoin="round"/></svg>' +
+      '<svg class="c-hand" viewBox="-6.5 -1 18 24" width="18" height="24"><path d="M-1.5 10.5 V1.6 A1.5 1.5 0 0 1 1.5 1.6 V8 A1.5 1.5 0 0 1 4.5 8.4 V9.2 A1.5 1.5 0 0 1 7.5 9.6 V10.4 A1.4 1.4 0 0 1 10.3 10.8 V15.5 C10.3 19.5 8.1 22 4.5 22 H3 C1.1 22 -0.1 21.2 -1.2 19.6 L-4.6 14.6 A1.4 1.4 0 0 1 -2.4 12.9 L-1.5 14 Z" fill="#17171a" stroke="#fff" stroke-width="1.2" stroke-linejoin="round"/><path d="M1.5 8.6 V12.2 M4.5 9.2 V12.4 M7.5 10.2 V12.6" stroke="#fff" stroke-width="0.9" stroke-linecap="round" fill="none"/></svg>';
+    const arrow = cursor.querySelector(".c-arrow"), handEl = cursor.querySelector(".c-hand");
+    const ring = el("div", "c-ring", card);
+    const noCursor = qs.get("cursor") === "0";
   }
 
   // ── the proof: the same night, with 12-hour protection, to 23:40 ──────────────────────────────────────────────────
@@ -336,7 +370,23 @@
   const fmt = (x) => `${Math.floor(x / 60)}:${String(Math.floor(x % 60)).padStart(2, "0")}`;
   let paused = true;
   let tHold = Number(qs.get("t") || 0);
-  const now = () => (paused ? tHold : audio.currentTime);
+  // v4.3: the clock. The film runs on its sound track's time, but a phone's browser can report that time in coarse
+  // steps, and everything drawn from it then moves in steps. So between reports the time runs on the display's own
+  // clock, pulled 5% a frame toward the sound's, and snapped to it after a seek, a stall or a jump of over 80 ms
+  let clockA = 0, clockP = 0;
+  const now = () => {
+    if (paused) return tHold;
+    const a = audio.currentTime, p = performance.now();
+    const ext = clockA + (p - clockP) / 1000;
+    if (!clockP || Math.abs(a - ext) > 0.08) {
+      clockA = a;
+      clockP = p;
+      return a;
+    }
+    clockA = ext + (a - ext) * 0.05;
+    clockP = p;
+    return clockA;
+  };
   function render(t) {
     for (const L of layers) {
       const on = t >= L.a && t < L.b;
@@ -349,7 +399,18 @@
         if (!v.paused) v.pause();
         // (waiting: already at the next stretch's first frame, so the cut to it is instant)
         const next = list.filter((x) => x.a > t).sort((p, q) => p.a - q.a)[0];
-        if (next && v.readyState > 0 && Math.abs(v.currentTime - next.seek) > 0.02) v.currentTime = next.seek;
+        // (once per cut: a video whose first frame is not at exactly 0 s never reaches it, and seeking it again on
+        //  every frame kept a hidden clip decoding the whole time, 8,896 frames of a 40-frame clip in v4.2)
+        if (next && v.readyState > 0 && v.dataset.cued !== String(next.a) && Math.abs(v.currentTime - next.seek) > 0.02) {
+          v.dataset.cued = String(next.a);
+          v.currentTime = next.seek;
+        }
+        // (v4.3: a video that has not played yet starts slowly on a phone: 0.8 s before its cut it is started, hidden,
+        //  and wound back to its first frame, so its decoder is warm when it comes on)
+        if (next && !paused && next.a - t < 0.8 && v.dataset.primed !== String(next.a)) {
+          v.dataset.primed = String(next.a);
+          v.play().then(() => { v.pause(); v.currentTime = next.seek; }).catch(() => {});
+        }
         continue;
       }
       const want = clamp(t - cur.a + cur.seek, 0, (v.duration || 99) - 0.05);

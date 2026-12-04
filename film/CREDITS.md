@@ -9,6 +9,10 @@ For the video description:
 
 ## With sound and captions (0:05–0:23)
 
+v4.3: the clips are shown in black and white, as before, now baked into the files. Under each caption the footage is
+blurred a little and darkened locally so the words read. Coin Bureau's camera pans over a still of Decrypt's article;
+its last 1.4 s hold one frame of that pan so the headline stays below the caption (film/tools/captionfix.py).
+
 | # | Outlet | Title | Uploaded | Used (source time) | Words | Speaker |
 |---|---|---|---|---|---|---|
 | 1 | Unchained | [Crypto's Black Friday Crash: What the Hell Happened?](https://www.youtube.com/watch?v=5uUQXhgfqp0) | 2025-10-12 | 01:14.72–01:19.78 | "this Black Friday crash in which we saw $19 billion in liquidation occur" | Laura Shin, host |
@@ -114,6 +118,11 @@ v2:
 
 Abhaya on production devnet (https://abhayafi.vercel.app), recorded headless and muted by `film/capture/capture.py` in
 a throwaway browser profile with a devnet test wallet made for the film; the positions it opened were closed again.
+
+## The cursor (v4.2)
+
+Drawn for this film (film/player/film.js): an arrow and a pointing hand as vector paths, ink with a paper edge; no
+cursor artwork taken from any system.
 
 ## Type
 

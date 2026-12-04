@@ -48,4 +48,11 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
 
 os.chdir(sys.argv[1])
-http.server.ThreadingHTTPServer(("127.0.0.1", int(sys.argv[2])), Handler).serve_forever()
+class Server(http.server.ThreadingHTTPServer):
+    # (the film's render opens three browsers at once, each asking for dozens of files: python's default queue of 5
+    #  waiting connections reset some of them, a card's image or a video's range, and a page waited on it for ever)
+    request_queue_size = 128
+    daemon_threads = True
+
+
+Server(("127.0.0.1", int(sys.argv[2])), Handler).serve_forever()
