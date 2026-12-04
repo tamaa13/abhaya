@@ -30,6 +30,7 @@ import { EMPTY_ACCOUNT, type AbhayaClient, type AccountEvent, type AccountState,
 import { health, protectionOf, summarize, type Health } from "./view";
 import { upCents } from "@/lib/engine/money";
 import { autoRenewable } from "@/lib/engine/quote";
+import { scanOnFocus, untilListingScan } from "./listing";
 
 export const FAUCET_AMOUNT = 1000;
 // How often the chain is read. Every read costs the RPC plan this runs on (a program-account scan ten credits, any
@@ -194,9 +195,12 @@ function readConfig(): Promise<void> {
     }
   })());
 }
+/** when the market list was last read (./listing.ts: a window back in focus reads it again when over a minute old) */
+let lastScan = 0;
 /** which markets exist: the scan of the program's Market accounts (the dear call: see the timings above) */
 async function scan() {
   const p = prog();
+  lastScan = Date.now();
   const all = await conn().getProgramAccounts(PROGRAM_ID, { filters: [{ dataSize: MARKET_SIZE }] });
   const markets = new Map<string, ChainMarket>();
   for (const a of all) markets.set(a.pubkey.toBase58(), chainMarket(a.pubkey, p.coder.accounts.decode("market", a.account.data)));
@@ -826,6 +830,21 @@ function nextBeat() {
 }
 /** a transaction was just sent: the page counts as in use */
 const touched = () => touch();
+// A set the keeper has just listed shows without a reload (PM, 4 Dec): the list is also read 45 s and 90 s past each
+// hour, and when the window comes back into focus with a list over a minute old (./listing.ts).
+let listing: ReturnType<typeof setTimeout> | null = null;
+function nextListing() {
+  if (listing) clearTimeout(listing);
+  listing = setTimeout(() => {
+    listing = null;
+    void scan()
+      .catch(() => set({ stale: true }))
+      .finally(() => timers.length && nextListing());
+  }, untilListingScan(Date.now()));
+}
+function onFocus() {
+  if (timers.length && scanOnFocus(lastScan, Date.now())) void scan().catch(() => set({ stale: true }));
+}
 function run() {
   followSession();
   // the price first: the beat needs the config (kept from the last visit, else read now), not the scan of every market
@@ -836,10 +855,13 @@ function run() {
     .finally(nextBeat);
   void slow(true);
   timers = [setInterval(() => void slow(), TOCK_MS), setInterval(followSession, 500)];
+  nextListing();
 }
 function rest() {
   timers.forEach(clearInterval);
   timers = [];
+  if (listing) clearTimeout(listing);
+  listing = null;
   if (beat) clearTimeout(beat);
   beat = null;
 }
@@ -858,6 +880,7 @@ function subscribe(f: () => void) {
   subs.add(f);
   if (subs.size === 1) {
     unwatch = watchUse(onUse);
+    if (typeof window !== "undefined") window.addEventListener("focus", onFocus);
     if (pageUse() !== "hidden") run();
   }
   return () => {
@@ -866,6 +889,7 @@ function subscribe(f: () => void) {
       rest();
       unwatch?.();
       unwatch = null;
+      if (typeof window !== "undefined") window.removeEventListener("focus", onFocus);
     }
   };
 }
