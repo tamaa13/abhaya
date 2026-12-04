@@ -119,7 +119,12 @@ function countFallback(method?: string): void {
   }
 }
 
-export async function connectGuarded(url = rpcUrl()): Promise<{ conn: Connection; cluster: 'devnet' | 'localnet'; sendConn?: Connection }> {
+/**
+ * failFastReads (the MM, PM 4 Dec): a read the public RPC refuses with 429 and the fallback policy
+ * declines throws at once instead of web3.js backing off (500 ms + 1 + 2 + 4 s): after cut (a) one MM
+ * tick took 213 s that way. The MM falls back to its last inventory and skips the book for the tick.
+ */
+export async function connectGuarded(url = rpcUrl(), opts: { failFastReads?: boolean } = {}): Promise<{ conn: Connection; cluster: 'devnet' | 'localnet'; sendConn?: Connection }> {
   let conn = new Connection(url, 'confirmed');
   const hash = await conn.getGenesisHash();
   const cluster = classifyGenesis(hash, url);
@@ -137,7 +142,7 @@ export async function connectGuarded(url = rpcUrl()): Promise<{ conn: Connection
       capPerMin: Number(process.env.READ_FALLBACK_PER_MIN ?? 4),
       criticalCapPerMin: Number(process.env.READ_FALLBACK_CRITICAL_PER_MIN ?? 20),
     };
-    conn = new Connection(url, { commitment: 'confirmed', fetch: fallbackOn429(s, countFallback, fetch, policy) });
+    conn = new Connection(url, { commitment: 'confirmed', fetch: fallbackOn429(s, countFallback, fetch, policy), ...(opts.failFastReads ? { disableRetryOnRateLimit: true } : {}) });
   }
   return { conn, cluster, sendConn };
 }

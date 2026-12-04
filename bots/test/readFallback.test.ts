@@ -41,3 +41,14 @@ test('cut (a): program scans and history never fall back; critical (price feed /
   t = 60_000; // next minute
   assert.equal(await st('getAccountInfo', 'X'), 200, 'cap resets each minute');
 });
+
+test('fail-fast reads (MM, PM 4 Dec): a 429 the fallback policy declines throws at once, no web3 backoff', async () => {
+  const { Connection } = await import('@solana/web3.js');
+  const { fallbackOn429 } = await import('../src/lib/cluster.ts');
+  const policy = { critical: ['FEED1'], capPerMin: 0, criticalCapPerMin: 0 }; // nothing may fall back
+  const fake = (async () => new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, error: { code: 429, message: 'Too many requests' } }), { status: 429, statusText: 'Too Many Requests' })) as typeof fetch;
+  const conn = new Connection('https://public.example', { commitment: 'confirmed', fetch: fallbackOn429('https://send', () => {}, fake, policy), disableRetryOnRateLimit: true });
+  const t0 = Date.now();
+  await assert.rejects(conn.getAccountInfo(new (await import('@solana/web3.js')).PublicKey('11111111111111111111111111111111')));
+  assert.ok(Date.now() - t0 < 300, `returned in ${Date.now() - t0} ms (web3's own backoff would take >= 7.5 s)`);
+});

@@ -32,7 +32,7 @@ const MIN_REQUOTE = { perp: Number(process.env.MM_MIN_REQUOTE_PERP_SEC ?? 3), ou
 const argRole = process.argv.includes('--role') ? process.argv[process.argv.indexOf('--role') + 1] : undefined;
 const ROLE = (argRole ?? process.env.MM_ROLE ?? 'primary') === 'standby' ? 'standby' : 'primary';
 if (ROLE === 'standby') process.env.MM_ROLE = 'standby'; // makeEngine reads it (own sub-accounts)
-const { conn, cluster, sendConn } = await connectGuarded();
+const { conn, cluster, sendConn } = await connectGuarded(undefined, { failFastReads: true }); // PM 4 Dec: no 429 backoff in MM ticks
 const engine = await makeEngine('mm', conn, cluster, log, sendConn);
 // Read the price account the program itself reads (Config.assets[a].oracle).
 const oracleOf = async (a: Asset) => new PublicKey(await engine.oracleAccount(a));
