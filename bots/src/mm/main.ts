@@ -32,7 +32,7 @@ const MIN_REQUOTE = { perp: Number(process.env.MM_MIN_REQUOTE_PERP_SEC ?? 3), ou
 const argRole = process.argv.includes('--role') ? process.argv[process.argv.indexOf('--role') + 1] : undefined;
 const ROLE = (argRole ?? process.env.MM_ROLE ?? 'primary') === 'standby' ? 'standby' : 'primary';
 if (ROLE === 'standby') process.env.MM_ROLE = 'standby'; // makeEngine reads it (own sub-accounts)
-const { conn, cluster, sendConn } = await connectGuarded();
+const { conn, cluster, sendConn } = await connectGuarded(undefined, { failFastReads: true }); // PM 4 Dec: no 429 backoff in MM ticks
 const engine = await makeEngine('mm', conn, cluster, log, sendConn);
 // Read the price account the program itself reads (Config.assets[a].oracle).
 const oracleOf = async (a: Asset) => new PublicKey(await engine.oracleAccount(a));
@@ -41,7 +41,7 @@ const state = newMmState();
 // A standby defaults to perps only: its own outcome sub-accounts would cost ~0.008 SOL rent each.
 const scope = (process.env.MM_SCOPE ?? (ROLE === 'standby' ? 'perps' : 'all')).trim();
 const inScope = (m: Market) => scope === 'all' || (scope === 'perps' ? m.kind === 'perp' : scope.split(',').map((x) => x.trim()).includes(m.id));
-log.info('mm up', { role: ROLE, quoteTtlSec: ifaceAtLeast('0.5') ? { perp: Number(process.env.MM_QUOTE_TTL_PERP_SEC ?? 180), outcome: Number(process.env.MM_QUOTE_TTL_OUTCOME_SEC ?? 600) } : null, sendRpc: sendConn ? 'separate (redacted)' : 'same', cluster, engine: engine.cluster, tickMs: TICK_MS, scope });
+log.info('mm up', { role: ROLE, quoteTtlSec: ifaceAtLeast('0.5') ? { perp: Number(process.env.MM_QUOTE_TTL_PERP_SEC ?? 180), outcome: Number(process.env.MM_QUOTE_TTL_OUTCOME_SEC ?? 1200) } : null, sendRpc: sendConn ? 'separate (redacted)' : 'same', cluster, engine: engine.cluster, tickMs: TICK_MS, scope });
 
 // A long-running bot must survive transient RPC errors (e.g. a 429 inside web3.js confirmation).
 process.on('unhandledRejection', (e) => log.error('unhandled rejection (continuing)', { err: errMsg(e) }));
@@ -63,7 +63,7 @@ const standby = ROLE === 'standby' ? newStandbyState(Math.floor(Date.now() / 100
 // (re-placed every 60 s anyway), outcome books 600 s: refreshing ~70 books every 2 min would need
 // ~0.6 tx/s, above the MM's send budget.
 const QUOTE_TTL = ifaceAtLeast('0.5')
-  ? { perp: Number(process.env.MM_QUOTE_TTL_PERP_SEC ?? 180), outcome: Number(process.env.MM_QUOTE_TTL_OUTCOME_SEC ?? 600), near: Number(process.env.MM_QUOTE_TTL_NEAR_SEC ?? 150) }
+  ? { perp: Number(process.env.MM_QUOTE_TTL_PERP_SEC ?? 180), outcome: Number(process.env.MM_QUOTE_TTL_OUTCOME_SEC ?? 1200), near: Number(process.env.MM_QUOTE_TTL_NEAR_SEC ?? 150) }
   : null;
 async function stepDown(): Promise<void> {
   for (const id of [...state.placed.keys()]) {

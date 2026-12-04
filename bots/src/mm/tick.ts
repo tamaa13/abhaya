@@ -220,7 +220,7 @@ export async function mmTick(d: MmDeps, s: MmState, wallNow: number, markets: re
     expiresCap?: number;
   }
   const actions: Action[] = [];
-  const apply = async (id: string, want: QuoteOrder[], minGap: number, heartbeatSec?: number, ttlSec?: number, o: { urgent?: boolean; expiresCap?: number; perp?: boolean; near?: NearBook; mis?: number; force?: boolean } = {}) => {
+  const apply = async (id: string, want: QuoteOrder[], minGap: number, heartbeatSec?: number, ttlSec?: number, o: { urgent?: boolean; expiresCap?: number; perp?: boolean; near?: NearBook; mis?: number; force?: boolean; crossed?: boolean } = {}) => {
     const prev = s.placed.get(id);
     // Heartbeat (MM failover): perps are re-placed at least every heartbeatSec even when unchanged,
     // so a standby MM can see the primary is alive from its changing order ids.
@@ -244,7 +244,9 @@ export async function mmTick(d: MmDeps, s: MmState, wallNow: number, markets: re
     }
     // An empty book that should be quoted is a fill, not a "change" (fix, 3 Dec 05:18Z: rungs active
     // again after a pull, and new rungs, waited behind older deferred changes for 4+ minutes).
-    const fill = want.length > 0 && (!prev || prev.orders.length === 0);
+    // Resting quotes on the wrong side of the model (a fair move, PM cut (b): quote life 1200 s) are
+    // sent like an empty book, ahead of ordinary changes, so a longer life never lets them drift.
+    const fill = want.length > 0 && (!prev || prev.orders.length === 0 || o.crossed === true);
     const refresh = refreshDue && !fill;
     const cls = o.urgent ? 0 : refresh || fill ? 1 : 2;
     const lifeLeft = refresh && prev?.expiresAt !== undefined ? prev.expiresAt - wallNow : undefined;
@@ -417,7 +419,15 @@ export async function mmTick(d: MmDeps, s: MmState, wallNow: number, markets: re
         const force = !!prev?.orders.length && prev.spot !== undefined && movedTooFar(q.price, prev.spot, nb, now);
         await apply(om.id, want, minReq.outcome, undefined, ttl, { urgent: true, expiresCap: om.expiry - cfg.stopBeforeExpiry, near: nb, mis: force ? 2 + mis : mis, force });
       } else {
-        await apply(om.id, want, minReq.outcome, undefined, ttl, { urgent: false, expiresCap: om.expiry - cfg.stopBeforeExpiry });
+        const prev = s.placed.get(om.id);
+        let crossed = false;
+        if (prev?.orders.length) {
+          const fair = yesFairValue({ spot: q.price, strike: om.strike, sigma: sg, tauSeconds: tau, side: om.side });
+          const ask = prev.orders.filter((x) => x.side === 'ask').reduce((m, x) => Math.min(m, x.price), 2);
+          const bid = prev.orders.filter((x) => x.side === 'bid').reduce((m, x) => Math.max(m, x.price), -1);
+          crossed = ask < fair - 0.01 || bid > fair + 0.01;
+        }
+        await apply(om.id, want, minReq.outcome, undefined, ttl, { urgent: false, expiresCap: om.expiry - cfg.stopBeforeExpiry, crossed });
       }
     } catch (e) {
       r.errors.push(`${m.id}: ${errMsg(e)}`);

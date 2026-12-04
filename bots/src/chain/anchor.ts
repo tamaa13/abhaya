@@ -94,6 +94,14 @@ function ataOf(owner: PublicKey, mint: PublicKey): PublicKey {
 const bn = (v: bigint | number) => new BN(v.toString());
 const chunks = <T>(xs: T[], n: number): T[][] => Array.from({ length: Math.ceil(xs.length / n) }, (_, i) => xs.slice(i * n, i * n + n));
 
+/** Market discovery boundaries: +35 s and +70 s past each 10-minute mark (when the keeper lists). */
+export const LISTING_BOUNDARY_OFFSETS_SEC: readonly number[] = [35, 70];
+export function lastListingBoundary(nowMs: number): number {
+  const mark = Math.floor(nowMs / 600_000) * 600_000;
+  const cands = [mark - 600_000, mark].flatMap((m) => LISTING_BOUNDARY_OFFSETS_SEC.map((o) => m + o * 1000)).filter((t) => t <= nowMs);
+  return Math.max(...cands);
+}
+
 export function anchorEngine(o: AnchorEngineOpts): Engine {
   const { conn } = o;
   const anyKey = o.keeper ?? o.mm;
@@ -335,6 +343,8 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
     at: number;
     keys: Map<string, PublicKey>;
     snap?: { at: number; rows: RawAcc[] };
+    /** The listing boundary (ms) a discovery scan was last run or tried for. */
+    boundaryTried?: number;
   }
   type ScanKind = 'markets' | 'users';
   const discovery = new Map<ScanKind, Discovery>();
@@ -364,7 +374,13 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
     let d = discovery.get(kind);
     if (d?.snap && now - d.snap.at < SNAPSHOT_MS) return d.snap.rows;
     let rows: RawAcc[] | null = null;
-    if (!d || now - d.at >= DISCOVERY_MS) {
+    // Listing boundaries (PM, 3 Dec): new 10-minute / hourly books appear right after each 10-minute
+    // mark, so market discovery also runs at +35 s and +70 s past it (new books got their first quotes
+    // up to 2 min late with the 120 s cadence). Public RPC first; via the send RPC only if that fails.
+    const lb = kind === 'markets' ? lastListingBoundary(now) : 0;
+    const boundaryDue = !!d && lb > 0 && d.at < lb && d.boundaryTried !== lb;
+    if (boundaryDue) d!.boundaryTried = lb;
+    if (!d || now - d.at >= DISCOVERY_MS || boundaryDue) {
       const run = async (c: Connection) =>
         (await c.getProgramAccounts(PROGRAM_ID, { commitment: 'confirmed', filters: spec.filters(), ...(spec.dataSlice ? { dataSlice: spec.dataSlice } : {}) })).map((a) => ({
           pubkey: a.pubkey,
@@ -373,8 +389,8 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
       try {
         rows = await run(conn);
       } catch (e) {
-        if (!d && o.sendConn && isTransient(e)) {
-          o.log?.warn('program scan refused by the read RPC at startup: one scan via the send RPC', { kind });
+        if ((!d || boundaryDue) && o.sendConn && isTransient(e)) {
+          o.log?.warn(d ? 'program scan refused by the read RPC at a listing boundary: one scan via the send RPC' : 'program scan refused by the read RPC at startup: one scan via the send RPC', { kind });
           rows = await run(o.sendConn);
         } else if (!d) {
           throw e;
@@ -387,7 +403,7 @@ export function anchorEngine(o: AnchorEngineOpts): Engine {
         }
       }
       if (rows) {
-        d = { at: now, keys: new Map(rows.map((r) => [r.pubkey.toBase58(), r.pubkey])) };
+        d = { at: now, keys: new Map(rows.map((r) => [r.pubkey.toBase58(), r.pubkey])), ...(lb ? { boundaryTried: lb } : {}) };
         discovery.set(kind, d);
       }
     }
