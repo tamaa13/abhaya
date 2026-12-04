@@ -68,9 +68,13 @@ beat("Right trade.", 2.45)
 beat("Wrong wick.", 2.85, gap=0.25, sound="hit")
 sfx.append({"t": r2(t - 0.06), "k": "whoosh"})
 v0 = t
+CAPS = json.load(open(P("captions-plan.json"))) if os.path.exists(P("captions-plan.json")) else {}
 for cid, words_file, phrases, who in VOICES:
     d = cuts[cid]["dur"]
-    clips.append({"id": cid, "at": r2(t), "dur": d, "phrases": phrase_times(cid, words_file, phrases), "who": who})
+    # (v4.3: the clip with its black and white and caption scrims baked in, and the height of its captions:
+    #  film/tools/captionfix.py)
+    cp = CAPS.get(cid)
+    clips.append({"id": cid, "at": r2(t), "dur": d, "phrases": phrase_times(cid, words_file, phrases), "who": who, **({"src": f"{cid}-c", "cap_y": cp["y"]} if cp else {})})
     t += d + 0.1
 scenes.append({"id": "voices", "kind": "voices", "from": r2(v0), "to": r2(t - 0.1)})
 t += 0.03
@@ -540,10 +544,9 @@ def load(f):
 def encode(name, d):
     """the piece's frames (JPEG: full range, BT.601) into standard web video: limited range, BT.709, tagged so (a
     full-range stream is shown stretched by the browser: paper 246 became 255, ink 23 became 8). Two sizes: the frames
-    as rendered, 3840 x 2160 (the final film, large screens); and 2560 x 1440 for a phone or a tablet, which shows the
-    film 2,600 pixels across or less (a browser shrinking 3840 to a phone's 2,080 softens it more than a careful
-    shrink to 2560 does, film/tools/check5.py measures it)"""
-    for suffix, w, crf in (("", 3840, 14), ("@2560", 2560, 15)):
+    as rendered, 3840 x 2160 (the final film, large screens); and 1920 x 1080 for a phone or a tablet, which shows the
+    film 2,600 pixels across or less (v4.3, PM: phone-weight media for the review build; the final render is 3840)"""
+    for suffix, w, crf in (("", 3840, 14), ("@1920", 1920, 17)):
         dst = P("player", "media", f"p5-{name}{suffix}.mp4")
         subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "concat", "-safe", "0", "-i", os.path.join(d, "list.ffconcat"), "-fps_mode", "cfr", "-r", str(FPS),
                         "-vf", f"scale={w}:{w * 9 // 16}:in_range=pc:out_range=tv:in_color_matrix=bt601:out_color_matrix=bt709:flags=lanczos,format=yuv420p",

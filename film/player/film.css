@@ -56,11 +56,13 @@ html, body { margin: 0; height: 100%; background: var(--night); color: #f2f0ea; 
 /* v3 (after Agate's): one line at a time on paper; voices full-bleed; the wall on black; the app as a card */
 .beat { position: absolute; left: 0; right: 0; top: 50%; transform: translateY(-50%); text-align: center; font: 400 88px/1.2 "Apfel", system-ui, sans-serif; letter-spacing: -0.025em; color: var(--ink); white-space: nowrap; }
 .beat .m { display: inline-block; overflow: hidden; vertical-align: top; padding: 0 0.03em 0.27em; margin-bottom: -0.27em; }
-.beat .i { display: inline-block; will-change: transform; }
+.beat .i { display: inline-block; will-change: transform, opacity; }
 .beat .u { text-decoration: underline; text-decoration-thickness: 0.05em; text-underline-offset: 0.17em; }
 .voice { position: absolute; inset: 0; background: #000; overflow: hidden; }
 .voice video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; filter: grayscale(1) contrast(1.08) brightness(1.03); }
-.cap { position: absolute; left: 0; right: 0; top: 50%; transform: translateY(-50%); text-align: center; font: 400 84px/1.2 "Apfel", system-ui, sans-serif; letter-spacing: -0.02em; color: #fff; text-shadow: 0 2px 24px rgba(0, 0, 0, 0.5), 0 0 3px rgba(0, 0, 0, 0.3); white-space: nowrap; }
+.cap { position: absolute; left: 0; right: 0; top: 50%; transform: translateY(-50%); text-align: center; font: 400 84px/1.2 "Apfel", system-ui, sans-serif; letter-spacing: -0.02em; color: #fff; white-space: nowrap; opacity: 0; will-change: transform, opacity; }
+/* v4.3: a clip whose black and white and caption scrims are baked in (film/tools/captionfix.py) is not filtered live */
+.voice.baked video { filter: none; }
 .wc { position: absolute; background: #111; border: 2px solid rgba(255, 255, 255, 0.62); box-shadow: 0 14px 40px rgba(0, 0, 0, 0.55); overflow: hidden; transform-origin: 50% 50%; opacity: 0; }
 .wc img { display: block; width: 100%; height: 100%; object-fit: cover; filter: grayscale(1) contrast(1.06); }
 .wc.h { background: #f4f3ef; padding: 24px 28px; }

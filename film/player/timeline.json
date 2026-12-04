@@ -19280,7 +19280,9 @@
      "text": "in liquidation occur"
     }
    ],
-   "who": "Laura Shin · Unchained · 12 Oct 2025"
+   "who": "Laura Shin · Unchained · 12 Oct 2025",
+   "src": "clip-shin-c",
+   "cap_y": 230
   },
   {
    "id": "clip-qureshi",
@@ -19300,7 +19302,9 @@
      "text": "were liquidated over that time"
     }
    ],
-   "who": "Haseeb Qureshi, Dragonfly · The Chopping Block · 14 Oct 2025"
+   "who": "Haseeb Qureshi, Dragonfly · The Chopping Block · 14 Oct 2025",
+   "src": "clip-qureshi-c",
+   "cap_y": 540
   },
   {
    "id": "clip-turner",
@@ -19320,7 +19324,9 @@
      "text": "in crypto history"
     }
    ],
-   "who": "Coin Bureau · 12 Oct 2025"
+   "who": "Coin Bureau · 12 Oct 2025",
+   "src": "clip-turner-c",
+   "cap_y": 170
   },
   {
    "id": "clip-bambra",
@@ -19332,7 +19338,9 @@
      "text": "It was a mechanical failure."
     }
    ],
-   "who": "Satraj Bambra, Round13 Capital · CoinDesk · 17 Oct 2025"
+   "who": "Satraj Bambra, Round13 Capital · CoinDesk · 17 Oct 2025",
+   "src": "clip-bambra-c",
+   "cap_y": 540
   },
   {
    "id": "clip-bloomberg",
@@ -19348,7 +19356,9 @@
      "text": "extending its recovery"
     }
    ],
-   "who": "Bloomberg Crypto · Bloomberg Television · 21 Oct 2025"
+   "who": "Bloomberg Crypto · Bloomberg Television · 21 Oct 2025",
+   "src": "clip-bloomberg-c",
+   "cap_y": 220
   }
  ],
  "sfx": [

@@ -14,6 +14,28 @@ and the final render use the same sound. No video render until Tama says final.
 Every number comes from the engine and the evidence module (`web/src/lib/evidence/oct10.ts`, the 10 October page);
 `film/CLAIMS.md` gives each on-screen claim its source. `film/CREDITS.md` lists every clip and sound.
 
+## v4.3 (Tama, 4 Dec, on v4.2 at 0:17: "di bagian text yg lu buat kyk nya kurang smooth, salah satu contoh ada yg ketumpang tindih dan nyaru juga") · 1:56
+
+The voices' captions, readable on any footage (film/tools/captionfix.py, measured by film/tools/captions.py):
+- each clip's captions sit at the height nearest the centre where no footage text (a headline, a tweet, a logo, a
+  ticker) is under or around any of its phrases on any frame: Haseeb Qureshi and Satraj Bambra centred; Unchained's
+  tweet card and Bloomberg's studio near the top; Coin Bureau near the top too, its pan over the still Decrypt article
+  held from 2.84 s so the headline stays under the caption, never behind it;
+- under each phrase a feathered local scrim: the footage blurred 5 px and darkened, 35% to 64%, just enough for 7:1
+  on the phrase's worst frame (about 8:1 aimed, so it holds once encoded); across a phrase change it covers both
+  phrases' boxes; the two brightest clips a step darker overall; all baked into the clips with their black and white;
+- each phrase fades and rises in (0.18 s) and fades out into the next (0.12 s), white, no glow. At its worst frame
+  each phrase reads at 7.7:1 to 16.7:1, with no footage text under it.
+
+Smoothness on a phone:
+- opacity and transform only: the lines' words go from grey to ink by opacity, no colour animated; no blurred text
+  shadow; no video filtered live;
+- the clock runs on the display's own time between the sound track's reports (a phone can report them in steps);
+- each video is cued to its first frame once before its cut, and started hidden 0.8 s before it so its decoder is
+  warm. Before, a hidden clip whose first frame is not at 0 s was re-seeked on every frame: 8,896 frames decoded for
+  a 40-frame clip;
+- phones get the product at 1080p (the final render stays 3840).
+
 ## v4.2 (Tama, 4 Dec, on v4.1: "yg kurang animasi kursor nya aja sih sama klik action nya") · 1:56
 
 v4.1's frames and figures, unchanged (no new take), with a cursor drawn over the product: a vector arrow, a pointing

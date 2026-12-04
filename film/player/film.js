@@ -17,8 +17,8 @@
   const DUR = TL.duration;
   const qs = new URLSearchParams(location.search);
   // (v4.1: the product's frames come at 3840 x 2160 and, for a screen that shows the film 2,600 pixels across or less,
-  //  a phone or a tablet, at 2560 x 1440: shrunk once with care rather than by the browser on every frame.
-  //  ?media=full or ?media=small to choose)
+  //  a phone or a tablet, at 1920 x 1080 (v4.3, PM: phone-weight media for the review; 4K stays for the final
+  //  render): shrunk once with care rather than by the browser on every frame. ?media=full or ?media=small to choose)
   const SMALL = qs.get("media") === "small" || (qs.get("media") !== "full" && Math.max(screen.width, screen.height) * devicePixelRatio <= 2600);
   const stage = document.getElementById("stage");
   const audio = document.getElementById("track");
@@ -81,7 +81,8 @@
       ws.forEach((w, i) => {
         const u = out3(ramp(t, w.at, w.at + 0.6));
         w.i.style.transform = `translateY(${(1 - u) * 1.05}em)`;
-        w.i.style.color = `rgba(23,23,26,${0.26 + 0.74 * u})`;
+        // (v4.3: grey to ink as opacity, not colour: opacity and transform only, nothing repainted per frame)
+        w.i.style.opacity = 0.26 + 0.74 * u;
       });
     }, 4);
     L.style.background = PAPER;
@@ -99,21 +100,30 @@
   }
 
   // ── the voices: full-bleed, black and white, the words as they are said, centred ────────────────────────────────────
+  // v4.3 (PM, 4 Dec): each clip's captions at the height where no footage text is under them (film/tools/
+  // captionfix.py: its black and white, and a feathered scrim under each phrase, baked into the clip, so nothing is
+  // filtered live); each phrase fades and rises in and fades out (opacity and transform only), white, no glow
   TL.clips.forEach((c) => {
     const a = c.at, b = c.at + c.dur;
     const L = layer(a, b, (t) => {
       const u = t - a;
-      let k = 0;
-      c.phrases.forEach((p, i) => { if (u >= p.t) k = i; });
-      if (cap.dataset.k !== String(k)) {
-        cap.dataset.k = String(k);
-        cap.textContent = c.phrases[k].text;
-      }
+      caps.forEach((e, i) => {
+        const p = c.phrases[i], next = c.phrases[i + 1];
+        const vin = out3(ramp(u, p.t, p.t + 0.18));
+        const vout = next ? 1 - ramp(u, next.t - 0.08, next.t + 0.04) : 1;
+        e.style.opacity = Math.max(0, vin * vout);
+        e.style.transform = `translateY(calc(-50% + ${(1 - vin) * 0.16}em))`;
+      });
     }, 3);
     L.style.opacity = 1;
-    const box = el("div", "voice", L);
-    use(video(box, c.id), a, b, 0);
-    const cap = el("div", "cap", L);
+    const box = el("div", "voice" + (c.src ? " baked" : ""), L);
+    use(video(box, c.src || c.id), a, b, 0);
+    const caps = c.phrases.map((p) => {
+      const e = el("div", "cap", L);
+      e.textContent = p.text;
+      if (c.cap_y) e.style.top = `${c.cap_y}px`;
+      return e;
+    });
   });
 
   // ── the wall: cards drop onto black, faster and faster, into a dense collage; then black ───────────────────────────
@@ -280,7 +290,7 @@
       if (!slots[g.key]) {
         const e = el("div", "slot", card);
         const cam = el("div", "cam", e);
-        const v = video(cam, g.src + (s.rec && s.rec[0] === 3840 && SMALL ? "@2560" : ""));
+        const v = video(cam, g.src + (s.rec && s.rec[0] === 3840 && SMALL ? "@1920" : ""));
         // (the recording's own pixel size: v4's 2560 x 1440, v4.1's 3840 x 2160 frames rendered by Chrome)
         if (s.rec) for (const x of [cam, v]) Object.assign(x.style, { width: `${s.rec[0]}px`, height: `${s.rec[1]}px` });
         slots[g.key] = { e, cam, v, on: 0 };
@@ -360,7 +370,23 @@
   const fmt = (x) => `${Math.floor(x / 60)}:${String(Math.floor(x % 60)).padStart(2, "0")}`;
   let paused = true;
   let tHold = Number(qs.get("t") || 0);
-  const now = () => (paused ? tHold : audio.currentTime);
+  // v4.3: the clock. The film runs on its sound track's time, but a phone's browser can report that time in coarse
+  // steps, and everything drawn from it then moves in steps. So between reports the time runs on the display's own
+  // clock, pulled 5% a frame toward the sound's, and snapped to it after a seek, a stall or a jump of over 80 ms
+  let clockA = 0, clockP = 0;
+  const now = () => {
+    if (paused) return tHold;
+    const a = audio.currentTime, p = performance.now();
+    const ext = clockA + (p - clockP) / 1000;
+    if (!clockP || Math.abs(a - ext) > 0.08) {
+      clockA = a;
+      clockP = p;
+      return a;
+    }
+    clockA = ext + (a - ext) * 0.05;
+    clockP = p;
+    return clockA;
+  };
   function render(t) {
     for (const L of layers) {
       const on = t >= L.a && t < L.b;
@@ -373,7 +399,18 @@
         if (!v.paused) v.pause();
         // (waiting: already at the next stretch's first frame, so the cut to it is instant)
         const next = list.filter((x) => x.a > t).sort((p, q) => p.a - q.a)[0];
-        if (next && v.readyState > 0 && Math.abs(v.currentTime - next.seek) > 0.02) v.currentTime = next.seek;
+        // (once per cut: a video whose first frame is not at exactly 0 s never reaches it, and seeking it again on
+        //  every frame kept a hidden clip decoding the whole time, 8,896 frames of a 40-frame clip in v4.2)
+        if (next && v.readyState > 0 && v.dataset.cued !== String(next.a) && Math.abs(v.currentTime - next.seek) > 0.02) {
+          v.dataset.cued = String(next.a);
+          v.currentTime = next.seek;
+        }
+        // (v4.3: a video that has not played yet starts slowly on a phone: 0.8 s before its cut it is started, hidden,
+        //  and wound back to its first frame, so its decoder is warm when it comes on)
+        if (next && !paused && next.a - t < 0.8 && v.dataset.primed !== String(next.a)) {
+          v.dataset.primed = String(next.a);
+          v.play().then(() => { v.pause(); v.currentTime = next.seek; }).catch(() => {});
+        }
         continue;
       }
       const want = clamp(t - cur.a + cur.seek, 0, (v.duration || 99) - 0.05);
