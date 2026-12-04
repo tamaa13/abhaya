@@ -851,3 +851,26 @@ test('at the hour, new hourly books get their first quotes before new 10-minute 
   const hourly = new Set(ms.filter((m) => m.expiry === t0 + 3555).map((m) => m.id));
   assert.deepEqual(order.slice(0, 3).map((id) => hourly.has(id)), [true, true, true], order.join(','));
 });
+
+test('Protect rungs in their last 15 min keep the normal treatment (4 Dec 08:00Z rollover overload); hourly and 10-minute books get the near one', async () => {
+  const { simEngine } = await import('../src/chain/sim.ts');
+  const { mmTick, newMmState } = await import('../src/mm/tick.ts');
+  const quiet = { debug() {}, info() {}, warn() {}, error() {} };
+  const t0 = Date.UTC(2026, 11, 4, 7, 50) / 1000;
+  const T = t0 + 590; // the daily/weekly expiry, just under 10 min away
+  const sim = simEngine({ now: () => t0 });
+  await sim.createOutcomeMarkets([
+    ...[64.8, 63.8].map((k) => ({ asset: 'SOL' as const, side: 'below' as const, strike: k, expiry: T, series: 'protect-weekly' as const })),
+    { asset: 'SOL', side: 'above', strike: 67.5, expiry: T, series: 'predict-hourly' },
+    { asset: 'SOL', side: 'above', strike: 67.6, expiry: T, series: 'demo-10m' },
+  ]);
+  const ms = (await sim.listMarkets()).filter((m) => m.kind === 'outcome');
+  const prices = { get: async (a: 'SOL' | 'BTC') => ({ price: a === 'SOL' ? 67.5 : 51000, conf: 0.01, publishTime: t0, source: 'sponsored' as const }) };
+  const r = await mmTick({ engine: sim, prices, log: quiet, assets: ['SOL'] as const, clock: () => t0, quoteTtlSec: { perp: 180, outcome: 1200, near: 150 } }, newMmState(), t0, ms);
+  assert.equal(r.repricedAtSend, 2, 'only the hourly and the 10-minute book are priced at send');
+  for (const m of ms) {
+    const exp = sim.quoteExpiry(m.id)!;
+    if (m.series.startsWith('protect')) assert.equal(exp, T - 120, 'Protect: normal life, capped at T - 2 min');
+    else assert.ok(exp <= t0 + 150, `${m.series}: the 150 s near life`);
+  }
+});
