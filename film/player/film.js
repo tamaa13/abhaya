@@ -1,10 +1,14 @@
 /*
- * Abhaya: the film (v2). One clock: the soundtrack's own time while it plays, the scrubber's while paused; every scene
- * is a pure function of that time. The look is the app's own (abhayafi.vercel.app): paper and ink, thin candles (up
- * hollow, down filled, red and green only for direction), the dashed liquidation line, mono labels, hairline cards.
- * The order is Canary Court's: the line, the voices, the wall, the problem, "so we put...", the mechanism, "here it
- * is, live", the captures, the proof, three numbers, "Built on...", the end card.
- * Scenes, lines, clips, shots and their zooms: timeline.json (shared with film/audio/score.py). Figures: data.json.
+ * Abhaya: the film (v3). Tama, 4 Dec: make it like Agate's pitch film; only the sound differs, and the palette and
+ * type are the app's (abhayafi.vercel.app): paper and ink, Apfel, red and green only for direction.
+ * Agate's order, with ours in it: one line at a time on plain paper, its words rising into place (the last a beat
+ * later, one word underlined); the voices full-bleed in black and white, short phrases centred on the speech; the
+ * wall on black, then black; the night on the app's chart; the problem in four lines; the mark alone; the live app as
+ * a card that grows to fill the frame and a camera that moves into it, no captions; the proof; "Built on Solana."; the
+ * end card.
+ * One clock: the soundtrack's own time while it plays, the scrubber's while paused; every scene is a pure function of
+ * that time. Scenes, voices, wall, the product's pieces and camera: timeline.json (written by film/tools/timeline3.py,
+ * shared with film/audio/score.py). Figures: data.json.
  * Review: space play/pause, arrows step 1 s (shift 5 s), C the cue list; ?t=SECONDS opens paused there.
  */
 (async () => {
@@ -20,8 +24,8 @@
   const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
   const lerp = (a, b, u) => a + (b - a) * u;
   const ease = (u) => ((u = clamp(u)) < 0.5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2);
+  const out3 = (u) => 1 - Math.pow(1 - clamp(u), 3);
   const ramp = (t, a, b) => clamp((t - a) / (b - a));
-  const inout = (t, a, b, f = 0.35) => clamp(Math.min((t - a) / f, (b - t) / f));
   const el = (tag, cls, parent, html) => {
     const e = document.createElement(tag);
     if (cls) e.className = cls;
@@ -37,43 +41,97 @@
   };
   const place = (e, css) => Object.assign(e.style, { position: "absolute", ...css });
   const money = (v) => (v < 0 ? "−$" : "$") + Math.abs(v).toFixed(2);
+  const scenes = (kind) => TL.scenes.filter((s) => s.kind === kind);
   const scene = (id) => TL.scenes.find((s) => s.id === id);
-  const MARK = '<svg viewBox="0 0 10 18" fill="currentColor"><rect x="4.25" y="0" width="1.5" height="18"/><rect x="0.75" y="4.5" width="8.5" height="9"/></svg>';
+  const MARK = '<svg viewBox="0 0 10 18" fill="currentColor" aria-hidden="true"><rect x="4.25" y="0" width="1.5" height="18"/><rect x="0.75" y="4.5" width="8.5" height="9"/></svg>';
   const layers = [];
-  const layer = (a, b, draw) => {
+  const layer = (a, b, draw, z = 0) => {
     const e = el("div", "layer");
+    e.style.zIndex = z;
     layers.push({ a, b, e, draw });
     return e;
   };
-  /** narrative lines, one at a time: each fades out before the next fades in (never two on screen) */
-  const lines = (s, { top = 470, cls = "line center", until } = {}) => {
-    (s.lines || []).forEach((ln, i) => {
-      const end = (i + 1 < s.lines.length ? s.lines[i + 1].t : until ?? s.to) - 0.12;
-      const L = layer(ln.t, end, (t, l) => (l.style.opacity = inout(t, ln.t, end, 0.28)));
-      const e = el("div", cls, L);
-      e.textContent = ln.text;
-      e.style.top = top + "px";
-    });
+  const linear = (t, pts) => {
+    for (let i = 1; i < pts.length; i++) if (t <= pts[i][0]) return lerp(pts[i - 1][1], pts[i][1], ramp(t, pts[i - 1][0], pts[i][0]));
+    return pts[pts.length - 1][1];
   };
-  const videos = [];
-  const video = (parent, src, a, b, seek = 0) => {
+  // videos: one element per file (two for the product recording, so one can wait at its next cut while the other
+  // plays); each is used over one or more stretches of the film, [a, b) seconds, starting `seek` seconds in
+  const vids = new Map();
+  const video = (parent, src) => {
     const v = el("video", "", parent);
     v.src = `media/${src}.mp4`;
     v.muted = true;
     v.playsInline = true;
     v.setAttribute("playsinline", "");
     v.preload = "auto";
-    videos.push({ v, a, b, seek });
+    vids.set(v, []);
     return v;
   };
-  const piecewise = (t, pts) => {
-    for (let i = 1; i < pts.length; i++) if (t <= pts[i][0]) return lerp(pts[i - 1][1], pts[i][1], ease(ramp(t, pts[i - 1][0], pts[i][0])));
-    return pts[pts.length - 1][1];
-  };
-  const linear = (t, pts) => {
-    for (let i = 1; i < pts.length; i++) if (t <= pts[i][0]) return lerp(pts[i - 1][1], pts[i][1], ramp(t, pts[i - 1][0], pts[i][0]));
-    return pts[pts.length - 1][1];
-  };
+  const use = (v, a, b, seek) => vids.get(v).push({ a, b, seek });
+
+  // ── a line on paper: the words rise into place behind a mask, grey to ink; the last `late` of them a beat later ─────
+  for (const s of scenes("beat")) {
+    const L = layer(s.from, s.to, (t, l) => {
+      l.style.opacity = 1 - ramp(t, s.to - 0.12, s.to);
+      ws.forEach((w, i) => {
+        const u = out3(ramp(t, w.at, w.at + 0.6));
+        w.i.style.transform = `translateY(${(1 - u) * 1.05}em)`;
+        w.i.style.color = `rgba(23,23,26,${0.26 + 0.74 * u})`;
+      });
+    }, 2);
+    L.style.background = PAPER;
+    const line = el("div", "beat", L);
+    const words = s.text.split(" ");
+    const ws = words.map((word, i) => {
+      const m = el("span", "m", line);
+      const inner = el("span", "i" + (s.under && word.replace(/[^\w’']/g, "") === s.under ? " u" : ""), m);
+      inner.textContent = word;
+      if (i < words.length - 1) line.appendChild(document.createTextNode(" "));
+      const late = i >= words.length - (s.late ?? 1);
+      return { i: inner, at: s.from + (late ? 0.42 + 0.06 * (i - (words.length - (s.late ?? 1))) : 0.03 * i) };
+    });
+  }
+
+  // ── the voices: full-bleed, black and white, the words as they are said, centred ────────────────────────────────────
+  TL.clips.forEach((c) => {
+    const a = c.at, b = c.at + c.dur;
+    const L = layer(a, b, (t) => {
+      const u = t - a;
+      let k = 0;
+      c.phrases.forEach((p, i) => { if (u >= p.t) k = i; });
+      if (cap.dataset.k !== String(k)) {
+        cap.dataset.k = String(k);
+        cap.textContent = c.phrases[k].text;
+      }
+    }, 3);
+    L.style.opacity = 1;
+    const box = el("div", "voice", L);
+    use(video(box, c.id), a, b, 0);
+    const cap = el("div", "cap", L);
+  });
+
+  // ── the wall: cards drop onto black, faster and faster, into a dense collage; then black ───────────────────────────
+  for (const s of scenes("wall")) {
+    const cards = [];
+    const L = layer(s.from, s.to, (t) => {
+      cards.forEach(({ e, c }) => {
+        const u = out3(ramp(t, c.at, c.at + 0.24));
+        e.style.opacity = t < c.at ? 0 : 0.2 + 0.8 * u;
+        e.style.transform = `rotate(${c.rot}deg) scale(${lerp(1.16, 1, u)})`;
+      });
+    }, 3);
+    L.style.opacity = 1;
+    L.style.background = "#000";
+    s.cards.forEach((c) => {
+      const e = el("div", "wc" + (c.h ? " h" : ""), L);
+      place(e, { left: c.x + "px", top: c.y + "px", width: c.w + "px", height: Math.round(c.w * 9 / 16) + "px" });
+      if (c.img) el("img", "", e).src = `media/${c.img}`;
+      else e.innerHTML = `<b>${c.h}</b><span>${c.o}</span>`;
+      cards.push({ e, c });
+    });
+  }
+  for (const s of scenes("black")) layer(s.from, s.to, () => {}, 3).style.cssText += ";opacity:1;background:#000";
 
   // ── the app's chart: thin candles, a faint grid with mono prices on the right, dashed levels with mono labels ──────
   function chart(parent, { m0, m1, lo, hi, x0 = 140, x1 = 1660, y0 = 300, y1 = 900, step = 5, levels = [] }) {
@@ -86,305 +144,162 @@
     }
     const lv = levels.map((l) => {
       const g = svg("g", {}, root);
-      const ln = svg("line", { x1: x0, x2: x1, y1: Y(l.p), y2: Y(l.p), stroke: INK, "stroke-width": 1.6, "stroke-dasharray": l.dash ? "7 6" : "none" }, g);
-      const tx = svg("text", { x: x0, y: Y(l.p) - 12, "font-family": "ui-monospace, Menlo, monospace", "font-size": 20, "letter-spacing": "1.2", fill: "rgba(23,23,26,.72)" }, g);
-      tx.textContent = l.label;
-      return { g, ln, tx, l };
+      svg("line", { x1: x0, x2: x1, y1: Y(l.p), y2: Y(l.p), stroke: INK, "stroke-width": 1.6, "stroke-dasharray": "7 6" }, g);
+      svg("text", { x: x0, y: Y(l.p) - 12, "font-family": "ui-monospace, Menlo, monospace", "font-size": 20, "letter-spacing": "1.2", fill: "rgba(23,23,26,.72)" }, g).textContent = l.label;
+      return g;
     });
     const w = Math.max(2, ((x1 - x0) / (m1 - m0)) * 0.6);
     const candles = [];
     for (const [m, o, h, l, c] of D.bars) {
       if (m < m0 || m > m1) continue;
       const g = svg("g", { opacity: 0 }, root);
-      const down = c < o;
-      const col = down ? DOWN : UP;
+      const col = c < o ? DOWN : UP;
       svg("line", { x1: X(m), x2: X(m), y1: Y(h), y2: Y(l), stroke: col, "stroke-width": 1.2 }, g);
-      svg("rect", { x: X(m) - w / 2, y: Y(Math.max(o, c)), width: w, height: Math.max(1.2, Math.abs(Y(o) - Y(c))), fill: down ? col : PAPER, stroke: col, "stroke-width": 1.2 }, g);
+      svg("rect", { x: X(m) - w / 2, y: Y(Math.max(o, c)), width: w, height: Math.max(1.2, Math.abs(Y(o) - Y(c))), fill: c < o ? col : PAPER, stroke: col, "stroke-width": 1.2 }, g);
       candles.push({ m, c, g });
     }
-    const last = (mt) => candles.filter((k) => k.m <= mt).pop();
-    return { root, X, Y, lv, show: (mt) => candles.forEach((k) => k.g.setAttribute("opacity", k.m <= mt ? 1 : 0)), last };
+    return { X, Y, lv, show: (mt) => candles.forEach((k) => k.g.setAttribute("opacity", k.m <= mt ? 1 : 0)), last: (mt) => candles.filter((k) => k.m <= mt).pop() };
   }
   /** the Trade screen's head: a mono label and the price, large */
-  const head = (parent, label, left = 140, top = 120) => {
+  const head = (parent, label) => {
     const h = el("div", "", parent);
-    place(h, { left: left + "px", top: top + "px" });
+    place(h, { left: "140px", top: "120px" });
     el("div", "label", h, label);
     const n = el("div", "num", h);
     n.style.cssText = "font-size:104px;font-weight:700;letter-spacing:-0.05em;margin-top:10px";
     return n;
   };
+  const tag = (parent, text, x, y) => {
+    const e = el("div", "label", parent, text);
+    place(e, { left: x + "px", top: y + "px", color: INK });
+    return e;
+  };
 
-  // ── 0:00 the line, on paper, over the hero's motif ───────────────────────────────────────────────────────────────
-  {
-    const s = scene("hook");
-    const L = layer(0, s.to + 0.2, (t, l) => {
-      l.style.opacity = inout(t, -1, s.to + 0.2, 0.25);
-      const p = linear(t, [[0.2, w.open], [1.6, w.low], [2.8, w.close]]);
-      const lowSoFar = Math.min(w.open, linear(Math.min(t, 1.6), [[0.2, w.open], [1.6, w.low]]));
-      const top = Math.max(w.open, p), bot = Math.min(w.open, p);
-      body.setAttribute("y", Y(top));
-      body.setAttribute("height", Math.max(1.5, Y(bot) - Y(top)));
-      wick.setAttribute("y2", Y(lowSoFar));
-    });
-    const w = D.bare.wick;
-    const lo = 192.4, hi = 200.4;
-    const Y = (p) => 620 + ((hi - p) / (hi - lo)) * 300;
-    const root = svg("svg", { viewBox: "0 0 1920 1080", width: 1920, height: 1080, style: "position:absolute;inset:0" }, L);
-    // the minutes before it, as on the chart, then the one whose wick goes through the line
-    const before = D.bars.filter((b) => b[0] >= D.bare.minute - 6 && b[0] < D.bare.minute);
-    before.forEach(([, o, h, l, c], i) => {
-      const x = 860 + i * 26, down = c < o, col = down ? DOWN : UP;
-      svg("line", { x1: x, x2: x, y1: Y(Math.min(h, hi)), y2: Y(Math.max(l, lo)), stroke: col, "stroke-width": 1.3 }, root);
-      svg("rect", { x: x - 7, y: Y(Math.min(Math.max(o, c), hi)), width: 14, height: Math.max(1.3, Math.abs(Y(o) - Y(c))), fill: down ? col : PAPER, stroke: col, "stroke-width": 1.3 }, root);
-    });
-    svg("line", { x1: 560, x2: 1360, y1: Y(D.bare.liquidation), y2: Y(D.bare.liquidation), stroke: INK, "stroke-width": 1.6, "stroke-dasharray": "7 6" }, root);
-    svg("text", { x: 560, y: Y(D.bare.liquidation) - 12, "font-family": "ui-monospace, Menlo, monospace", "font-size": 20, "letter-spacing": "1.2", fill: "rgba(23,23,26,.72)" }, root).textContent = `LIQ. 10X LONG ${D.bare.liquidation.toFixed(2)}`;
-    const cx = 860 + before.length * 26;
-    const wick = svg("line", { x1: cx, x2: cx, y1: Y(w.open), stroke: DOWN, "stroke-width": 1.6 }, root);
-    const body = svg("rect", { x: cx - 7, width: 14, fill: DOWN, stroke: DOWN, "stroke-width": 1.3 }, root);
-    lines(s, { top: 300 });
+  // ── the night: liquidated at 20:59, back above by 21:30 ────────────────────────────────────────────────────────────
+  for (const s of scenes("night")) {
+    const mOf = (t) => linear(t, [[s.from, 0], [s.keys.liq, D.bare.minute], [s.keys.back, D.back.minute], [s.to, 106]]);
+    const L = layer(s.from, s.to, (t, l) => {
+      l.style.opacity = 1 - ramp(t, s.to - 0.2, s.to);
+      const m = mOf(t);
+      ch.show(m);
+      const k = ch.last(m);
+      if (k) price.textContent = k.c.toFixed(2);
+      gone.style.opacity = ramp(t, s.keys.liq, s.keys.liq + 0.25);
+      back.style.opacity = ramp(t, s.keys.back, s.keys.back + 0.25);
+    }, 2);
+    L.style.background = PAPER;
+    const price = head(L, "SOL/USD · 10 OCT 2025 · ONE-MINUTE CANDLES, UTC");
+    const ch = chart(L, { m0: 0, m1: 106, lo: 174, hi: 210, y0: 330, y1: 940, levels: [{ p: D.bare.liquidation, label: `LIQ. 10X LONG ${D.bare.liquidation.toFixed(2)}` }] });
+    const gone = tag(L, `LIQUIDATED · $${D.bare.liquidation.toFixed(2)} · ${D.bare.time} UTC`, ch.X(D.bare.minute) + 16, ch.Y(D.bare.liquidation) + 16);
+    const backBar = D.bars.find((b) => b[0] === D.back.minute);
+    const back = tag(L, `BACK ABOVE BY ${D.back.time}`, ch.X(D.back.minute) + 16, ch.Y(Math.max(backBar ? backBar[2] : D.back.close, D.bare.liquidation)) - 56);
   }
 
-  // ── 0:05 the voices: each with its own sound (in the track), the exact words, who said it ────────────────────────
-  TL.clips.forEach((c, i) => {
-    const a = c.at - 0.12, b = c.at + c.dur + 0.12;
-    const L = layer(a, b, (t, l) => (l.style.opacity = inout(t, a, b, 0.1)));
-    const box = el("div", "clip", L);
-    place(box, { left: "320px", top: "90px", width: "1280px", height: "720px", border: "1px solid rgba(23,23,26,.2)" });
-    video(box, c.id, c.at, c.at + c.dur);
-    const words = el("div", "", L, `<div class="quote">${c.caption}</div><div class="label" style="margin-top:14px">${c.who}</div>`);
-    place(words, { left: "320px", right: "320px", top: "850px" });
-  });
+  // ── the mark, alone ────────────────────────────────────────────────────────────────────────────────────────────────
+  for (const s of scenes("mark")) {
+    const L = layer(s.from, s.to, (t) => {
+      const u = out3(ramp(t, s.from, s.from + 0.35));
+      const v = ease(ramp(t, s.to - 0.42, s.to));
+      m.style.opacity = u * (1 - v);
+      m.style.transform = `translate(-50%, -50%) scale(${lerp(0.94, 1, u) * lerp(1, 0.5, v)})`;
+    }, 2);
+    L.style.cssText += ";opacity:1;background:" + PAPER;
+    const m = el("div", "", L, MARK);
+    place(m, { left: "50%", top: "50%", height: "300px", color: INK });
+    m.firstChild.style.height = "300px";
+  }
 
-  // ── the wall, muted: nine cells ──────────────────────────────────────────────────────────────────────────────────
-  {
-    const s = scene("wall");
-    const cells = [];
-    const L = layer(s.from - 0.1, s.to + 0.15, (t, l) => {
-      l.style.opacity = inout(t, s.from - 0.1, s.to + 0.15, 0.12);
-      cells.forEach((c, i) => (c.style.opacity = ramp(t, s.from + i * 0.12, s.from + i * 0.12 + 0.2)));
-    });
-    const W = 520, H = 292, gx = 36, gy = 36, x0 = (1920 - 3 * W - 2 * gx) / 2, y0 = (1080 - 3 * H - 2 * gy) / 2;
-    TL.wall.forEach((it, i) => {
-      const c = el("div", it.v ? "clip" : "card", L);
-      place(c, { left: x0 + (i % 3) * (W + gx) + "px", top: y0 + Math.floor(i / 3) * (H + gy) + "px", width: W + "px", height: H + "px", padding: it.v ? "0" : "28px 30px", border: "1px solid rgba(23,23,26,.2)" });
-      if (it.v) video(c, it.v, s.from, s.to + 0.2, it.seek || 0);
-      else c.innerHTML = `<b style="font-size:31px">${it.h}</b><span class="label">${it.o}</span>`;
-      cells.push(c);
+  // ── the product: the live app as a card that grows to fill the frame, then the camera ──────────────────────────────
+  for (const s of scenes("product")) {
+    const segs = s.segs;
+    const slots = {};
+    const L = layer(s.from, s.to, (t) => {
+      const f = ease(ramp(t, s.from, s.from + 2.0));
+      card.style.opacity = ramp(t, s.from, s.from + 0.5);
+      card.style.transform = `scale(${lerp(0.46, 1, f)})`;
+      card.style.borderRadius = `${lerp(40, 0, f)}px`;
+      card.style.boxShadow = f < 1 ? `0 ${lerp(50, 0, f)}px ${lerp(140, 0, f)}px rgba(23,23,26,${lerp(0.2, 0, f)})` : "none";
+      for (const k in slots) slots[k].on = 0;
+      segs.forEach((g, i) => {
+        if (t < g.a || t >= g.b + 0.001) return;
+        const sl = slots[g.key];
+        const o = i === 0 ? 1 : ramp(t, g.a, g.a + 0.3);
+        sl.on = Math.max(sl.on, o);
+        sl.e.style.zIndex = i + 1;
+        // the camera: keyframes [u, x, y, zoom] (u: seconds into the recording; x, y: the page point it centres, in the
+        // page's 1280 x 720 CSS pixels), eased between; never past the recording's edges
+        const u = g.in + (t - g.a);
+        const K = g.cam;
+        let p = K[0], q = K[0], e = 0;
+        for (let j = 1; j < K.length; j++) if (u >= K[j - 1][0]) { p = K[j - 1]; q = K[j]; e = ease(ramp(u, p[0], q[0])); }
+        const z = Math.exp(lerp(Math.log(p[3]), Math.log(q[3]), e));
+        const x = lerp(p[1], q[1], e) * 1.5, y = lerp(p[2], q[2], e) * 1.5;
+        const tx = clamp(960 - x * z, 1920 - 1920 * z, 0), ty = clamp(540 - y * z, 1080 - 1080 * z, 0);
+        sl.cam.style.transform = `translate(${tx}px, ${ty}px) scale(${z})`;
+      });
+      for (const k in slots) slots[k].e.style.opacity = slots[k].on;
+    }, 2);
+    L.style.opacity = 1;
+    L.style.background = PAPER;
+    const card = el("div", "card3", L);
+    segs.forEach((g) => {
+      g.key = g.src + ":" + g.player;
+      if (!slots[g.key]) {
+        const e = el("div", "slot", card);
+        const cam = el("div", "cam", e);
+        slots[g.key] = { e, cam, v: video(cam, g.src), on: 0 };
+      }
+      use(slots[g.key].v, g.a, g.b, g.in);
     });
   }
 
-  // ── the night, on the app's chart ────────────────────────────────────────────────────────────────────────────────
-  {
-    const s = scene("night");
-    let ch, price;
-    const mOf = (t) => linear(t, [[s.from, 0], [s.from + 2.6, D.bare.minute], [s.from + 5.6, D.back.minute], [s.to, 106]]);
-    const L = layer(s.from - 0.1, s.to + 3.4, (t, l) => {
-      l.style.opacity = inout(t, s.from - 0.1, s.to + 3.4, 0.25);
-      const m = mOf(Math.min(t, s.to));
+  // ── the proof: the same night, with 12-hour protection, to 23:40 ──────────────────────────────────────────────────
+  for (const s of scenes("proof")) {
+    const L = layer(s.from, s.to, (t, l) => {
+      l.style.opacity = ramp(t, s.from, s.from + 0.35) * (1 - ramp(t, s.to - 0.2, s.to));
+      const m = linear(t, [[s.from + 0.3, 5], [s.keys.result - 0.3, D.end.minute]]);
       ch.show(m);
       const k = ch.last(m);
       if (k) price.textContent = k.c.toFixed(2);
       gone.style.opacity = m >= D.bare.minute ? 1 : 0;
-      dim.style.opacity = ramp(t, s.to, s.to + 0.4) * 0.86;
-    });
-    price = head(L, "SOL/USD · 10 OCT 2025 · ONE-MINUTE CANDLES, UTC");
-    ch = chart(L, { m0: 0, m1: 106, lo: 174, hi: 210, y0: 330, y1: 940, levels: [{ p: D.bare.liquidation, dash: true, label: `LIQ. 10X LONG, WITHOUT PROTECTION ${D.bare.liquidation.toFixed(2)}` }] });
-    const gone = el("div", "label", L, `LIQUIDATED ${D.bare.time} UTC`);
-    place(gone, { left: ch.X(D.bare.minute) + 14 + "px", top: ch.Y(D.bare.liquidation) + 14 + "px", color: INK });
-    const dim = el("div", "", L);
-    place(dim, { inset: 0, background: PAPER, opacity: 0 });
-    lines(s, { top: 150, cls: "line right" });
-  }
-
-  // ── the problem, then what we did ─────────────────────────────────────────────────────────────────────────────────
-  for (const id of ["problem", "answer", "live"]) {
-    const s = scene(id);
-    if (s) lines(s, { top: 470 });
-  }
-
-  // ── the name ─────────────────────────────────────────────────────────────────────────────────────────────────────
-  {
-    const s = scene("brand");
-    const L = layer(s.from, s.to + 0.2, (t, l) => {
-      l.style.opacity = inout(t, s.from, s.to + 0.2, 0.3);
-      name.style.opacity = ramp(t, s.from + 0.15, s.from + 0.6);
-      name.style.transform = `translateY(${lerp(16, 0, ease(ramp(t, s.from + 0.15, s.from + 0.8)))}px)`;
-      tag.style.opacity = ramp(t, s.from + 1.6, s.from + 2.2);
-    });
-    const name = el("div", "mark", L, `${MARK}Abhaya.`);
-    place(name, { left: 0, right: 0, top: "330px", justifyContent: "center", width: "100%", fontSize: "170px" });
-    const tag = el("div", "line center", L, "Perps that don’t get liquidated by a sudden wick.");
-    tag.style.top = "600px";
-    tag.style.fontSize = "76px";
-  }
-
-  // ── the mechanism: one margin account; the liquidation line moves; another venue can't; bids can vanish ─────────
-  {
-    const s = scene("mechanism");
-    const k = s.keys; // { protect, move, moved, venue, pull }
-    let ch;
-    const L = layer(s.from, s.to + 0.2, (t, l) => {
-      l.style.opacity = inout(t, s.from, s.to + 0.2, 0.3);
-      prot.style.opacity = ramp(t, k.protect, k.protect + 0.5);
-      const v = t < k.move ? D.bare.liquidation : lerp(D.bare.liquidation, D.protection.liquidation, ease(ramp(t, k.move, k.moved)));
-      liq.textContent = v.toFixed(2);
-      const ln = ch.lv[0];
-      const y = ch.Y(v);
-      ln.ln.setAttribute("y1", y);
-      ln.ln.setAttribute("y2", y);
-      ln.tx.setAttribute("y", y - 12);
-      ln.tx.textContent = `LIQ. ${v.toFixed(2)}`;
-      cost.style.opacity = ramp(t, k.moved + 0.2, k.moved + 0.7);
-      venue.style.opacity = inout(t, k.venue, k.pull - 0.2, 0.4);
-      book.style.opacity = ramp(t, k.pull - 0.2, k.pull + 0.3);
-      bids.forEach((r, i) => (r.style.opacity = 1 - ramp(t, k.pull + 1.0 + i * 0.03, k.pull + 1.25 + i * 0.03)));
-      pulled.style.opacity = ramp(t, k.pull + 1.3, k.pull + 1.7);
-    });
-    const acct = el("div", "acct", L);
-    place(acct, { left: "140px", top: "300px", width: "760px", height: "560px" });
-    el("div", "label", acct, "MARGIN ACCOUNT").style.cssText = "position:absolute;left:36px;top:30px";
-    const perp = el("div", "row", acct, `<span class="label">PERP</span>SOL long · 10x · ${D.order.size} SOL`);
-    perp.style.top = "100px";
-    const prot = el("div", "row", acct, `<span class="label">+ PROTECTION</span>${D.protection.contracts} × SOL ${D.protection.side} ${D.protection.strike.toFixed(2)}`);
-    prot.style.top = "250px";
-    const bottom = el("div", "", acct);
-    place(bottom, { left: "36px", bottom: "30px" });
-    el("div", "label", bottom, "LIQUIDATION PRICE");
-    const liq = el("div", "num", bottom);
-    liq.style.cssText = "font-size:84px;font-weight:700;letter-spacing:-0.045em;margin-top:8px";
-    const cost = el("div", "label", acct, `FOR $${D.protection.cost.toFixed(2)}`);
-    place(cost, { right: "36px", bottom: "44px", color: INK, fontSize: "26px" });
-    ch = chart(L, { m0: 0, m1: 106, lo: 158, hi: 210, x0: 1000, x1: 1700, y0: 300, y1: 860, step: 10, levels: [{ p: D.bare.liquidation, dash: true, label: "" }] });
-    ch.show(106);
-    const venue = el("div", "acct", L, `<div class="label" style="position:absolute;left:30px;top:24px">ANOTHER VENUE</div><div class="row" style="top:76px;left:30px">A hedge there · not in this account</div>`);
-    place(venue, { left: "140px", top: "880px", width: "760px", height: "150px", borderStyle: "dashed" });
-    const book = el("div", "acct", L);
-    place(book, { left: "140px", top: "880px", width: "760px", height: "150px" });
-    el("div", "label", book, `ITS BOOK · SOL ${D.protection.side.toUpperCase()} ${D.protection.strike.toFixed(2)} · BIDS`).style.cssText = "position:absolute;left:30px;top:22px";
-    const bids = [...Array(6)].map((_, i) => {
-      const r = el("div", "", book);
-      place(r, { left: 30 + i * 118 + "px", top: "70px", width: "100px", height: "48px", background: UP, opacity: 1 });
-      return r;
-    });
-    const pulled = el("div", "label", book, "BIDS PULLED · THE LINE STAYS");
-    place(pulled, { left: "30px", top: "84px", color: INK });
-    lines(s, { top: 120, cls: "line small" });
-  }
-
-  // ── the captures, zoomed onto what matters, one caption at a time ────────────────────────────────────────────────
-  {
-    const s = scene("captures");
-    s.shots.forEach((sh, i) => {
-      const b = i + 1 < s.shots.length ? s.shots[i + 1].t : s.to;
-      const L = layer(sh.t - 0.05, b + 0.05, (t, l) => {
-        l.style.opacity = inout(t, sh.t - 0.05, b + 0.05, 0.15);
-        // the zoom: keyframes [seconds into the shot, x, y, scale] in page pixels (1280 x 720), eased between
-        const u = t - sh.t;
-        const z = sh.zoom || [[0, 640, 360, 1]];
-        let a = z[0], c = z[0], f = 0;
-        for (let j = 1; j < z.length; j++) if (u >= z[j - 1][0]) { a = z[j - 1]; c = z[j]; f = ease(ramp(u, a[0], c[0])); }
-        const x = lerp(a[1], c[1], f), y = lerp(a[2], c[2], f), sc = lerp(a[3], c[3], f);
-        const S = 1.125 * sc;
-        const tx = clamp(720 - x * S, 1440 - 1280 * S, 0), ty = clamp(405 - y * S, 810 - 720 * S, 0);
-        v.style.transform = `translate(${tx}px, ${ty}px) scale(${S})`;
-        cap.style.opacity = inout(t, sh.t + 0.15, b - 0.2, 0.2);
-      });
-      const f = el("div", "shot", L);
-      place(f, { left: "240px", top: "60px", width: "1440px", height: "810px", border: "1px solid rgba(23,23,26,.2)", overflow: "hidden" });
-      const v = video(f, sh.src, sh.t, b, sh.seek || 0);
-      Object.assign(v.style, { width: "1280px", height: "720px", transformOrigin: "0 0", objectFit: "fill" });
-      const cap = el("div", "caption", L, sh.caption);
-      cap.style.top = "915px";
-    });
-  }
-
-  // ── the proof: the same night, with protection, to 23:40 ─────────────────────────────────────────────────────────
-  {
-    const s = scene("proof");
-    let ch, price;
-    const L = layer(s.from, s.to + 0.2, (t, l) => {
-      l.style.opacity = inout(t, s.from, s.to + 0.2, 0.3);
-      const m = linear(t, [[s.from + 0.4, 5], [s.from + 8.5, D.end.minute]]);
-      ch.show(m);
-      const k = ch.last(m);
-      if (k) price.textContent = k.c.toFixed(2);
-      a.style.opacity = m >= D.bare.minute ? 1 : 0.25;
-      b.style.opacity = ramp(t, s.from + 8.5, s.from + 9.1);
-    });
-    price = head(L, "SOL/USD · 10 OCT 2025 · 20:00 TO 23:40 UTC");
-    ch = chart(L, { m0: 0, m1: D.end.minute, lo: 158, hi: 210, x0: 140, x1: 1280, y0: 330, y1: 940, step: 10, levels: [
-      { p: D.bare.liquidation, dash: true, label: `LIQ. WITHOUT PROTECTION ${D.bare.liquidation.toFixed(2)}` },
-      { p: D.protection.liquidation, dash: true, label: `LIQ. WITH PROTECTION ${D.protection.liquidation.toFixed(2)}` },
+      res.style.opacity = ramp(t, s.keys.result, s.keys.result + 0.4);
+    }, 2);
+    L.style.background = PAPER;
+    const price = head(L, "SOL/USD · 10 OCT 2025 · 20:00 TO 23:40 UTC");
+    const ch = chart(L, { m0: 0, m1: D.end.minute, lo: 158, hi: 210, x0: 140, x1: 1280, y0: 330, y1: 940, step: 10, levels: [
+      { p: D.bare.liquidation, label: `LIQ. WITHOUT PROTECTION ${D.bare.liquidation.toFixed(2)}` },
+      { p: D.protection.liquidation, label: `LIQ. WITH 12-HOUR PROTECTION ${D.protection.liquidation.toFixed(2)}` },
     ] });
-    const card = el("div", "acct", L);
-    place(card, { left: "1420px", top: "330px", width: "380px", height: "560px" });
-    const a = el("div", "", card, `<div class="label">WITHOUT PROTECTION</div><div class="row" style="position:static;margin-top:10px">Liquidated ${D.bare.time}</div>`);
-    place(a, { left: "30px", top: "30px" });
-    const b = el("div", "", card, `<div class="label">WITH PROTECTION, ${D.end.time}</div><div class="row" style="position:static;margin-top:10px">Still open</div><div class="num" style="font-size:84px;margin-top:16px;color:${UP}">+${money(D.held.result)}</div>`);
-    place(b, { left: "30px", top: "220px" });
-    lines(s, { top: 150, cls: "line right" });
+    const gone = tag(L, `WITHOUT: LIQUIDATED ${D.bare.time}`, ch.X(D.bare.minute) + 16, ch.Y(D.bare.liquidation) + 16);
+    const res = el("div", "", L, `<div class="label" style="color:${INK}">12-HOUR PROTECTION · $${D.protection.cost.toFixed(2)}</div><div class="row" style="position:static;margin-top:18px">Still open at ${D.end.time}</div><div class="num" style="font-size:120px;font-weight:700;letter-spacing:-0.05em;margin-top:14px;color:${UP}">+${money(D.held.result)}</div>`);
+    place(res, { left: "1420px", top: "420px", width: "420px" });
   }
 
-  // ── the same night, three ways ───────────────────────────────────────────────────────────────────────────────────
-  {
-    const s = scene("ways");
-    const cols = [
-      [s.keys[0], `A STOP AT ${D.stop.level.toFixed(2)}`, money(D.stop.result), "locked in at 20:59, before slippage and fees"],
-      [s.keys[1], "MORE MARGIN INSTEAD", "$" + D.margin.forSameLiquidation.toFixed(2), `to put its liquidation at ${D.protection.liquidation.toFixed(2)}`],
-      [s.keys[2], "PROTECTION", "$" + D.protection.cost.toFixed(2), `${D.protection.contracts} contracts: liquidation ${D.bare.liquidation.toFixed(2)} → ${D.protection.liquidation.toFixed(2)}`],
-    ];
-    const cells = [];
-    const L = layer(s.from, s.to + 0.2, (t, l) => {
-      l.style.opacity = inout(t, s.from, s.to + 0.2, 0.3);
-      cells.forEach((c, i) => (c.style.opacity = ramp(t, cols[i][0], cols[i][0] + 0.5)));
-    });
-    cols.forEach(([, k, v, n], i) => {
-      const c = el("div", "acct", L, `<div class="label">${k}</div><div class="num" style="margin-top:22px;font-size:96px">${v}</div><div class="note">${n}</div>`);
-      place(c, { left: 140 + i * 560 + "px", top: "350px", width: "520px", height: "380px", padding: "34px" });
-      cells.push(c);
-    });
-    const small = el("div", "label", L, `10x SOL long of ${D.order.size} SOL bought at an average of $${D.order.entry.toFixed(3)}, 10 Oct 2025, 20:00 UTC · Abhaya’s margin engine on that night’s prices`);
-    place(small, { left: "140px", right: "140px", top: "800px", textTransform: "none", letterSpacing: "0.02em" });
-    lines(s, { top: 150, cls: "line small" });
+  // ── Built on Solana, then the end card ─────────────────────────────────────────────────────────────────────────────
+  for (const s of scenes("built")) {
+    const L = layer(s.from, s.to, (t) => {
+      main.style.opacity = out3(ramp(t, s.from, s.from + 0.4));
+      sub.style.opacity = ramp(t, s.from + 0.6, s.from + 1.1);
+    }, 2);
+    L.style.cssText += ";opacity:1;background:" + PAPER;
+    const main = el("div", "beat", L, "Built on Solana.");
+    main.style.top = "500px";
+    const sub = el("div", "sub", L, "Order books on-chain · Pyth prices · one transaction");
+    place(sub, { left: 0, right: 0, top: "600px", textAlign: "center" });
   }
-
-  // ── three numbers ────────────────────────────────────────────────────────────────────────────────────────────────
-  {
-    const s = scene("stats");
-    const st = [
-      [s.keys[0], "$" + D.protection.cost.toFixed(2), "the protection that night"],
-      [s.keys[1], `${D.bare.liquidation.toFixed(2)} → ${D.protection.liquidation.toFixed(2)}`, "its liquidation price"],
-      [s.keys[2], `${D.renewals.rolled} of ${D.renewals.legs}`, "protection legs the keeper renewed by itself in 24 h, devnet"],
-    ];
-    const cells = [];
-    const L = layer(s.from, s.to + 0.2, (t, l) => {
-      l.style.opacity = inout(t, s.from, s.to + 0.2, 0.3);
-      cells.forEach((c, i) => (c.style.opacity = ramp(t, st[i][0], st[i][0] + 0.5)));
-    });
-    st.forEach(([, v, k], i) => {
-      const c = el("div", "", L, `<div class="num" style="font-size:${i === 1 ? 92 : 120}px;font-weight:700;letter-spacing:-0.05em">${v}</div><div class="note">${k}</div>`);
-      place(c, { left: 140 + i * 570 + "px", top: "420px", width: "540px" });
-      cells.push(c);
-    });
-  }
-
-  // ── Built on Solana, and the end card ────────────────────────────────────────────────────────────────────────────
-  {
-    const s = scene("end");
-    const L = layer(s.from, s.to + 1, (t, l) => {
-      l.style.opacity = inout(t, s.from, s.to + 1, 0.4);
-      built.style.opacity = inout(t, s.from + 0.3, s.keys[0] - 0.2, 0.35);
-      card.style.opacity = ramp(t, s.keys[0], s.keys[0] + 0.6);
-    });
-    const built = el("div", "line center", L, "Built on Solana.");
-    built.style.top = "470px";
-    const card = el("div", "", L);
-    place(card, { left: 0, right: 0, top: "330px", textAlign: "center" });
-    el("div", "mark", card, `${MARK}Abhaya`).style.fontSize = "150px";
-    el("div", "line center", card, "Perps that don’t get liquidated by a sudden wick.").style.cssText = "position:static;font-size:64px;margin-top:40px";
-    el("div", "label", card, "abhayafi.vercel.app").style.cssText = "margin-top:44px;font-size:28px;color:#17171a;text-transform:none";
+  for (const s of scenes("end")) {
+    const L = layer(s.from, s.to + 1, (t) => {
+      word.style.opacity = out3(ramp(t, s.from, s.from + 0.45));
+      line.style.opacity = ramp(t, s.keys.tag, s.keys.tag + 0.5);
+      url.style.opacity = ramp(t, s.keys.tag + 0.2, s.keys.tag + 0.7);
+    }, 2);
+    L.style.cssText += ";opacity:1;background:" + PAPER;
+    const word = el("div", "wordmark", L, `${MARK}<span>ABHAYA</span>`);
+    place(word, { left: 0, right: 0, top: "380px" });
+    const line = el("div", "tagline", L, "Perps that don’t get liquidated by a sudden wick.");
+    place(line, { left: 0, right: 0, top: "640px" });
+    const url = el("div", "url", L, "abhayafi.vercel.app");
+    place(url, { left: 0, right: 0, top: "748px" });
   }
 
   // ── the clock ────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -398,24 +313,26 @@
   const now = () => (paused ? tHold : audio.currentTime);
   function render(t) {
     for (const L of layers) {
-      const on = t >= L.a - 0.05 && t <= L.b + 0.05;
+      const on = t >= L.a && t < L.b;
       L.e.style.display = on ? "" : "none";
       if (on) L.draw(t, L.e);
     }
-    for (const x of videos) {
-      const on = t >= x.a && t < x.b;
-      const want = clamp(t - x.a + x.seek, 0, (x.v.duration || 99) - 0.05);
-      if (!on) {
-        if (!x.v.paused) x.v.pause();
-        if (t < x.a && Math.abs(x.v.currentTime - x.seek) > 0.01 && x.v.readyState > 0) x.v.currentTime = x.seek;
+    for (const [v, list] of vids) {
+      const cur = list.find((x) => t >= x.a && t < x.b);
+      if (!cur) {
+        if (!v.paused) v.pause();
+        // (waiting: already at the next stretch's first frame, so the cut to it is instant)
+        const next = list.filter((x) => x.a > t).sort((p, q) => p.a - q.a)[0];
+        if (next && v.readyState > 0 && Math.abs(v.currentTime - next.seek) > 0.02) v.currentTime = next.seek;
         continue;
       }
+      const want = clamp(t - cur.a + cur.seek, 0, (v.duration || 99) - 0.05);
       if (paused) {
-        if (!x.v.paused) x.v.pause();
-        if (Math.abs(x.v.currentTime - want) > 0.04) x.v.currentTime = want;
+        if (!v.paused) v.pause();
+        if (Math.abs(v.currentTime - want) > 0.04) v.currentTime = want;
       } else {
-        if (x.v.paused && want < (x.v.duration || 99) - 0.06) x.v.play().catch(() => {});
-        if (Math.abs(x.v.currentTime - want) > 0.25) x.v.currentTime = want;
+        if (v.paused && want < (v.duration || 99) - 0.06) v.play().catch(() => {});
+        if (Math.abs(v.currentTime - want) > 0.25) v.currentTime = want;
       }
     }
     scrub.value = t;
@@ -427,7 +344,7 @@
   addEventListener("resize", fit);
   fit();
   const marks = document.getElementById("marks");
-  for (const s of TL.scenes) el("i", "", marks).style.left = (s.from / DUR) * 100 + "%";
+  for (const s of TL.scenes) if (s.kind !== "beat" || s.text.startsWith("Right") || s.text.startsWith("The price")) el("i", "", marks).style.left = (s.from / DUR) * 100 + "%";
   function play() {
     if (now() >= DUR - 0.05) tHold = 0;
     audio.currentTime = tHold;
@@ -477,7 +394,7 @@
     if (e.key === " ") { e.preventDefault(); paused ? play() : pause(); }
     if (e.key === "ArrowRight") seek(now() + (e.shiftKey ? 5 : 1));
     if (e.key === "ArrowLeft") seek(now() - (e.shiftKey ? 5 : 1));
-    if (e.key === "c" || e.key === "C") alert(TL.scenes.map((s) => `${fmt(s.from)}  ${s.id}`).join("\n"));
+    if (e.key === "c" || e.key === "C") alert(TL.scenes.map((s) => `${fmt(s.from)}  ${s.kind === "beat" ? s.text : s.id}`).join("\n"));
   });
   if (qs.has("t")) document.getElementById("start").classList.add("gone");
   window.__film = { render, seek, DUR };

@@ -21,7 +21,20 @@ Word timings from whisper.cpp (`ggml-base.en`, word level, `film/tools/find.py`)
 next to the words (`film/tools/cuts.py`: about -60 dBFS or lower where the room is quiet, the music bed's floor of
 about -37 dBFS under Coin Bureau and Bloomberg). Shown in black and white; their sound is mixed into the soundtrack.
 
-## The wall, muted (0:23–0:27)
+## v3's wall (0:26–0:34): stills, black and white, muted
+
+Thirty-two cards: still frames of the footage above and below (the most different frames of each source, never an ad
+or a sponsor's slate: `film/tools/wall3.py`, `film/player/media/wall3.json`), and the four headlines below, typeset.
+
+| Source | Stills at (seconds into the source) |
+|---|---|
+| Bloomberg Television, [Trump's Tariff Threats on China send stocks, oil and crypto sinking](https://www.youtube.com/watch?v=XwT8bscjKcc), 2025-10-10 | 9.7, 146.8, 168.4, 179.5, 210.0 |
+| CNBC Television, [Bitcoin climbs after President Trump says trade relations with China will be fine: CNBC Crypto World](https://www.youtube.com/watch?v=t0d91yetvbQ), 2025-10-13 | 35.0, 68.5, 94.2, 157.4, 212.2, 426.3, 613.1 |
+| Coin Bureau, [19B Crypto Crash: Who Is Behind This?](https://www.youtube.com/watch?v=odq4tLVSjQs), 2025-10-12 | 156.9, 316.9, 581.0, 610.9 |
+| CoinDesk, [Why This Digital Asset Fund Fled to Cash Amid $19B Crypto Meltdown](https://www.youtube.com/watch?v=C19tevnK1Rk), 2025-10-17 | 81.0, 153.0 |
+| The five voice clips and v2's wall clips (clip-bambra, clip-bloomberg, clip-qureshi, clip-shin, clip-turner, wall-bloomberg-1, wall-bloomberg-2, wall-bloomberg-3, wall-cnbc, wall-coinbureau) | one frame each, at 40% of the clip |
+
+## v2's wall, muted (0:23–0:27)
 
 | Outlet | Title | Uploaded | Used (picture only) |
 |---|---|---|---|
@@ -53,10 +66,17 @@ is mixed in where they play, with the music ducked under them.
 
 ## Product captures
 
+v3: two recordings of Abhaya on production devnet (https://abhayafi.vercel.app), 4 Dec 2026, by `film/capture/product.py`:
+headless and muted, Chrome's own screencast at twice the pixels (2560 x 1440), signed out for the sign-in dialog, then a
+new devnet test wallet made for the film and funded by the app's Faucet. The order it opened stays open until the film
+is final (a re-take needs the same account), then is closed.
+
+v2:
+
 Abhaya on production devnet (https://abhayafi.vercel.app), recorded headless and muted by `film/capture/capture.py` in
 a throwaway browser profile with a devnet test wallet made for the film; the positions it opened were closed again.
 
 ## Type
 
-Erode (Indian Type Foundry, ITF Free Font License, served by Fontshare); Apfel Grotezk (SIL Open Font License,
-`film/player/assets/fonts/OFL.txt`).
+Apfel Grotezk for v3's lines, captions and end card (SIL Open Font License,
+`film/player/assets/fonts/OFL.txt`); Erode for the headlines typeset on the wall (Indian Type Foundry, ITF Free Font License, served by Fontshare).

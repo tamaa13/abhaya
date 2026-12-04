@@ -1,6 +1,6 @@
 # Abhaya pitch film: storyboard
 
-One film, about 2:40 (at most 3:00), 16:9. No narrator: short lines on screen, two news clips with their own sound and
+One film, 1:50 since v3 (v2: 2:45), 16:9. No narrator: short lines on screen, two news clips with their own sound and
 exact captions, a muted wall of clips and headlines, real product captures with a caption under each, a row of three
 numbers, an end card. Modelled on the Canary Court film. The site's own type (Erode for the lines, Apfel Grotezk for
 the Wordmark and labels, the system monospace for small labels) on paper and ink; red and green only for direction; no
@@ -13,6 +13,53 @@ and the final render use the same sound. No video render until Tama says final.
 
 Every number comes from the engine and the evidence module (`web/src/lib/evidence/oct10.ts`, the 10 October page);
 `film/CLAIMS.md` gives each on-screen claim its source. `film/CREDITS.md` lists every clip and sound.
+
+## v3 (Tama, 4 Dec: "make it EXACTLY like" Agate's pitch film; only the sound differs) · 1:50
+
+The form follows Agate's pitch film (elpabl0, Monad Metropolis, https://youtu.be/-0ni1R6orHI, 1:22; studied frame by frame,
+never played on this machine); none of its material is used. Its order and devices, in the app's own palette and type
+(paper and ink, Apfel Grotezk; red and green only for direction):
+
+- one line at a time, centred on plain paper, about 88 px on the 1080 stage; its words rise into place from behind a mask,
+  grey to ink, the last word a beat later; one word underlined ("same");
+- the voices full-bleed in black and white, short phrases centred on the frame on the speech (no names on screen; all
+  in CREDITS.md);
+- the wall on black: cards with thin light borders, slightly turned, dropping in faster and faster into a dense collage,
+  then a beat of black (the music all but stops; one hit rings in it);
+- the mark alone, which shrinks away as the app appears as a small card with a soft shadow and grows to fill the frame;
+  then a camera (eased zooms and pans, up to 2.5x, 3.5x on the confirmation) into the live app with real interactions and
+  no captions, and back out;
+- "Built on Solana." with a grey line under it; the end card: mark, spaced wordmark, tagline, URL in grey.
+
+Ours inside it: the 10 October night on the app's chart after the wall, and the same night with protection after the
+product. Dropped from v2: the caption cards under the captures, the mechanism diagram, "three ways", the stats row.
+
+| At | Length | Kind | What |
+|---|---|---|---|
+| 0:00.0 | 02.5 s | beat | Right trade. |
+| 0:02.5 | 02.8 s | beat | Wrong wick. |
+| 0:05.5 | 17.5 s | voices | voices |
+| 0:23.2 | 02.6 s | beat | And $19 billion was liquidated. |
+| 0:26.1 | 07.6 s | wall | wall |
+| 0:33.6 | 01.2 s | black | black |
+| 0:34.9 | 08.2 s | night | night |
+| 0:43.0 | 02.9 s | beat | The price came back. |
+| 0:46.0 | 03.1 s | beat | The position didn’t. |
+| 0:49.5 | 02.5 s | beat | So we put protection |
+| 0:52.0 | 03.4 s | beat | in the same margin account. |
+| 0:55.6 | 03.3 s | mark | mark |
+| 0:59.0 | 33.2 s | product | product |
+| 1:32.2 | 08.0 s | proof | proof |
+| 1:40.2 | 03.8 s | built | built |
+| 1:44.0 | 05.8 s | end | end |
+
+The product move is 7 pieces of two recordings (0:59.0–1:32.2): signed out (the
+dialog "Nothing to install…"); signed in with a new test wallet: "50" typed, 10x, Protect switched on (the liquidation
+price drops), the figures, the press, "DONE · Position and protection opened.", Pro's order book, Portfolio's
+protection row ("Renews by itself, up to $25.92 a renewal"), the History line. The waits (the order confirming, page
+loads) are cut where the camera holds the same framing; crossfades 0.3 s. Recorded at twice the pixels through Chrome's
+screencast (`film/capture/product.py`); the camera's framings come from boxes logged during the recording
+(`film/tools/timeline3.py`), so a re-take re-frames itself.
 
 ## v2 (Tama's review of v1, 4 Dec)
 
