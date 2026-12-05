@@ -70,3 +70,14 @@ test('SVC_DRY_RUN=1 prints what it would change and changes nothing', () => {
   assert.match(r.out, /DRY: touch .*mm\.stop/);
   assert.doesNotMatch(r.out, /kill-session/);
 });
+
+test('with the VPS marker, svc.sh refuses to start keeper/mm/vol/watchdog here (no double-running) unless SVC_FALLBACK=1; relay still starts', () => {
+  const marker = join(mkdtempSync(join(tmpdir(), 'svc-marker-')), 'RUNS_ON_VPS');
+  writeFileSync(marker, '');
+  // the fake tmux has every window "running", so use a service it doesn't list: start creates its window
+  const r = run(['start', 'keeper'], { SVC_VPS_MARKER: marker });
+  assert.ok(!r.mutating.some((c) => c.startsWith('new-window') || c.startsWith('new-session')), r.out);
+  assert.match(r.out, /run on the VPS/);
+  const relay = run(['start', 'relay'], { SVC_VPS_MARKER: marker });
+  assert.ok(relay.mutating.some((c) => c.includes('-n relay')), relay.out);
+});

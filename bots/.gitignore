@@ -4,3 +4,6 @@
 
 # service logs and state (scripts/svc.sh)
 logs/
+
+# VPS logs mirrored by scripts/inbox-relay.sh
+logs-vps/
