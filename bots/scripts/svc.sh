@@ -20,7 +20,10 @@ SESSION=abhaya-svc
 T="=$SESSION" # exact-match target (no prefix matching onto other sessions)
 SERVICES=(keeper mm vol watchdog) # 'health' (liquidation-run-1 twins logger) retired 3 Dec 21:3xZ: run finished, twins flat; still runnable: svc.sh start health
 logs=${SVC_LOG_DIR:-$here/logs}
-KNOWN=("${SERVICES[@]}" health) # health: retired, still startable by name
+KNOWN=("${SERVICES[@]}" health relay) # health: retired, still startable by name; relay: Mac side of the VPS setup
+# Services moved to the VPS (5 Dec 2026): with this marker, this machine refuses to start keeper/mm/vol/
+# watchdog (no double-running) unless SVC_FALLBACK=1 (VPS down: stop its systemd unit first).
+VPS_MARKER=${SVC_VPS_MARKER:-$HOME/.config/abhaya/bots/RUNS_ON_VPS}
 TMUX_BIN=${SVC_TMUX:-tmux} # tests point this at a fake tmux that records calls
 command -v "$TMUX_BIN" >/dev/null || { echo "tmux not found" >&2; exit 1; }
 command -v node >/dev/null || { echo "node not found" >&2; exit 1; }
@@ -35,6 +38,10 @@ need_target() { [ -n "${1:-}" ] || { echo "usage: $0 $2 <svc|all>: name one serv
 
 start_one() {
   local svc=$1
+  if [ -f "$VPS_MARKER" ] && [ "${SVC_FALLBACK:-0}" != 1 ] && [ "$svc" != relay ] && [ "$svc" != health ]; then
+    echo "$svc: not started here: the services run on the VPS (systemd abhaya-$svc). Fallback only if the VPS is down: stop that unit, then SVC_FALLBACK=1 $0 start $svc" >&2
+    return 0
+  fi
   if has_session && has_window "$svc"; then echo "$svc: already running"; return; fi
   [ "${SVC_DRY_RUN:-0}" = 1 ] || rm -f "$logs/$svc.stop"
   if has_session; then

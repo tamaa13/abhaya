@@ -26,6 +26,7 @@ case $svc in
   vol) cmd=(env SEND_TPS="$VOL_SEND_TPS" node src/vol/main.ts) ;;
   health) cmd=(node scripts/twins.ts health "$HEALTH_TAGS" --log "$HEALTH_LOG" --every "$HEALTH_EVERY_SEC") ;;
   watchdog) cmd=(env NO_READ_FALLBACK=1 node src/watchdog/main.ts) ;; # monitoring: no Helius fallback (PM, 4 Dec, cut (3))
+  relay) cmd=(bash scripts/inbox-relay.sh) ;; # Mac only, while the services run on the VPS (PM, 5 Dec)
   *) echo "unknown service $svc" >&2; exit 2 ;;
 esac
 
