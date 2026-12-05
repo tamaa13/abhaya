@@ -49,7 +49,7 @@ On the October night, the app's own ticket asked at 20:00 UTC and the shared eng
 
 - **One margin account per wallet:** cash, a SOL and a BTC perp, up to 8 protection positions.
 - **On-chain order books** for every market. The team's market maker quotes them around the model value and never through it: its bids sit strictly below fair value and its asks strictly above (bots `a708ebc`).
-- **Pyth price feeds** (Pyth's sponsored price-feed accounts on Solana), checked inside every instruction: the feed, full verification, the age and the confidence. Protection settles from the first Pyth price published at or after T, and anyone can settle it.
+- **Pyth price feeds** (Pyth's sponsored price-feed accounts on Solana), checked inside every instruction: the feed, full verification, the age and the confidence. The age bound is six minutes on devnet, matched to Pyth's sponsored devnet feeds, which since 5 Dec update SOL only every few minutes; on mainnet each transaction would post a fresh Pyth update and the bound would be 30–60 s. Protection settles from the first Pyth price published at or after T, and anyone can settle it.
 - **Auto-renew:** protection rolls into the next expiry before it lapses, only within a window and only up to a cost the user sets.
 - **Sign-in with Google or an email code** (an embedded wallet is made for you), **or with your own Solana wallet** through Privy (tested end to end with Phantom; Phantom needs its Testnet Mode on, set to Solana Devnet, or it flags the app's devnet transactions as unsafe). A relay pays fees and rent, so users never hold SOL.
 - **Two ways to trade, one signature each:**
@@ -115,6 +115,7 @@ The whole user flow has been run end to end through the web app, every on-chain 
   - a real insurance fund;
   - multisig and timelock control of upgrades, admin and keeper;
   - outside market makers.
+- **Fresh prices in every transaction:** post a Pyth pull update inside each trade, liquidation and settlement, and tighten the age bound to 30–60 s. This needs a Pyth API key, which Hermes requires since August 2026.
 - **Settlement at exactly T:** settle from a Pyth update published within 2 s of expiry. This needs a Pyth API key; today a late settlement uses a later price (flagged on-chain after 120 s).
 - **The engine:**
   - a size-weighted book cap on initial protection credit (the one documented review finding);
