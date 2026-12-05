@@ -1,4 +1,4 @@
-# Abhaya: hackathon submission (draft for the PM and Tama to edit)
+# Abhaya: hackathon submission
 
 > Draft by ab-program; figures frozen by the PM on Fri 4 Dec. Every number below comes from `docs/PROOFS.md`, from the program's tests and devnet transactions, from the shared engine (`@abhaya/shared`, via the web app's 10 Oct evidence), or from a linked source. The figures that could still move were read again at the freeze; the list, with where to read each one again, is at the end.
 
@@ -10,7 +10,7 @@ Perpetual futures on Solana where the protection you buy sits in the same margin
 
 On **10–11 October 2025**, **$19.13 billion** of leveraged crypto positions were force-closed in 24 hours, across **1,618,240 traders**. CoinGlass called it "the largest liquidation event in crypto history" ([Decrypt, 11 Oct 2025](https://decrypt.co/343941/bitcoin-ethereum-dogecoin-down-record-19-billion-crypto-liquidations)).
 
-Most of it happened in minutes. From 20:50 UTC on 10 October, **$6.93 billion** was liquidated in 40 minutes, **$3.21 billion** of it in the 60 seconds after 21:15 UTC ([CoinGecko](https://www.coingecko.com/learn/october-10-crypto-crash-explained), citing Amberdata). Prices also split between venues: USDe traded at $0.65 on Binance only, because that venue priced it from its own order book (same source).
+The worst of it took minutes. From 20:50 UTC on 10 October, **$6.93 billion** was liquidated in 40 minutes, **$3.21 billion** of it in the 60 seconds after 21:15 UTC ([CoinGecko](https://www.coingecko.com/learn/october-10-crypto-crash-explained), citing Amberdata). Prices also split between venues: USDe traded at $0.65 on Binance only, because that venue priced it from its own order book ([CoinGecko](https://www.coingecko.com/learn/october-10-crypto-crash-explained); [Galaxy Research](https://www.galaxy.com/insights/research/cryptos-flash-crash-liquidation-binance-adl-auto-deleveraging)).
 
 On SOL, one-minute candles show the shape of it. Coinbase fell from 205.87 at 20:50 UTC to a low of **176.85** at 21:25; Binance touched **168.79** at 21:28. The two venues were up to about 10% apart during the cascade (`bots/fixtures/replay-2025-10-10.diff.md`).
 
@@ -49,9 +49,9 @@ On the October night, the app's own ticket asked at 20:00 UTC and the shared eng
 
 - **One margin account per wallet:** cash, a SOL and a BTC perp, up to 8 protection positions.
 - **On-chain order books** for every market. The team's market maker quotes them around the model value and never through it: its bids sit strictly below fair value and its asks strictly above (bots `a708ebc`).
-- **Pyth price feeds** (the sponsored pull-oracle accounts), checked inside every instruction: the feed, full verification, the age and the confidence. Protection settles from Pyth at T, and anyone can settle it.
+- **Pyth price feeds** (Pyth's sponsored price-feed accounts on Solana), checked inside every instruction: the feed, full verification, the age and the confidence. Protection settles from the first Pyth price published at or after T, and anyone can settle it.
 - **Auto-renew:** protection rolls into the next expiry before it lapses, only within a window and only up to a cost the user sets.
-- **Sign-in with Google or an email code** (an embedded wallet is made for you), **or with your own wallet** (Phantom, Solflare; Phantom needs its Testnet Mode on, set to Solana Devnet, or it flags the app's devnet transactions as unsafe). A relay pays fees and rent, so users never hold SOL.
+- **Sign-in with Google or an email code** (an embedded wallet is made for you), **or with your own Solana wallet** through Privy (tested end to end with Phantom; Phantom needs its Testnet Mode on, set to Solana Devnet, or it flags the app's devnet transactions as unsafe). A relay pays fees and rent, so users never hold SOL.
 - **Two ways to trade, one signature each:**
   - **Simple:** size, leverage and a Protect switch; the ticket picks the protection and shows both liquidation prices.
   - **Pro:** the order book with depth and running totals (a click on a level prices the order), recent trades read from the program's own fill events, market and limit orders sized in the asset or in USDC, reduce-only, post-only, an order expiry, the protection's strike and expiry with its auto-renew cap, and tables for positions (liquidation with and without protection), open orders, history and funding.
