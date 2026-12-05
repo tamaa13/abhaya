@@ -6,8 +6,17 @@ Built for the Solana Foundation "Perps and Prediction Markets" hackathon (Decemb
 
 - **App (devnet):** https://abhayafi.vercel.app
 - **Docs:** https://abhayafi.vercel.app/docs
-- **Video:** _(placeholder: URL)_
+- **Video (pitch, 1:56):** https://youtu.be/QnAtUdYo-2A
 - **Program (devnet):** `VfmiYzf4agsZeQeSLtCNpjyubV7Qbe6fxaiiMkdLxRK`, built from commit `b4575d9`
+
+## Try it (two minutes, devnet)
+
+1. Open https://abhayafi.vercel.app/trade and sign in with Google or an email code: a Solana wallet is made for you and the app pays the network fees.
+   Or connect your own wallet. With Phantom, turn on Testnet Mode first (Settings → Developer Settings → Testnet Mode, Solana Devnet); in mainnet mode Phantom flags devnet transactions as unsafe.
+2. Press **Faucet** for mock USDC.
+3. On **Trade** (Simple), with SOL selected, enter 50, pick 10x and switch **Protect** on. The ticket shows the liquidation price with and without protection, and what the protection costs a day.
+4. Press **Open long with protection**: one signature opens both. **Portfolio** shows the position, its protection and auto-renew; **History** lists every step.
+5. Optional: **Pro** (the on-chain order book and limit orders) and **Markets** (every protection and hourly contract with its own book).
 
 ## What it does
 

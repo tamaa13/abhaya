@@ -131,6 +131,7 @@ The whole user flow has been run end to end through the web app, every on-chain 
 - **Docs:** https://abhayafi.vercel.app/docs
 - **Proofs:** `docs/PROOFS.md`
 - **Security:** `program/SECURITY.md`
+- **Built with:** Anchor (the program), Pyth (prices), Helius (RPC for sends and critical reads), Privy (sign-in and embedded wallets), Next.js on Vercel (the app).
 - **End-to-end runs:** `docs/E2E-RUN-1.md` to `docs/E2E-RUN-4.md`
 
 ## Figures frozen on Fri 4 Dec
