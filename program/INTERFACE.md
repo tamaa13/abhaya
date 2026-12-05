@@ -255,9 +255,11 @@ Per asset, for one sub-account:
 | haircut_bps | 1000 | 1000 |
 | σ (initial, keeper-updated) | 6000 bps | 4000 bps |
 | grid_n, strike_eps_bps | 13, 5 | 13, 5 |
-| max_oracle_age_sec (devnet heartbeat 32 s / 65 s) | 90 | 120 |
+| max_oracle_age_sec (devnet: matched to the sponsored feeds' heartbeat) | 360 | 360 |
 | funding_cap_ppm (per hour) | 500 | 500 |
 | taker fee (perps) / liq fee | 5 bps / 100 bps | same |
+
+> **max_oracle_age_sec, 5 Dec 2026 (devnet only):** 90 / 120 → **360 / 360** via `set_asset`, every other AssetParams field copied from Config (`scripts/devnet/set_oracle_age.ts`). Pyth's sponsored devnet SOL feed slowed to an update every ~4–5 min (4 updates in 10 min, age up to 301 s, 62% of samples over 90 s; BTC gaps up to 154 s), so the 90 s bound refused most SOL trades; Hermes pushes now need a paid key. The only fields that changed: `max_oracle_age_sec` and `sigma_updated_ts` (stamped by `set_asset`; σ unchanged). Txs: SOL [2Q7zEM1N…](https://explorer.solana.com/tx/2Q7zEM1NYBoPWack14utu6JfQiRcpBkXhkNZMp3NZT6vrRZvmtFJjKFGi9ept4R5HVEsrvuYduureGmbagJ1Zy6a?cluster=devnet), BTC [25em2QrG…](https://explorer.solana.com/tx/25em2QrGEfKERRR7XDCjtMVbw2atxbHgNYWQcnK6oEQp1TgcEKAbRYj1kq8N86EFQ62kL2FYfeQENFYNDthAvoTN?cluster=devnet). A mainnet deployment would post a fresh pull update in the same transaction and keep the bound near 30–60 s.
 
 ## 5. Instructions
 

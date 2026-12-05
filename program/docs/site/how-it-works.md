@@ -36,7 +36,7 @@ code:
 - **One margin account per wallet.** It holds your cash, one perp position per asset, and up to 8 outcome positions. A wallet can open more sub-accounts if it needs to keep risks apart.
 - **Order books on-chain.** Each market has a book: limit, immediate-or-cancel and post-only orders, price-time priority, partial fills. Perp orders must be priced within ±5% (SOL) / ±2.5% (BTC) of the oracle.
 - **Order expiry.** Any order can carry an expiry time. The program refuses it if it lands later, and a resting order can't fill after it. The market maker's quotes all carry one, so they stop filling by themselves if it stops.
-- **Pyth is the only price source.** The program reads Pyth's sponsored devnet price accounts inside each instruction and checks the feed, the verification level, the age (90 s SOL / 120 s BTC) and the confidence (at most 2% of the price). Nobody can type a price in, the team included.
+- **Pyth is the only price source.** The program reads Pyth's sponsored devnet price accounts inside each instruction and checks the feed, the verification level, the age (at most 6 minutes on devnet, where Pyth's sponsored feeds now update only every few minutes) and the confidence (at most 2% of the price). Nobody can type a price in, the team included.
 
 ## A trade, start to finish
 
