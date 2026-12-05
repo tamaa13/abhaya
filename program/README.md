@@ -304,5 +304,5 @@ Commit `4b53023`; `.so` is 560,328 bytes, sha256 `33babe27ad0010751f678c50cc69c3
 
 - **The insurance fund is team-funded with devnet mock USDC** (50,000, see above); mainnet would need a real fund.
 - **USDC is a mock** SPL mint (`["usdc_mint"]` PDA, 6 dp) with a `faucet` instruction (≤ 10,000 per call). The faucet only exists in builds with the `devnet` feature.
-- **Live prices** come from Pyth's sponsored devnet `PriceUpdateV2` accounts. They update about every 32 s (SOL) and 65 s (BTC), so settlement lands at the first update with publish_time ≥ T, typically within T+65 s. If it lands later than T+120 s, the market is flagged `settled_late`. Nobody can enter a price by hand.
+- **Live prices** come from Pyth's sponsored devnet `PriceUpdateV2` accounts. They updated about every 32 s (SOL) and 65 s (BTC) until early December; by 5 Dec the SOL feed updates only every ~4–5 min, and the program's freshness bound is 360 s for both (INTERFACE.md, max_oracle_age_sec), so settlement lands at the first update with publish_time ≥ T, typically within T+65 s. If it lands later than T+120 s, the market is flagged `settled_late`. Nobody can enter a price by hand.
 - **σ (volatility)** is a keeper-set parameter (`set_sigma`). If it goes stale (> 6 h), new model-reliant risk pauses.

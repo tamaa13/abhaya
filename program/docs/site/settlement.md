@@ -21,7 +21,7 @@ Every read checks that:
 - the account is the one configured for that asset;
 - it is fully verified (`Full`);
 - its feed id is right;
-- it is fresh enough: at most 90 s old for SOL, 120 s for BTC;
+- it is fresh enough: at most 360 s old (devnet, matched to how often Pyth's sponsored feeds update there);
 - its confidence interval is at most 2% of the price.
 
 **There is no instruction that lets anyone enter a price**, the team included.

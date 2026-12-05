@@ -42,5 +42,5 @@ Every claim we make in the pitch, next to its proof: a **devnet transaction** (S
 ## Not claimed (and why)
 
 - **A devnet liquidation or a devnet "protection saved the position" event:** both need a real Pyth price move across a liquidation price. We can't move devnet prices, and we don't fake them. The deterministic proof is the LiteSVM tests above. E2E F8 will add a devnet tx if the price moves during the run.
-- **Settlement at exactly T:** settlement uses Pyth's sponsored feed (updates every ~32 s for SOL and ~65 s for BTC). Lag is reported per settlement, and anything over 120 s is flagged `late` on-chain.
+- **Settlement at exactly T:** settlement uses Pyth's sponsored feed (updates every ~32 s for SOL and ~65 s for BTC when these proofs were taken; by 5 Dec the SOL feed updates every ~4–5 min, and max_oracle_age_sec is 360 s for both, INTERFACE.md). Lag is reported per settlement, and anything over 120 s is flagged `late` on-chain.
 - **10 Oct 2025 replay:** dropped. Those Pyth updates can no longer be verified on-chain (Pyth's signer set changed on 26 Aug 2026), and we won't replay unverifiable prices.

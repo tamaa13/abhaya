@@ -52,7 +52,7 @@ Every instruction that creates an account takes a separate `payer` signer, so a 
   - `Account<PriceUpdateV2>`: owner = Pyth receiver.
   - Feed id must match.
   - `VerificationLevel::Full`.
-  - Age ≤ `max_oracle_age_sec` (90 s SOL, 120 s BTC on devnet).
+  - Age ≤ `max_oracle_age_sec`: 360 s for SOL and BTC on devnet since 5 Dec 2026 (was 90 s / 120 s), matched to the sponsored feeds' heartbeat, which slowed to ~4–5 min for SOL. The cost: trades, liquidations and settlement can use a price up to six minutes old. Acceptable on devnet with mock money; on mainnet the price would be a fresh pull update posted in the same transaction, with a bound near 30–60 s.
   - Confidence ≤ 2% of price.
   - Price > 0.
 - **Settlement:** same feed, Full, conf and price checks; publish_time ≥ T; flagged `settled_late` beyond T + 120 s. The YES/NO decision compares at full Pyth precision, so a tie at K resolves both YES to 0.
